@@ -87,6 +87,12 @@ describe("waveform and spectrum lines", () => {
     expect(drawWave(batch, waveform, { mode: "line", x0: -1, x1: 1, y: 0, amplitude: 0.1, radius: 0.01, style: white, points: 64 })).toBe(63);
   });
 
+  it("rounds fractional point counts down", () => {
+    const shape = { mode: "line", x0: -1, x1: 1, y: 0, amplitude: 0.5, radius: 0.01, style: white, points: 3.7 } as const;
+    expect([...waveformPoints(waveform, shape)].map((v) => Number(v.toFixed(3)))).toEqual([-1, 0, 0, 0.5, 1, 0]);
+    expect(drawWave(new ShapeBatch(64), waveform, { ...shape, points: 64.9 })).toBe(63);
+  });
+
   it("reduces the spectrum to bar peaks", () => {
     const spectrum = new Float32Array(256);
     spectrum[10] = 0.8;

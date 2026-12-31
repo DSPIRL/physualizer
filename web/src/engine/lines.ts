@@ -41,7 +41,7 @@ const MAX_BARS = 256;
 const wavePoints = new Float32Array(MAX_WAVE_POINTS * 2);
 const barLevels = new Float32Array(MAX_BARS);
 
-const waveCount = (shape: WaveShape): number => Math.max(2, Math.min(MAX_WAVE_POINTS, shape.points ?? 128));
+const waveCount = (shape: WaveShape): number => Math.max(2, Math.min(MAX_WAVE_POINTS, Math.floor(shape.points ?? 128)));
 
 export function waveformPoints(waveform: Float32Array, shape: WaveShape, out: Float32Array = new Float32Array(waveCount(shape) * 2)): Float32Array {
   const perChannel = Math.floor(waveform.length / 2);
