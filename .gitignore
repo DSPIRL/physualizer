@@ -16,3 +16,4 @@ providers/physualizer/www/
 *.log
 # the release that `mise run release-dry` assembles
 dist/
+web/.vitest/
