@@ -603,13 +603,12 @@ class Session:
         query = query if isinstance(query, str) and query else None
         self.auto = query is None
         player_id = self.relay.resolve_player(query, self.user)
-        if player_id is None and not self.auto:
-            self.queue.push(message("error", code="no_player", message="No such player"))
-            return
         if player_id is not None:
             await self._attach(player_id)
-        else:
+        elif self.auto:
             self.queue.push(message("status", state="no_player"))
+        else:
+            self.queue.push(message("error", code="no_player", message="No such player"))
         self._tasks.append(asyncio.create_task(self._follow_playing()))
 
     async def _attach(self, player_id: str) -> None:

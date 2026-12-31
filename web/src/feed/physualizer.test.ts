@@ -380,6 +380,108 @@ describe("PhysualizerFeed requests", () => {
   });
 });
 
+describe("PhysualizerFeed players", () => {
+  function playerSetup(player: string | null = null) {
+    const sockets: FakeSocket[] = [];
+    let gone = 0;
+    const feed = new PhysualizerFeed({
+      url: "ws://ma/physualizer/ws",
+      token: "secret",
+      player,
+      createSocket: (url) => {
+        const socket = new FakeSocket(url);
+        sockets.push(socket);
+        return socket;
+      },
+      nowUs: () => 1_000,
+      random: () => 0.5,
+      handlers: { onPlayerGone: () => gone++ },
+    });
+    const requests = (socket: FakeSocket) => socket.sent.filter((m) => typeof m["id"] === "string");
+    return { feed, sockets, requests, gone: () => gone };
+  }
+
+  it("lists players and keeps the chosen one for reconnects", async () => {
+    const { feed, sockets, requests } = playerSetup();
+    feed.start();
+    sockets[0]!.open();
+    sockets[0]!.text(server["hello with players"]);
+    expect(feed.supportsPlayers).toBe(true);
+    const listed = feed.listPlayers();
+    expect(requests(sockets[0]!)).toEqual([{ type: "players/list", id: "r1" }]);
+    sockets[0]!.text({ ...server["result players"], id: "r1" });
+    expect(await listed).toEqual([
+      { playerId: "kitchen", name: "Kitchen", playing: true },
+      { playerId: "office", name: "Office", playing: false },
+    ]);
+    const chosen = feed.selectPlayer("kitchen");
+    expect(requests(sockets[0]!)[1]).toEqual({ type: "player/select", id: "r2", player_id: "kitchen" });
+    sockets[0]!.text({ ...server["result player select"], id: "r2" });
+    await chosen;
+    expect(feed.chosenPlayer).toBe("kitchen");
+    sockets[0]!.remoteClose(1006);
+    vi.advanceTimersByTime(1_000);
+    sockets[1]!.open();
+    expect(sockets[1]!.sent.slice(0, 2)).toEqual([
+      { type: "auth", token: "secret", player: "kitchen" },
+      { type: "client/hello", protocol: [1], player: "kitchen" },
+    ]);
+    sockets[1]!.text(server["hello with players"]);
+    const followed = feed.selectPlayer(null);
+    expect(requests(sockets[1]!)).toEqual([{ type: "player/select", id: "r3", player_id: null }]);
+    sockets[1]!.text({ ...server["result player follow"], id: "r3" });
+    await followed;
+    expect(feed.chosenPlayer).toBeNull();
+  });
+
+  it("keeps the player when the server refuses it", async () => {
+    const { feed, sockets } = playerSetup();
+    feed.start();
+    sockets[0]!.open();
+    sockets[0]!.text(server["hello with players"]);
+    const chosen = feed.selectPlayer("attic");
+    sockets[0]!.text({ type: "result", id: "r1", ok: false, error: { code: "no_player", message: "No such player" } });
+    expect((await failure(chosen)).code).toBe("no_player");
+    expect(feed.chosenPlayer).toBeNull();
+  });
+
+  it("refuses player requests to an older server but still serves presets", async () => {
+    const { feed, sockets, requests } = playerSetup();
+    feed.start();
+    const held = feed.listPlayers();
+    const presets = feed.request("presets/list");
+    sockets[0]!.open();
+    sockets[0]!.text(server["hello"]);
+    expect(feed.supportsPlayers).toBe(false);
+    expect((await failure(held)).code).toBe("unsupported");
+    expect((await failure(feed.selectPlayer("kitchen"))).code).toBe("unsupported");
+    expect(requests(sockets[0]!)).toEqual([{ type: "presets/list", id: "r2" }]);
+    sockets[0]!.text({ ...server["result list"], id: "r2" });
+    await presets;
+  });
+
+  it("tells when a chosen player is gone, only on a server that can choose", () => {
+    const old = playerSetup("kitchen");
+    old.feed.start();
+    old.sockets[0]!.open();
+    old.sockets[0]!.text(server["hello"]);
+    old.sockets[0]!.text({ type: "error", code: "no_player", message: "No such player" });
+    expect(old.gone()).toBe(0);
+    const { feed, sockets, gone } = playerSetup("kitchen");
+    feed.start();
+    sockets[0]!.open();
+    sockets[0]!.text(server["hello with players"]);
+    sockets[0]!.text({ type: "error", code: "no_player", message: "No such player" });
+    expect(gone()).toBe(1);
+    const following = playerSetup();
+    following.feed.start();
+    following.sockets[0]!.open();
+    following.sockets[0]!.text(server["hello with players"]);
+    following.sockets[0]!.text({ type: "error", code: "no_player", message: "No such player" });
+    expect(following.gone()).toBe(0);
+  });
+});
+
 describe("physualizerFeedUrl", () => {
   it("uses the provider route", () => {
     expect(physualizerFeedUrl({ protocol: "https:", host: "ma:8095", pathname: "/physualizer/" }, "route")).toBe(

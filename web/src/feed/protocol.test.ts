@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import fixtures from "../../../tests/fixtures/protocol_v1.json";
 import {
+  PLAYERS_EXTENSION,
   PROTOCOL_VERSION,
   type ReportValue,
   agreedVersion,
@@ -13,6 +14,8 @@ import {
   parseFrame,
   splitChannels,
   parseMessage,
+  parsePlayers,
+  requestExtension,
   toMono,
 } from "./protocol";
 
@@ -97,6 +100,22 @@ describe("text messages", () => {
       audio: { sampleRate: 22_050, channels: 2, frameSamples: 1024 },
       flags: {},
     });
+  });
+
+  it("reads the players a server offers", () => {
+    expect(parseMessage(JSON.stringify(server["hello with players"]))).toMatchObject({
+      extensions: ["presets", "artwork", PLAYERS_EXTENSION],
+    });
+    expect(parsePlayers((server["result players"] as { data: unknown }).data)).toEqual([
+      { playerId: "kitchen", name: "Kitchen", playing: true },
+      { playerId: "office", name: "Office", playing: false },
+    ]);
+    expect(parsePlayers({ players: [{ player_id: "den" }, { player_id: "" }, null, { name: "x" }] })).toEqual([
+      { playerId: "den", name: "den", playing: false },
+    ]);
+    expect(parsePlayers(null)).toEqual([]);
+    expect(requestExtension("player/select")).toBe(PLAYERS_EXTENSION);
+    expect(requestExtension("display/get")).toBe("presets");
   });
 
   it("reads the flags the plugin settings set", () => {

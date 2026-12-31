@@ -4,6 +4,8 @@ import {
   type ArtworkFrame,
   type BeatFrame,
   type PcmFrame,
+  PLAYERS_EXTENSION,
+  type PlayerEntry,
   PRESETS_EXTENSION,
   PROTOCOL_MISMATCH_CODE,
   type ReportValue,
@@ -20,6 +22,8 @@ import {
   clientTime,
   parseFrame,
   parseMessage,
+  parsePlayers,
+  requestExtension,
 } from "./protocol";
 
 export type PhysualizerFeedState = "connecting" | "streaming" | "waiting" | "auth_failed" | "incompatible" | "stopped";
@@ -31,6 +35,7 @@ export interface PhysualizerHandlers {
   onPalette?(colors: Readonly<Record<string, Rgb | null>>): void;
   onArtwork?(artwork: ArtworkFrame): void;
   onPlayer?(playerId: string, name: string): void;
+  onPlayerGone?(): void;
   onStatus?(state: string): void;
   onStreamReset?(generation: number | null): void;
   onState?(state: PhysualizerFeedState, detail?: string): void;
@@ -65,6 +70,7 @@ export class RequestFailure extends Error {
 
 interface PendingRequest {
   readonly message: object;
+  readonly extension: string;
   readonly resolve: (data: unknown) => void;
   readonly reject: (error: RequestFailure) => void;
   readonly timer: ReturnType<typeof setTimeout>;
@@ -125,6 +131,7 @@ export class PhysualizerFeed {
   private lastState: PhysualizerFeedState | null = null;
   private lastDetail: string | undefined;
   private extensions: readonly string[] | null = null;
+  private player: string | null;
   private requestCounter = 0;
   private readonly pending = new Map<RequestId, PendingRequest>();
   private readonly createSocket: (url: string) => SocketLike;
@@ -136,6 +143,7 @@ export class PhysualizerFeed {
     this.createSocket = options.createSocket ?? ((url) => new WebSocket(url));
     this.nowUs = options.nowUs ?? (() => Math.round(performance.now() * 1000));
     this.random = options.random ?? Math.random;
+    this.player = options.player;
   }
 
   start(): void {
@@ -158,9 +166,27 @@ export class PhysualizerFeed {
     return this.extensions?.includes(PRESETS_EXTENSION) ?? false;
   }
 
+  get supportsPlayers(): boolean {
+    return this.extensions?.includes(PLAYERS_EXTENSION) ?? false;
+  }
+
+  get chosenPlayer(): string | null {
+    return this.player;
+  }
+
+  async listPlayers(): Promise<PlayerEntry[]> {
+    return parsePlayers(await this.request("players/list"));
+  }
+
+  async selectPlayer(playerId: string | null): Promise<void> {
+    await this.request("player/select", { player_id: playerId });
+    this.player = playerId;
+  }
+
   request(type: RequestType, fields: Readonly<Record<string, unknown>> = {}, timeoutMs?: number): Promise<unknown> {
     if (!this.running) return Promise.reject(new RequestFailure("stopped", "The display is not connected"));
-    if (this.extensions && !this.supportsPresets) return Promise.reject(unsupported());
+    const extension = requestExtension(type);
+    if (this.extensions && !this.extensions.includes(extension)) return Promise.reject(unsupported(extension));
     if (this.pending.size >= MAX_PENDING_REQUESTS) return Promise.reject(new RequestFailure("busy", "Too many requests at once"));
     const id = `r${++this.requestCounter}`;
     return new Promise((resolve, reject) => {
@@ -168,7 +194,7 @@ export class PhysualizerFeed {
         this.pending.delete(id);
         reject(new RequestFailure("timeout", "The server did not answer in time"));
       }, timeoutMs ?? this.options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS);
-      const entry: PendingRequest = { message: clientRequest(type, id, fields), resolve, reject, timer, sent: false };
+      const entry: PendingRequest = { message: clientRequest(type, id, fields), extension, resolve, reject, timer, sent: false };
       this.pending.set(id, entry);
       if (this.greeted) this.sendRequest(entry);
     });
@@ -213,8 +239,8 @@ export class PhysualizerFeed {
     socket.binaryType = "arraybuffer";
     this.socket = socket;
     socket.onopen = () => {
-      if (this.options.token) this.send(authMessage(this.options.token, this.options.player));
-      this.send(clientHello(this.options.player));
+      if (this.options.token) this.send(authMessage(this.options.token, this.player));
+      this.send(clientHello(this.player));
       this.syncSent = 0;
       this.clock.restart();
       this.sync();
@@ -269,11 +295,12 @@ export class PhysualizerFeed {
         this.extensions = message.extensions;
         handlers.onFlags?.(message.flags);
         for (const report of this.pendingReports.splice(0)) this.send(clientReport(report));
-        if (this.supportsPresets) {
-          for (const entry of this.pending.values()) if (!entry.sent) this.sendRequest(entry);
-        } else {
-          const error = unsupported();
-          this.failRequests(() => true, "unsupported", error.message);
+        for (const [id, entry] of this.pending) {
+          if (!message.extensions.includes(entry.extension)) {
+            clearTimeout(entry.timer);
+            this.pending.delete(id);
+            entry.reject(unsupported(entry.extension));
+          } else if (!entry.sent) this.sendRequest(entry);
         }
         this.setState("waiting", "Waiting for playback");
         break;
@@ -312,6 +339,7 @@ export class PhysualizerFeed {
           this.setState("incompatible", incompatibleDetail(message.supported, message.serverVersion));
         } else {
           this.setState("waiting", message.message || message.code);
+          if (message.code === "no_player" && this.player !== null && this.supportsPlayers) handlers.onPlayerGone?.();
         }
         break;
       case "result":
@@ -403,6 +431,7 @@ export class PhysualizerFeed {
   }
 }
 
-function unsupported(): RequestFailure {
-  return new RequestFailure("unsupported", "This Physualizer plugin has no preset store; update the plugin");
+function unsupported(extension: string): RequestFailure {
+  const missing = extension === PLAYERS_EXTENSION ? "can not choose players" : "has no preset store";
+  return new RequestFailure("unsupported", `This Physualizer plugin ${missing}; update the plugin`);
 }

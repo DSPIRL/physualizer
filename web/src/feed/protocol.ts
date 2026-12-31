@@ -11,6 +11,7 @@ export const BEAT_FRAME_BYTES = 16;
 export const MAX_FRAME_SAMPLES = 8192;
 export const PROTOCOL_MISMATCH_CODE = 4002;
 export const PRESETS_EXTENSION = "presets";
+export const PLAYERS_EXTENSION = "players";
 export const MAX_REQUEST_ID = 64;
 
 export type RequestType =
@@ -20,7 +21,33 @@ export type RequestType =
   | "presets/delete"
   | "favourites/set"
   | "display/get"
-  | "display/set";
+  | "display/set"
+  | "players/list"
+  | "player/select";
+
+export const requestExtension = (type: RequestType): string =>
+  type === "players/list" || type === "player/select" ? PLAYERS_EXTENSION : PRESETS_EXTENSION;
+
+export interface PlayerEntry {
+  readonly playerId: string;
+  readonly name: string;
+  readonly playing: boolean;
+}
+
+export function parsePlayers(data: unknown): PlayerEntry[] {
+  const players = typeof data === "object" && data !== null ? (data as Record<string, unknown>)["players"] : null;
+  if (!Array.isArray(players)) return [];
+  const found: PlayerEntry[] = [];
+  for (const entry of players) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const body = entry as Record<string, unknown>;
+    const playerId = body["player_id"];
+    if (typeof playerId !== "string" || !playerId) continue;
+    const name = typeof body["name"] === "string" && body["name"] ? body["name"] : playerId;
+    found.push({ playerId, name, playing: body["playing"] === true });
+  }
+  return found;
+}
 
 export type RequestId = string | number;
 
