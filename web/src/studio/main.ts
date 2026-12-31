@@ -45,6 +45,7 @@ import { CodeEditor, marksFor } from "./editor";
 import { bindSaveShortcut } from "./keys";
 import { Banner, isShaderTab, PreviewFrame, TabStrip, tabState, waitingBanner } from "./layout";
 import { chooseTemplate, confirmDialog } from "./dialogs";
+import { AudioMeters } from "./meters";
 import { TEMPLATES } from "./templates";
 import { DraftKeeper, ExternalDrafts, feedOutcome, type PersistResult, StudioDocument } from "./session";
 import { applyBeatOverrides, applyFeatureOverrides, OVERRIDE_RANGES, type OverrideInput, type Overrides } from "./overrides";
@@ -220,6 +221,8 @@ function start(
   const side = element("aside", "studio-side");
   const canvas = element("canvas", "preview");
   const previewFrame = new PreviewFrame(canvas, t);
+  const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)") ?? null;
+  const meters = guide ? new AudioMeters(t, () => reducedMotion?.matches ?? false) : null;
   const audioLabel = element("label", "field");
   const audioSelect = element("select");
   for (const choice of ["live", ...TEST_SIGNALS] as const) {
@@ -249,7 +252,7 @@ function start(
   volumeSlider.setAttribute("aria-label", t.t("studio.volume"));
   listenRow.append(listenButton, volumeSlider);
   const listening = flags.enabled("studio_listen");
-  side.append(previewFrame.element, audioLabel, ...(listening ? [listenRow] : []), beatRow, overridesBox);
+  side.append(previewFrame.element, ...(meters ? [meters.element] : []), audioLabel, ...(listening ? [listenRow] : []), beatRow, overridesBox);
   const body = element("main", "studio-main");
   body.append(editors, side);
   root.replaceChildren(header, banner.element, body);
@@ -985,6 +988,12 @@ function start(
     beat.advance(dt);
     const beats = applyBeatOverrides(beat, overrides);
     const current = applyFeatureOverrides(features, overrides);
+    meters?.update(
+      { bass: current.levels.bass.fast, mid: current.levels.mid.fast, treb: current.levels.treb.fast, rms: current.levels.rms.fast },
+      beats.pulse,
+      beat.count,
+      nowMs,
+    );
     const [width, height] = stage.stats?.internal ?? [16, 9];
     const playing = audio === "live" ? feedState === "streaming" : audio !== "silence";
     stage.render({
@@ -1006,7 +1015,7 @@ function start(
       waveform,
       spectrum,
       beatSourceName: source,
-      allowShake: !(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false),
+      allowShake: !(reducedMotion?.matches ?? false),
       track: testTrack,
     });
   };

@@ -440,6 +440,12 @@
       "template_pulse_description": "One glowing circle that grows on every beat.",
       "template_trails": "Feedback trails",
       "template_trails_description": "A waveform ring leaving spinning trails through feedback.",
+      "meters": "Audio meters",
+      "meter_bass": "Bass",
+      "meter_mid": "Mid",
+      "meter_treb": "Treble",
+      "meter_volume": "Volume",
+      "meter_beat": "Beat",
       "drafts_off": "Draft recovery is off because this browser does not let the Studio store data."
     },
     "browser": {
