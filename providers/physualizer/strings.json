@@ -430,6 +430,8 @@
       "stop_waiting": "Stop waiting",
       "new": "New",
       "new_title": "Start from a template",
+      "import": "Import",
+      "import_title": "Open a .physualizer.json file",
       "new_intro": "Pick a small starting point. It opens untitled; use Save as new to keep it.",
       "untitled": "Untitled",
       "cancel": "Cancel",
@@ -624,7 +626,12 @@
       },
       "params_intro": "Changing a control sets that param's default in the preset.",
       "params_empty": "This preset has no params. Declare them under \"params\" in the JSON tab.",
-      "params_unavailable": "Fix the problems first to edit params here."
+      "params_unavailable": "Fix the problems first to edit params here.",
+      "import_too_large": "{0} is too large to import. The limit is {1} KB.",
+      "import_invalid_json": "{0} is not valid JSON: {1}",
+      "import_invalid": "{0} is not a preset the Studio can open. {1}",
+      "import_failed": "{0} could not be read.",
+      "import_done": "Imported {0}. It is not saved yet: use Save as new to keep it."
     },
     "browser": {
       "title": "Presets",

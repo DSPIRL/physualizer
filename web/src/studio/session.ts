@@ -76,6 +76,11 @@ export class StudioDocument {
 
 export type PersistResult = PutResult | "skipped";
 
+export function leaveIsSafe(result: PersistResult, doc: Pick<StudioDocument, "dirty" | "baseId">): boolean {
+  if (result === "ok") return true;
+  return result === "skipped" && !(doc.dirty && doc.baseId === null);
+}
+
 export class DraftKeeper {
   private timer: ReturnType<typeof setTimeout> | null = null;
 

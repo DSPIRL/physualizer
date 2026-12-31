@@ -3,7 +3,9 @@ import { createTranslator } from "../i18n";
 import { checkDraft, isParamPath, WORKSPACE_TABS, type WorkspaceTab } from "./diagnostics";
 import { chooseTemplate, confirmDialog } from "./dialogs";
 import { Draft, draftText } from "./draft";
+import { bindFileDrop, readImport } from "./importer";
 import { TabStrip, tabState } from "./layout";
+import { MAX_PRESET_BYTES } from "../presets/api";
 import { AudioMeters, BEAT_RECENT_MS, meterFill } from "./meters";
 import { BUILTINS, CONSTANTS } from "../expr/builtins";
 import { BUNDLED } from "../preset/bundled";
@@ -11,6 +13,7 @@ import type { Preset } from "../preset/format";
 import { CodeEditor } from "./editor";
 import { draftControls, ParamsView } from "./params";
 import { FUNCTION_ARGS, ReferencePanel, referenceEntries } from "./reference";
+import { leaveIsSafe } from "./session";
 import { TEMPLATES } from "./templates";
 
 const t = createTranslator({ url: "en", storage: null, languages: [] });
@@ -283,5 +286,65 @@ describe("params view", () => {
     expect(isParamPath("paramsx")).toBe(false);
     const strip = new TabStrip<WorkspaceTab>(WORKSPACE_TABS, "t", () => undefined);
     expect([...strip.element.querySelectorAll("[role='tab']")].map((b) => b.id)).toContain("t-params");
+  });
+});
+
+describe("import", () => {
+  const file = (text: string, name = "x.physualizer.json") => new File([text], name, { type: "application/json" });
+  const valid = () => draftText(TEMPLATES[0]?.build("Imported", "A test"));
+
+  it("accepts a valid preset", async () => {
+    const result = await readImport(file(valid()));
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.preset.meta.name).toBe("Imported");
+  });
+
+  it("rejects invalid JSON, the wrong schema and files over the viewer limit", async () => {
+    expect(await readImport(file("{ nope"))).toMatchObject({ ok: false, error: "invalid_json" });
+    const wrong = await readImport(file(JSON.stringify({ format: 1, meta: { name: "x" }, layers: { scene: { elements: [{ type: "nope", id: "a" }] } } })));
+    expect(wrong).toMatchObject({ ok: false, error: "invalid" });
+    if (!wrong.ok) expect(wrong.detail).not.toBe("");
+    expect(await readImport(file(JSON.stringify([1, 2])))).toMatchObject({ ok: false, error: "invalid" });
+    const big = await readImport(file(" ".repeat(MAX_PRESET_BYTES + 1)));
+    expect(big).toEqual({ ok: false, error: "too_large", detail: "256" });
+  });
+
+  it("takes the first dropped file only when enabled", () => {
+    const target = document.createElement("div");
+    document.body.append(target);
+    const seen: string[] = [];
+    let enabled = true;
+    const stop = bindFileDrop(target, (f) => seen.push(f.name), () => enabled);
+    const drag = (type: string, files: File[] = []) => {
+      const event = new Event(type, { bubbles: true, cancelable: true }) as DragEvent;
+      Object.defineProperty(event, "dataTransfer", { value: { types: ["Files"], files, dropEffect: "none" } });
+      target.dispatchEvent(event);
+      return event;
+    };
+    expect(drag("dragenter").defaultPrevented).toBe(true);
+    expect(target.classList.contains("dropping")).toBe(true);
+    expect(drag("dragover").defaultPrevented).toBe(true);
+    drag("drop", [file("{}", "a.json"), file("{}", "b.json")]);
+    expect(seen).toEqual(["a.json"]);
+    expect(target.classList.contains("dropping")).toBe(false);
+    enabled = false;
+    expect(drag("dragover").defaultPrevented).toBe(false);
+    drag("drop", [file("{}", "c.json")]);
+    expect(seen).toEqual(["a.json"]);
+    stop();
+    enabled = true;
+    drag("drop", [file("{}", "d.json")]);
+    expect(seen).toEqual(["a.json"]);
+  });
+});
+
+describe("leaving an untitled preset", () => {
+  it("asks before dropping edits that were never stored", () => {
+    expect(leaveIsSafe("skipped", { dirty: true, baseId: null })).toBe(false);
+    expect(leaveIsSafe("skipped", { dirty: false, baseId: null })).toBe(true);
+    expect(leaveIsSafe("skipped", { dirty: false, baseId: "bundled:orbit" })).toBe(true);
+    expect(leaveIsSafe("ok", { dirty: true, baseId: "bundled:orbit" })).toBe(true);
+    expect(leaveIsSafe("conflict", { dirty: true, baseId: "bundled:orbit" })).toBe(false);
+    expect(leaveIsSafe("failed", { dirty: true, baseId: "bundled:orbit" })).toBe(false);
   });
 });

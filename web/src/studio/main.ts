@@ -49,10 +49,11 @@ import { bindSaveShortcut } from "./keys";
 import { Banner, isShaderTab, PreviewFrame, TabStrip, tabState, waitingBanner } from "./layout";
 import { chooseTemplate, confirmDialog } from "./dialogs";
 import { AudioMeters } from "./meters";
+import { bindFileDrop, readImport } from "./importer";
 import { draftControls, draftParams, ParamsView } from "./params";
 import { ReferencePanel } from "./reference";
 import { TEMPLATES } from "./templates";
-import { DraftKeeper, ExternalDrafts, feedOutcome, type PersistResult, StudioDocument } from "./session";
+import { DraftKeeper, ExternalDrafts, feedOutcome, leaveIsSafe, type PersistResult, StudioDocument } from "./session";
 import { applyBeatOverrides, applyFeatureOverrides, OVERRIDE_RANGES, type OverrideInput, type Overrides } from "./overrides";
 import { TestPlayback } from "./playback";
 import { TEST_RATE, TEST_SIGNALS, type TestSignal, TestSignalSource } from "./signals";
@@ -188,11 +189,19 @@ function start(
   const newButton = element("button", "", t.t("studio.new"));
   newButton.type = "button";
   newButton.title = t.t("studio.new_title");
+  const importButton = element("button", "", t.t("studio.import"));
+  importButton.type = "button";
+  importButton.title = t.t("studio.import_title");
+  const importInput = element("input");
+  importInput.type = "file";
+  importInput.accept = ".json,application/json";
+  importInput.hidden = true;
+  importInput.tabIndex = -1;
   const saveButton = element("button", "", t.t("studio.save"));
   const saveAsButton = element("button", "primary", t.t("studio.save_as"));
   const exportButton = element("button", "", t.t("studio.export"));
   for (const button of [saveButton, saveAsButton, exportButton]) button.type = "button";
-  actions.append(...(guide ? [newButton] : []), saveButton, saveAsButton, exportButton);
+  actions.append(...(guide ? [newButton, importButton, importInput] : []), saveButton, saveAsButton, exportButton);
   const session = element("div", "studio-session");
   const connection = element("span", "connection");
   const connectButton = element("button", "", t.t("studio.connect"));
@@ -608,7 +617,7 @@ function start(
   };
   const confirmLeave = async (): Promise<boolean> => {
     const left = keeper.leave();
-    if (left === "ok" || left === "skipped") return true;
+    if (leaveIsSafe(left, doc)) return true;
     const message = t.t(left === "conflict" ? "studio.discard_conflict" : "studio.discard");
     if (!guide) return confirm(message);
     return confirmDialog(overlay, { title: t.t("studio.leave_title"), message, confirm: t.t("studio.leave_confirm"), cancel: t.t("studio.cancel") });
@@ -724,6 +733,39 @@ function start(
   );
   saveButton.addEventListener("click", () => void saveWith("current"));
   saveAsButton.addEventListener("click", () => void saveWith("new"));
+  const importFile = async (file: File) => {
+    let result;
+    try {
+      result = await readImport(file, { capabilities, id: "studio:import" });
+    } catch {
+      banner.show({ topic: "import", tone: "warn", text: t.t("studio.import_failed", file.name) });
+      return;
+    }
+    if (!result.ok) {
+      const text =
+        result.error === "too_large"
+          ? t.t("studio.import_too_large", file.name, result.detail)
+          : result.error === "invalid_json"
+            ? t.t("studio.import_invalid_json", file.name, result.detail)
+            : t.t("studio.import_invalid", file.name, result.detail);
+      banner.show({ topic: "import", tone: "warn", text });
+      return;
+    }
+    const preset = result.preset;
+    await switchTo(() => {
+      load(null, preset, { flush: false });
+      banner.show({ topic: "import", tone: "info", text: t.t("studio.import_done", preset.meta.name || file.name) });
+    });
+  };
+  if (guide) {
+    importButton.addEventListener("click", () => importInput.click());
+    importInput.addEventListener("change", () => {
+      const file = importInput.files?.[0];
+      importInput.value = "";
+      if (file) void importFile(file);
+    });
+    bindFileDrop(root, (file) => void importFile(file), () => !modalOpen(overlay) && !switching);
+  }
   exportButton.addEventListener("click", () => {
     const body = doc.draft.value;
     if (!body) return;
