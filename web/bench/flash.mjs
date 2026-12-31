@@ -45,7 +45,7 @@ try {
   if (process.env.FLASH_OUTPUT) writeFileSync(process.env.FLASH_OUTPUT, `${JSON.stringify(rows, null, 2)}\n`);
   for (const row of rows) {
     const verdict = row.passed === null ? "info" : row.passed ? "pass" : "FAIL";
-    process.stdout.write(`${verdict.padEnd(5)} ${row.limiter.padEnd(3)} ${row.size.padEnd(10)} ${row.scenario.padEnd(80)} x${String(row.coverage).padEnd(5)} area in ${String(row.inputArea).padEnd(5)} out ${String(row.outputArea).padEnd(5)} diff ${row.maxDifference}\n`);
+    process.stdout.write(`${verdict.padEnd(5)} ${row.limiter.padEnd(3)} ${row.size.padEnd(10)} ${row.scenario.padEnd(80)} x${String(row.coverage).padEnd(5)} area in ${String(row.inputArea).padEnd(5)} out ${String(row.outputArea).padEnd(5)} diff ${row.maxDifference}${row.settleSec === undefined ? "" : ` settle ${row.settleSec} s, peak changed ${row.peakChanged}`}\n`);
   }
   process.stdout.write(`${status}\n`);
   code = status.startsWith("Finished: 0 failed") ? 0 : 1;

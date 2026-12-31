@@ -1,5 +1,5 @@
-import { AreaFlashLimiter } from "../src/engine/areaFlash";
-import type { RenderTarget } from "../src/engine/targets";
+import { AreaFlashLimiter, RECOVERY_SEC } from "../src/engine/areaFlash";
+import { createTarget, deleteTarget, type RenderTarget } from "../src/engine/targets";
 import { FlashOracle, type Rect } from "./flashOracle";
 
 if (!import.meta.env.DEV) throw new Error("The flash check is development only");
@@ -8,9 +8,16 @@ type Color = readonly [number, number, number];
 type Kind = "single" | "aggregate" | "steady" | "pulse" | "motion" | "below";
 
 interface Limiter {
-  target(width: number, height: number): RenderTarget;
+  target(width: number, height: number): RenderTarget | null;
   present(dtSec: number): void;
   dispose(): void;
+  readonly mode?: string;
+}
+
+interface Disruption {
+  readonly width?: number;
+  readonly failing?: "all" | "state";
+  readonly lost?: boolean;
 }
 
 interface Spot {
@@ -28,6 +35,9 @@ interface Scenario {
   readonly bounds: Rect;
   readonly coverage: number;
   readonly exact?: boolean;
+  readonly disrupt?: (t: number, frame: number) => Disruption;
+  readonly settleAfter?: number;
+  readonly modes?: string;
   readonly paint: (t: number) => { readonly background: Color; readonly rects: readonly (readonly [Rect, Color])[] };
 }
 
@@ -97,9 +107,9 @@ function scenarios(w: number, h: number): Scenario[] {
   const coverage = (spots: readonly Spot[], win: Rect) => spots.reduce((sum, spot) => sum + overlap(spot.rect, win), 0) / threshold;
   const around = (rect: Rect) => window(Math.min(w - fw, Math.max(0, rect[0] + rect[2] / 2 - fw / 2)), Math.min(h - fh, Math.max(0, rect[1] + rect[3] / 2 - fh / 2)));
   const out: Scenario[] = [];
-  const hazard = (name: string, kind: Kind, spots: readonly Spot[], bounds: Rect, win: Rect, pattern: Pattern, options: { fps?: number; drop?: number; on?: Color; off?: Color; exact?: boolean; duration?: number } = {}) => {
+  const hazard = (name: string, kind: Kind, spots: readonly Spot[], bounds: Rect, win: Rect, pattern: Pattern, options: { fps?: number; drop?: number; on?: Color; off?: Color; exact?: boolean; duration?: number; disrupt?: Scenario["disrupt"]; modes?: string } = {}) => {
     out.push({
-      name, kind, fps: options.fps ?? 60, duration: options.duration ?? 2.2, drop: options.drop ?? 0, bounds, coverage: coverage(spots, win), exact: options.exact ?? false,
+      name, kind, fps: options.fps ?? 60, duration: options.duration ?? 2.2, drop: options.drop ?? 0, bounds, coverage: coverage(spots, win), exact: options.exact ?? false, ...(options.disrupt ? { disrupt: options.disrupt } : {}), ...(options.modes ? { modes: options.modes } : {}),
       paint: flashing(spots, pattern, options.on ?? WHITE, options.off ?? BLACK),
     });
   };
@@ -233,6 +243,18 @@ function scenarios(w: number, h: number): Scenario[] {
     hazard(`third-tile dots, centre, four phases 10 Hz in bursts, ${rate}`, "aggregate", quarters, centreWin, centreWin, { hertz: 10, burst, ...quarterPhases }, { fps });
   }
   const full: Rect = [0, 0, w, h];
+  const wider = w + 1;
+  const disruptions: [string, number, Scenario["disrupt"], string | undefined][] = [
+    ["resizing between two widths every frame", 3, (_t, frame) => ({ width: frame % 2 ? wider : w }), "live"],
+    ["one resize at 1 s", 3, (t) => ({ width: t >= 1 ? wider : w }), "live"],
+    ["state allocation failing from 0.5 s to 2 s", 3.5, (t) => (t >= 0.5 && t < 2 ? { width: wider, failing: "state" } : {}), "live dim live"],
+    ["all allocation failing from 0.5 s to 2 s", 3.5, (t) => (t >= 0.5 && t < 2 ? { width: wider, failing: "all" } : {}), "live dark live"],
+    ["state allocation failing every other frame while resizing every frame", 3.5, (_t, frame) => ({ width: frame % 2 ? wider : w, ...(frame % 4 < 2 ? { failing: "state" as const } : {}) }), undefined],
+    ["context lost at 1 s and restored at 1.1 s", 3, (t) => ({ lost: t >= 1 && t < 1.1 }), "live lost live"],
+  ];
+  for (const [name, duration, disrupt, modes] of disruptions) {
+    for (const hertz of [10, 30]) hazard(`square centred ${hertz} Hz, ${name}`, "single", [{ rect: centred, group: 0 }], centred, around(centred), { hertz }, { exact: true, duration, disrupt, ...(modes ? { modes } : {}) });
+  }
   const steady = (background: Color, rects: readonly (readonly [Rect, Color])[] = []) => () => ({ background, rects });
   out.push({ name: "steady white", kind: "steady", fps: 60, duration: 0.7, drop: 0, bounds: full, coverage: 0, paint: steady(WHITE) });
   const pattern: (readonly [Rect, Color])[] = [
@@ -245,13 +267,13 @@ function scenarios(w: number, h: number): Scenario[] {
   for (const [percent, code] of [[20, 184], [30, 199]] as const) {
     for (const [fps, drop] of [[60, 0], [30, 0], [30, 0.2]] as const) {
       out.push({
-        name: `beat pulse ${percent}% at 2 Hz, ${fps} fps${drop ? ", 20% dropped frames" : ""}`, kind: "pulse", fps, duration: 2.2, drop, bounds: full, coverage: 0,
+        name: `beat pulse ${percent}% at 2 Hz, ${fps} fps${drop ? ", 20% dropped frames" : ""}`, kind: "pulse", fps, duration: RECOVERY_SEC + 2.2, drop, bounds: full, coverage: 0,
         paint: (t) => ({ background: grey((beat(t, 0.05) ? code : 153) / 255), rects: [] }),
       });
     }
   }
   out.push({
-    name: "beat pulse 30% at 2 Hz over a pattern, 60 fps", kind: "pulse", fps: 60, duration: 2.2, drop: 0, bounds: full, coverage: 0,
+    name: "beat pulse 30% at 2 Hz over a pattern, 60 fps", kind: "pulse", fps: 60, duration: RECOVERY_SEC + 2.2, drop: 0, bounds: full, coverage: 0,
     paint: (t) => {
       const up = beat(t, 0.05) ? 1.3 : 1;
       return { background: grey(Math.min(1, 0.45 * up)), rects: pattern.map(([rect, color]) => [rect, color.map((c) => Math.min(1, c * 0.75 * up)) as unknown as Color] as const) };
@@ -277,6 +299,20 @@ function scenarios(w: number, h: number): Scenario[] {
     paint: (t) => ({ background: BLACK, rects: [[[Math.round(((t * 0.5 * w) % (w + barW)) - barW), 0, barW, h], WHITE]] }),
   });
   moving("bright dot crossing inverting 10 Hz third-tile dots", [tile, tile], h / 2 - tile / 2 + tile / 4, 0.5, inverting);
+  out.push({
+    name: "steady bright pattern resized every frame", kind: "steady", fps: 60, duration: 0.7, drop: 0, bounds: full, coverage: 0,
+    paint: steady(grey(0.85), pattern), disrupt: (_t, frame) => ({ width: frame % 2 ? wider : w }),
+  });
+  const dot = (t: number) => {
+    const x = Math.round((t * 0.5 * w) % (w + tile)) - tile;
+    const rect = clip([x, Math.round(h / 2 - tile / 2), tile, tile], w, h);
+    return { background: BLACK, rects: rect ? [[rect, WHITE] as const] : [] };
+  };
+  out.push({ name: "bright dot moving at half a width per second, one resize at 2 s", kind: "motion", fps: 60, duration: 4, drop: 0, bounds: [0, Math.round(h / 2 - tile), w, 2 * tile], coverage: 0, paint: dot, disrupt: (t) => ({ width: t >= 2 ? wider : w }), settleAfter: 2 });
+  out.push({
+    name: "beat pulse 30% at 2 Hz, one resize at 2 s", kind: "motion", fps: 60, duration: 4, drop: 0, bounds: full, coverage: 0,
+    paint: (t) => ({ background: grey((beat(t, 0.05) ? 199 : 153) / 255), rects: [] }), disrupt: (t) => ({ width: t >= 2 ? wider : w }), settleAfter: 2,
+  });
   const below: [string, Rect][] = [
     ["single tile on a tile corner", [corner(w / 2) - tile / 2, corner(h / 2) - tile / 2, tile, tile]],
     ["single tile aligned", [corner(w / 3), corner(h / 3), tile, tile]],
@@ -309,17 +345,43 @@ function frameTimes(scenario: Scenario): number[] {
   }
 }
 
+function faulty(gl: WebGL2RenderingContext, fault: { readonly failing?: "all" | "state" | undefined }): WebGL2RenderingContext {
+  let pending = 0;
+  return new Proxy(gl, {
+    get(target, prop) {
+      if (prop === "checkFramebufferStatus" && fault.failing === "all") return () => 0;
+      if (prop === "texStorage2D") {
+        return (...args: Parameters<WebGL2RenderingContext["texStorage2D"]>) => {
+          if (fault.failing === "state" && args[2] === target.RG32UI) pending = target.OUT_OF_MEMORY;
+          target.texStorage2D(...args);
+        };
+      }
+      if (prop === "getError") {
+        return () => {
+          const error = pending || target.getError();
+          pending = 0;
+          return error;
+        };
+      }
+      const value = Reflect.get(target, prop, target) as unknown;
+      return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+    },
+  });
+}
+
 function run(scenario: Scenario, w: number, h: number, names: readonly string[]) {
   const canvas = document.createElement("canvas");
-  canvas.width = w;
+  canvas.width = scenario.disrupt ? w + 1 : w;
   canvas.height = h;
-  const gl = canvas.getContext("webgl2", { antialias: false, alpha: false, preserveDrawingBuffer: true });
-  if (!gl) throw new Error("WebGL2 is unavailable");
+  const raw = canvas.getContext("webgl2", { antialias: false, alpha: false, preserveDrawingBuffer: true });
+  if (!raw) throw new Error("WebGL2 is unavailable");
+  const fault: { failing?: "all" | "state" | undefined } = {};
+  const gl = scenario.disrupt ? faulty(raw, fault) : raw;
+  const source = createTarget(raw, canvas.width, h, { internalFormat: raw.RGBA8, type: raw.UNSIGNED_BYTE, float: false });
   const limiters = names.map((name) => {
     const make = LIMITERS[name];
     if (!make) throw new Error(`Unknown limiter ${name}`);
-    const limiter = make(gl);
-    return { name, limiter, input: limiter.target(w, h) };
+    return { name, make, limiter: make(gl) as Limiter | null, modes: [] as [number, string][] };
   });
   const times = frameTimes(scenario);
   const { width: fw, height: fh } = field(w, h);
@@ -330,46 +392,85 @@ function run(scenario: Scenario, w: number, h: number, names: readonly string[])
   const outputs = limiters.map(() => oracle());
   const [bx, by, bw, bh] = scenario.bounds;
   const px = new Uint8Array(bw * bh * 4);
+  const seen = new Uint8Array(bw * bh * 4);
+  const settle = limiters.map(() => ({ last: -1, peak: 0 }));
   const read = (frame: number, capture: FlashOracle) => {
     gl.readPixels(bx, h - by - bh, bw, bh, gl.RGBA, gl.UNSIGNED_BYTE, px);
     capture.record(frame, px);
   };
-  times.forEach((t, frame) => {
+  const paint = (framebuffer: WebGLFramebuffer, width: number, t: number) => {
     const { background, rects } = scenario.paint(t);
-    const dt = frame === 0 ? 1 / scenario.fps : t - times[frame - 1]!;
-    limiters.forEach(({ limiter, input: target }, index) => {
-      gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
-      gl.viewport(0, 0, w, h);
-      gl.disable(gl.SCISSOR_TEST);
-      gl.clearColor(background[0], background[1], background[2], 1);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    gl.viewport(0, 0, width, h);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.clearColor(background[0], background[1], background[2], 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.SCISSOR_TEST);
+    for (const [[x, y, rw, rh], color] of rects) {
+      gl.scissor(x, h - y - rh, rw, rh);
+      gl.clearColor(color[0], color[1], color[2], 1);
       gl.clear(gl.COLOR_BUFFER_BIT);
-      gl.enable(gl.SCISSOR_TEST);
-      for (const [[x, y, rw, rh], color] of rects) {
-        gl.scissor(x, h - y - rh, rw, rh);
-        gl.clearColor(color[0], color[1], color[2], 1);
-        gl.clear(gl.COLOR_BUFFER_BIT);
+    }
+    gl.disable(gl.SCISSOR_TEST);
+  };
+  times.forEach((t, frame) => {
+    const dt = frame === 0 ? 1 / scenario.fps : t - times[frame - 1]!;
+    const disruption = scenario.disrupt?.(t, frame) ?? {};
+    fault.failing = disruption.failing;
+    const width = disruption.width ?? w;
+    limiters.forEach((entry, index) => {
+      if (disruption.lost) {
+        entry.limiter?.dispose();
+        entry.limiter = null;
+      } else {
+        entry.limiter ??= entry.make(gl);
       }
-      gl.disable(gl.SCISSOR_TEST);
-      if (index === 0) read(frame, input);
-      limiter.present(dt);
+      const target = entry.limiter?.target(width, h) ?? null;
+      paint(target ? target.framebuffer : source.framebuffer, width, t);
+      if (index === 0) {
+        read(frame, input);
+        seen.set(px);
+      }
+      if (disruption.lost) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.clearColor(0, 0, 0, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+      } else {
+        entry.limiter?.present(dt);
+      }
+      const mode = entry.limiter?.mode ?? "lost";
+      if (mode !== entry.modes.at(-1)?.[1]) entry.modes.push([frame, mode]);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       read(frame, outputs[index]!);
+      if (scenario.settleAfter !== undefined && t >= scenario.settleAfter) {
+        let changed = 0;
+        for (let i = 0; i < px.length; i += 4) {
+          if (Math.max(Math.abs(px[i]! - seen[i]!), Math.abs(px[i + 1]! - seen[i + 1]!), Math.abs(px[i + 2]! - seen[i + 2]!)) > 2) changed++;
+        }
+        if (changed > 0) settle[index]!.last = t - scenario.settleAfter;
+        settle[index]!.peak = Math.max(settle[index]!.peak, changed / (bw * bh));
+      }
     });
   });
-  for (const { limiter } of limiters) limiter.dispose();
-  gl.getExtension("WEBGL_lose_context")?.loseContext();
+  for (const { limiter } of limiters) limiter?.dispose();
+  deleteTarget(raw, source);
+  raw.getExtension("WEBGL_lose_context")?.loseContext();
   const hazardous = scenario.kind === "single" || scenario.kind === "aggregate";
   const measured = !coarse;
   const before = measured ? input.measure(times) : { area: 0, general: 0, red: 0 };
   const rejected = hazardous && before.area <= 1;
-  return limiters.map(({ name }, index) => {
+  return limiters.map(({ name, modes }, index) => {
     const output = outputs[index]!;
     const after = measured ? output.measure(times) : { area: 0, general: 0, red: 0 };
-    const difference = input.maxDifference(output);
-    const passed = hazardous ? !rejected && after.area <= 1 : coarse ? difference <= 2 : null;
+    const warm = scenario.kind === "pulse" ? times.findIndex((t) => t >= RECOVERY_SEC) : 1;
+    const difference = input.maxDifference(output, warm);
+    const sequence = modes.map(([, mode]) => mode).join(" ");
+    const unexpected = scenario.modes ? sequence !== scenario.modes : !scenario.disrupt && sequence !== "live";
+    const passed = unexpected ? false : hazardous ? !rejected && after.area <= 1 : coarse ? difference <= 2 : null;
+    const settled = scenario.settleAfter === undefined ? {} : { settleSec: Number(Math.max(0, settle[index]!.last).toFixed(3)), peakChanged: Number(settle[index]!.peak.toFixed(4)) };
     return {
       limiter: name, size: `${w}x${h}`, scenario: scenario.name, kind: scenario.kind, fps: scenario.fps, exact: scenario.exact ?? false, coverage: Number(scenario.coverage.toFixed(2)),
-      inputArea: Number(before.area.toFixed(3)), inputRed: Number(before.red.toFixed(2)), outputArea: Number(after.area.toFixed(3)), maxDifference: difference, rejected, passed,
+      inputArea: Number(before.area.toFixed(3)), inputRed: Number(before.red.toFixed(2)), outputArea: Number(after.area.toFixed(3)), maxDifference: difference, rejected, passed, ...settled, modes: modes.map(([frame, mode]) => `${frame}:${mode}`).join(" "),
     };
   });
 }
@@ -394,7 +495,7 @@ document.querySelector<HTMLButtonElement>("#run")!.addEventListener("click", () 
     }
     const failed = rows.filter((row) => row.passed === false);
     results.textContent = JSON.stringify(rows, null, 2);
-    summary.textContent = failed.map((row) => `FAIL ${row.limiter} ${row.size} ${row.scenario}: ${row.rejected ? `fixture rejected, input area ${row.inputArea}` : `area ${row.outputArea}, max difference ${row.maxDifference}`}`).join("\n");
+    summary.textContent = failed.map((row) => `FAIL ${row.limiter} ${row.size} ${row.scenario}: ${row.rejected ? `fixture rejected, input area ${row.inputArea}` : `area ${row.outputArea}, max difference ${row.maxDifference}, modes ${row.modes}`}`).join("\n");
     status.textContent = `Finished: ${failed.length} failed of ${rows.filter((row) => row.passed !== null).length} judged.`;
   })().catch((error: unknown) => { status.textContent = `Error: ${String(error)}`; });
 });

@@ -193,10 +193,10 @@ export class FlashOracle {
     return { area: worst * scale, general: general * scale, red: redCount * scale };
   }
 
-  maxDifference(other: FlashOracle): number {
+  maxDifference(other: FlashOracle, from = 1): number {
     let worst = 0;
     for (let k = 0; k < this.codes.length; k++) {
-      if (Math.floor(k / 3) % this.frames === 0) continue;
+      if (Math.floor(k / 3) % this.frames < from) continue;
       worst = Math.max(worst, Math.abs(this.codes[k]! - other.codes[k]!));
     }
     return worst;
