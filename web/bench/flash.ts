@@ -132,15 +132,15 @@ function scenarios(w: number, h: number): Scenario[] {
         for (let gx = Math.floor(win[0] / tile) - 1; gx * tile <= win[0] + win[2] + tile; gx++) {
           const x = offset === 0 ? gx * tile - dot / 2 : offset === 1 ? gx * tile : gx * tile + (tile - dot) / 2;
           const y = offset === 0 ? gy * tile - dot / 2 : offset === 1 ? gy * tile : gy * tile + (tile - dot) / 2;
-          const rect = clip([Math.round(x), Math.round(y), dot, dot], w, h);
-          if (!rect || overlap(rect, win) < rect[2] * rect[3]) continue;
-          spots.push({ rect, group: group(gx, gy, k) });
+          const local = clip([Math.round(x) - win[0], Math.round(y) - win[1], dot, dot], win[2], win[3]);
+          if (!local) continue;
+          spots.push({ rect: [local[0] + win[0], local[1] + win[1], local[2], local[3]], group: group(gx, gy, k) });
         }
       }
     });
     return spots;
   };
-  const third = Math.ceil((tile / Math.sqrt(3)) * 1.04);
+  const third = Math.round(tile / Math.sqrt(3));
   const lattices: [string, number, readonly number[]][] = [
     ["third-tile dots on tile corners", third, [0]],
     ["third-tile dots on mip boundaries", third, [1]],
