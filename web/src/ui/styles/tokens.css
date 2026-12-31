@@ -49,7 +49,8 @@
   --r-pill: 999px;
   --shadow-float: 0 12px 32px rgb(0 0 0 / 0.48);
   --shadow-panel: 0 20px 56px rgb(0 0 0 / 0.62);
-  --focus-ring: 0 0 0 2px #0b0c10, 0 0 0 4px #8ab4ff;
+  --focus-color: #8ab4ff;
+  --focus-ring: 0 0 0 2px #0b0c10, 0 0 0 4px var(--focus-color);
   --dur-fast: 120ms;
   --dur-base: 220ms;
   --dur-slow: 320ms;

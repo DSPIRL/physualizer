@@ -686,62 +686,6 @@ body.controls-visible .controls {
   }
 }
 
-.panel {
-  position: fixed;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  display: grid;
-  gap: var(--sp-3);
-  width: min(24rem, 90vw);
-  max-height: 85vh;
-  overflow: auto;
-  padding: var(--sp-6);
-  background: var(--surface-2);
-  border: 1px solid var(--border-default);
-  border-radius: var(--r-lg);
-  box-shadow: var(--shadow-panel);
-  z-index: 15;
-}
-
-.panel h2 {
-  margin: 0;
-  font-size: var(--text-lg);
-  font-weight: 600;
-  color: var(--ink-primary);
-}
-
-.panel p {
-  margin: 0;
-  color: var(--ink-secondary);
-}
-
-.panel dl {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: var(--sp-2) var(--sp-4);
-  margin: 0;
-  align-items: center;
-}
-
-.panel dd {
-  margin: 0;
-  color: var(--ink-primary);
-}
-
-.panel .row {
-  display: flex;
-  gap: var(--sp-2);
-}
-
-.panel .row button {
-  flex: 1;
-}
-
-.panel button {
-  padding: 0.5rem var(--sp-3);
-}
-
 .panel button.tap {
   padding: 1.35rem;
   font-size: 1.25rem;
