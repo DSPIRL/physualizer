@@ -26,6 +26,8 @@ import { exportPreset, PresetApi } from "../presets/api";
 import { loadBundledFont } from "../text";
 import { bundledShaderSet, usesOnlyBundledShaders } from "../ui/customizerModel";
 import { ArtworkLoader, testArtwork } from "../ui/artwork";
+import { modalOpen } from "../ui/dialog";
+import { icon } from "../ui/icons";
 import { askForToken, forgetToken, rememberedToken } from "../ui/token";
 import { viewerContext, withIngress } from "../viewer";
 import {
@@ -38,8 +40,10 @@ import {
   shaderDiagnostics,
   type StudioDiagnostic,
 } from "./diagnostics";
-import { Draft } from "./draft";
+import { Draft, DraftStore, recoveryFor } from "./draft";
 import { CodeEditor, marksFor } from "./editor";
+import { bindSaveShortcut } from "./keys";
+import { isShaderTab, PreviewFrame, RecoveryBanner, renderTab, tabState } from "./layout";
 import { applyBeatOverrides, applyFeatureOverrides, OVERRIDE_RANGES, type OverrideInput, type Overrides } from "./overrides";
 import { TestPlayback } from "./playback";
 import { TEST_RATE, TEST_SIGNALS, type TestSignal, TestSignalSource } from "./signals";
@@ -111,10 +115,11 @@ function main(): void {
   };
   const desktop = window.matchMedia?.(DESKTOP_QUERY) ?? null;
   const showGate = (key: MessageKey) => {
-    const text = element("p", "", t.t(key));
-    const back = element("a", "", t.t("studio.back"));
+    const card = element("div", "gate-card");
+    const back = element("a", "button-link", t.t("studio.back"));
     back.href = viewerLink();
-    gate.replaceChildren(text, back);
+    card.append(icon("info", { size: 28, className: "gate-icon" }), element("h1", "", t.t("studio.title")), element("p", "", t.t(key)), back);
+    gate.replaceChildren(card);
     gate.hidden = false;
     root.hidden = true;
   };
@@ -150,40 +155,57 @@ function start(
   onServerFlags: (received: unknown) => void,
 ): void {
   const header = element("header", "studio-header");
-  const title = element("h1", "", t.t("studio.title"));
-  const back = element("a", "studio-back", t.t("studio.back"));
+  const brand = element("div", "studio-brand");
+  brand.append(icon("sparkles", { size: 18 }), element("h1", "", t.t("studio.title")));
+  const back = element("a", "button-link studio-back", t.t("studio.back"));
   back.href = backHref;
-  const presetLabel = element("label", "field");
+  const docGroup = element("div", "studio-doc");
+  const presetLabel = element("label", "field preset-field");
   const presetSelect = element("select");
-  presetLabel.append(element("span", "", t.t("studio.preset")), presetSelect);
-  const nameLabel = element("label", "field");
+  presetLabel.append(element("span", "field-label", t.t("studio.preset")), presetSelect);
+  const nameLabel = element("label", "field name-field");
   const nameInput = element("input");
   nameInput.type = "text";
   nameInput.maxLength = 120;
-  nameLabel.append(element("span", "", t.t("studio.name")), nameInput);
+  nameLabel.append(element("span", "field-label", t.t("studio.name")), nameInput);
+  const dirtyBadge = element("span", "unsaved");
+  dirtyBadge.title = t.t("studio.unsaved");
+  dirtyBadge.append(element("span", "unsaved-dot"), element("span", "unsaved-text", t.t("studio.unsaved_short")));
+  dirtyBadge.hidden = true;
+  docGroup.append(presetLabel, nameLabel, dirtyBadge);
+  const actions = element("div", "studio-actions");
   const saveButton = element("button", "", t.t("studio.save"));
   const saveAsButton = element("button", "primary", t.t("studio.save_as"));
   const exportButton = element("button", "", t.t("studio.export"));
   for (const button of [saveButton, saveAsButton, exportButton]) button.type = "button";
-  const dirtyBadge = element("span", "badge", t.t("studio.unsaved"));
-  dirtyBadge.hidden = true;
+  actions.append(saveButton, saveAsButton, exportButton);
+  const session = element("div", "studio-session");
   const connection = element("span", "connection");
   const connectButton = element("button", "", t.t("studio.connect"));
   connectButton.type = "button";
-  header.append(title, presetLabel, nameLabel, saveButton, saveAsButton, exportButton, dirtyBadge, connection, connectButton, back);
+  session.append(connection, connectButton, back);
+  header.append(brand, docGroup, actions, session);
+  const banner = new RecoveryBanner(t);
 
   const editors = element("section", "studio-editors");
+  const frameBox = element("div", "editor-frame");
   const tabList = element("div", "tabs");
   tabList.setAttribute("role", "tablist");
   const editorHost = element("div", "editor-host");
   const layerHint = element("p", "layer-hint");
+  const editorFoot = element("div", "editor-foot");
+  const editorHint = element("span", "editor-hint", t.t("studio.editor_hint"));
+  editorHint.id = "studio-editor-hint";
+  editorFoot.append(editorHint);
+  frameBox.append(tabList, layerHint, editorHost, editorFoot);
   const summary = element("p", "summary");
   summary.setAttribute("role", "status");
   const problemList = element("ul", "problems");
-  editors.append(tabList, layerHint, editorHost, summary, problemList);
+  editors.append(frameBox, summary, problemList);
 
   const side = element("aside", "studio-side");
   const canvas = element("canvas", "preview");
+  const previewFrame = new PreviewFrame(canvas, t);
   const audioLabel = element("label", "field");
   const audioSelect = element("select");
   for (const choice of ["live", ...TEST_SIGNALS] as const) {
@@ -213,10 +235,10 @@ function start(
   volumeSlider.setAttribute("aria-label", t.t("studio.volume"));
   listenRow.append(listenButton, volumeSlider);
   const listening = flags.enabled("studio_listen");
-  side.append(canvas, audioLabel, ...(listening ? [listenRow] : []), beatRow, overridesBox);
+  side.append(previewFrame.element, audioLabel, ...(listening ? [listenRow] : []), beatRow, overridesBox);
   const body = element("main", "studio-main");
   body.append(editors, side);
-  root.replaceChildren(header, body);
+  root.replaceChildren(header, banner.element, body);
 
   const gl = createContext(canvas);
   if (!gl) {
@@ -254,14 +276,24 @@ function start(
   let editable = new Set<string>();
   let dirty = false;
   let draft = new Draft(fallback.preset);
+  let basePreset: Preset | Readonly<Record<string, unknown>> = fallback.preset;
   let tab: EditorTab = "code";
   let lastGood: Preset | null = null;
+  const drafts = new DraftStore(storage);
   const editor = new CodeEditor(t.t("studio.editor_label", t.t(TAB_KEYS.code)), (text) => {
     draft.setText(tab, text);
     if (tab === "json") nameInput.value = draft.name;
     markDirty();
+    updateTabs();
     scheduleCheck();
   });
+  editor.textarea.setAttribute("aria-describedby", editorHint.id);
+  const syncHint = () => {
+    editorHint.textContent = t.t(editor.escaped ? "studio.editor_hint_armed" : "studio.editor_hint");
+    editorFoot.classList.toggle("armed", editor.escaped);
+  };
+  editor.textarea.addEventListener("keyup", syncHint);
+  editor.textarea.addEventListener("blur", syncHint);
   editorHost.append(editor.element);
   const tabButtons = new Map<EditorTab, HTMLButtonElement>();
   for (const name of EDITOR_TABS) {
@@ -283,19 +315,19 @@ function start(
     editor.textarea.setAttribute("aria-label", t.t("studio.editor_label", t.t(TAB_KEYS[name])));
     editor.value = draft.text(name);
     editor.readOnly = name !== "json" && !draft.editable;
-    const shaderTab = (SHADER_TABS as readonly string[]).includes(name);
-    layerHint.hidden = !(shaderTab && !draft.hasLayer(name as (typeof SHADER_TABS)[number]));
-    layerHint.textContent = t.t("studio.no_layer", t.t(TAB_KEYS[name]));
     showDiagnostics();
   };
   const all = () => [...checkProblems, ...runtimeProblems];
+  const updateTabs = () => {
+    const counts = countByTab(all());
+    for (const [key, button] of tabButtons) renderTab(button, t.t(TAB_KEYS[key]), tabState(key, (layer) => draft.hasLayer(layer), counts), t);
+    layerHint.hidden = !(isShaderTab(tab) && draft.editable && !draft.hasLayer(tab));
+    layerHint.textContent = t.t("studio.no_layer", t.t(TAB_KEYS[tab]));
+  };
   const showDiagnostics = () => {
     const diagnostics = all();
-    const counts = countByTab(diagnostics);
-    for (const [key, button] of tabButtons) {
-      button.textContent = counts[key] ? `${t.t(TAB_KEYS[key])} (${counts[key]})` : t.t(TAB_KEYS[key]);
-      button.classList.toggle("has-errors", counts[key] > 0);
-    }
+    updateTabs();
+    previewFrame.setStale(checkProblems.length > 0);
     editor.setMarks(marksFor(diagnostics.filter((d) => d.tab === tab)));
     problemList.replaceChildren(
       ...diagnostics.map((d) => {
@@ -344,12 +376,16 @@ function start(
     return found.length > 0 ? found : [{ tab: "json", line: null, column: null, length: 0, where: "shader", message: "the shaders could not be linked" }];
   };
 
+  const persistDraft = () => {
+    if (dirty && baseId) drafts.put(baseId, draft.json);
+  };
   let checkTimer: ReturnType<typeof setTimeout> | null = null;
   const scheduleCheck = () => {
     if (checkTimer !== null) clearTimeout(checkTimer);
     summary.textContent = t.t("studio.checking");
     checkTimer = setTimeout(() => {
       checkTimer = null;
+      persistDraft();
       runCheck();
     }, CHECK_DELAY_MS);
   };
@@ -373,9 +409,13 @@ function start(
     showDiagnostics();
   };
 
-  const load = (id: string, preset: Preset | Readonly<Record<string, unknown>>) => {
+  const load = (id: string, preset: Preset | Readonly<Record<string, unknown>>, options: { recover?: boolean; keepUrl?: boolean } = {}) => {
+    if (checkTimer !== null) clearTimeout(checkTimer);
+    checkTimer = null;
     baseId = id;
+    basePreset = preset;
     draft = new Draft(preset);
+    banner.hide();
     nameInput.value = draft.name;
     presetSelect.value = id;
     markDirty(false);
@@ -384,24 +424,47 @@ function start(
     updateButtons();
     showTab(tab);
     runCheck();
-    const url = new URL(location.href);
-    url.searchParams.set("preset", id);
-    history.replaceState(null, "", url);
+    if (!options.keepUrl) {
+      const url = new URL(location.href);
+      url.searchParams.set("preset", id);
+      history.replaceState(null, "", url);
+    }
+    if (options.recover === false) return;
+    const recovery = recoveryFor(drafts.get(id), draft.json, (json) => checkDraft(json, { capabilities, id: `studio:${id}` }).ok);
+    if (recovery.kind === "none") {
+      drafts.clear(id);
+      return;
+    }
+    draft.setText("json", recovery.draft.json);
+    nameInput.value = draft.name;
+    markDirty();
+    if (!draft.editable) tab = "json";
+    showTab(tab);
+    runCheck();
+    banner.show(recovery.kind, () => {
+      drafts.clear(id);
+      load(id, basePreset, { recover: false });
+    });
   };
   const fillPicker = () => {
     const selected = presetSelect.value || baseId;
-    presetSelect.replaceChildren(
-      ...library.entries.map((entry) => {
+    const group = (label: string, entries: readonly PresetEntry[]) => {
+      const node = element("optgroup");
+      node.label = label;
+      for (const entry of entries) {
         const option = element("option", "", entry.preset.meta.name);
         option.value = entry.id;
-        return option;
-      }),
-    );
+        node.append(option);
+      }
+      return node;
+    };
+    const yours = group(t.t("studio.group_yours"), library.entries.filter((e) => !e.bundled));
     if (baseId && !library.find(baseId)) {
       const option = element("option", "", draft.name || baseId);
       option.value = baseId;
-      presetSelect.append(option);
+      yours.append(option);
     }
+    presetSelect.replaceChildren(group(t.t("studio.group_bundled"), library.entries.filter((e) => e.bundled)), ...(yours.children.length > 0 ? [yours] : []));
     if (selected) presetSelect.value = selected;
   };
   presetSelect.addEventListener("change", () => {
@@ -411,6 +474,7 @@ function start(
       presetSelect.value = baseId ?? "";
       return;
     }
+    if (dirty && baseId) drafts.clear(baseId);
     load(entry.id, entry.preset);
   });
   nameInput.addEventListener("input", () => {
@@ -427,11 +491,15 @@ function start(
     saveAsButton.disabled = !canStore;
     saveButton.disabled = !canStore || !baseId || !editable.has(baseId);
     saveButton.title = baseId?.startsWith("bundled:") ? t.t("studio.read_only") : "";
-    connection.textContent = canStore ? t.t("studio.connected") : t.t("studio.no_store");
+    connection.textContent = canStore ? t.t("studio.connected_short") : t.t("studio.offline");
+    connection.title = canStore ? t.t("studio.connected") : t.t("studio.no_store");
+    connection.dataset["state"] = canStore ? "on" : "off";
     connectButton.hidden = canStore || context.mode !== "route";
+    connection.hidden = !connectButton.hidden;
   };
+  let saving = false;
   const saveWith = async (id: string | null) => {
-    if (!store) return;
+    if (!store || saving) return;
     const result = checkDraft(draft.json, { capabilities });
     if (!result.ok) {
       checkProblems = [...result.diagnostics];
@@ -440,12 +508,17 @@ function start(
     }
     const body = draft.value;
     if (!body) return;
+    saving = true;
     try {
       const saved = await store.save(body, id);
       editable = new Set([...editable, saved.id]);
       await library.refresh(store, saved.id);
+      if (baseId) drafts.clear(baseId);
+      drafts.clear(saved.id);
+      banner.hide();
       markDirty(false);
       baseId = saved.id;
+      basePreset = body;
       fillPicker();
       presetSelect.value = saved.id;
       updateButtons();
@@ -456,8 +529,23 @@ function start(
     } catch (error) {
       summary.textContent = t.t("studio.save_failed", errorMessage(error));
       summary.dataset["level"] = "error";
+    } finally {
+      saving = false;
     }
   };
+  bindSaveShortcut(
+    window,
+    () => ({ connected: store !== null && storeReady, editable: baseId !== null && editable.has(baseId) }),
+    (action) => {
+      if (modalOpen(overlay)) return;
+      if (action === "save") void saveWith(baseId);
+      else if (action === "save_as") void saveWith(null);
+      else {
+        summary.textContent = t.t("studio.no_store");
+        summary.dataset["level"] = "warning";
+      }
+    },
+  );
   saveButton.addEventListener("click", () => void saveWith(baseId));
   saveAsButton.addEventListener("click", () => void saveWith(null));
   exportButton.addEventListener("click", () => {
@@ -475,8 +563,10 @@ function start(
     }
   });
   window.addEventListener("beforeunload", (event) => {
+    persistDraft();
     if (dirty) event.preventDefault();
   });
+  window.addEventListener("pagehide", persistDraft);
 
   const worker = spawnAnalysis(() => new AnalysisWorker());
   let features: AudioFeatures = SILENT_FEATURES;
@@ -689,8 +779,10 @@ function start(
   }
   updateButtons();
 
-  const initial = library.find(context.preset) ?? fallback;
-  load(initial.id, initial.preset);
+  const requested = library.find(context.preset);
+  const initial = requested ?? fallback;
+  const pending = context.preset !== null && !requested;
+  load(initial.id, initial.preset, { recover: !pending, keepUrl: pending });
   applyArtwork();
   fillPicker();
   presetSelect.value = initial.id;

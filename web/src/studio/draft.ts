@@ -99,3 +99,75 @@ export class Draft {
     else delete layers[tab];
   }
 }
+
+export const DRAFT_KEY_PREFIX = "physualizer.studio.draft:";
+
+export interface StoredDraft {
+  readonly base: string;
+  readonly json: string;
+  readonly savedAt: number;
+}
+
+export type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+export class DraftStore {
+  constructor(
+    private readonly storage: DraftStorage | null,
+    private readonly now: () => number = () => Date.now(),
+  ) {}
+
+  get(base: string): StoredDraft | null {
+    let raw: string | null = null;
+    try {
+      raw = this.storage?.getItem(DRAFT_KEY_PREFIX + base) ?? null;
+    } catch {
+      return null;
+    }
+    if (raw === null) return null;
+    try {
+      const value: unknown = JSON.parse(raw);
+      if (isObject(value) && value["base"] === base && typeof value["json"] === "string") {
+        const savedAt = typeof value["savedAt"] === "number" && Number.isFinite(value["savedAt"]) ? value["savedAt"] : 0;
+        return { base, json: value["json"], savedAt };
+      }
+    } catch {
+      this.clear(base);
+      return null;
+    }
+    this.clear(base);
+    return null;
+  }
+
+  put(base: string, json: string): boolean {
+    try {
+      this.storage?.setItem(DRAFT_KEY_PREFIX + base, JSON.stringify({ base, json, savedAt: this.now() }));
+      return this.storage !== null;
+    } catch {
+      return false;
+    }
+  }
+
+  clear(base: string): void {
+    try {
+      this.storage?.removeItem(DRAFT_KEY_PREFIX + base);
+    } catch {
+      return;
+    }
+  }
+}
+
+export type Recovery =
+  | { readonly kind: "none" }
+  | { readonly kind: "recovered"; readonly draft: StoredDraft }
+  | { readonly kind: "broken"; readonly draft: StoredDraft };
+
+export function recoveryFor(stored: StoredDraft | null, presetText: string, valid: (json: string) => boolean): Recovery {
+  if (!stored || stored.json === presetText) return { kind: "none" };
+  let healthy = false;
+  try {
+    healthy = valid(stored.json);
+  } catch {
+    healthy = false;
+  }
+  return healthy ? { kind: "recovered", draft: stored } : { kind: "broken", draft: stored };
+}

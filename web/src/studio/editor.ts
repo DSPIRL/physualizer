@@ -31,12 +31,15 @@ export function markRanges(text: string, marks: readonly EditorMark[]): { start:
   return merged;
 }
 
+const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta"]);
+
 export class CodeEditor {
   readonly element: HTMLElement;
   readonly textarea: HTMLTextAreaElement;
   private readonly gutter: HTMLElement;
   private readonly backdrop: HTMLElement;
   private marks: readonly EditorMark[] = [];
+  private escapeArmed = false;
 
   constructor(label: string, onInput: (text: string) => void) {
     const root = document.createElement("div");
@@ -64,7 +67,18 @@ export class CodeEditor {
       onInput(this.textarea.value);
     });
     this.textarea.addEventListener("scroll", () => this.syncScroll());
+    this.textarea.addEventListener("blur", () => this.setEscaped(false));
     this.textarea.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+        this.setEscaped(true);
+        return;
+      }
+      if (MODIFIER_KEYS.has(event.key)) return;
+      if (event.key === "Tab" && this.escaped) {
+        this.setEscaped(false);
+        return;
+      }
+      this.setEscaped(false);
       if (event.key !== "Tab" || event.ctrlKey || event.metaKey || event.altKey) return;
       event.preventDefault();
       const { selectionStart, selectionEnd, value } = this.textarea;
@@ -77,6 +91,10 @@ export class CodeEditor {
       this.render();
       onInput(this.textarea.value);
     });
+  }
+
+  get escaped(): boolean {
+    return this.escapeArmed;
   }
 
   get value(): string {
@@ -106,6 +124,11 @@ export class CodeEditor {
     const lineHeight = parseFloat(getComputedStyle(this.textarea).lineHeight) || 18;
     this.textarea.scrollTop = Math.max(0, (line - 4) * lineHeight);
     this.syncScroll();
+  }
+
+  private setEscaped(value: boolean): void {
+    this.escapeArmed = value;
+    this.element.classList.toggle("escaped", value);
   }
 
   private render(): void {
