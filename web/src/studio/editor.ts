@@ -43,7 +43,7 @@ export class CodeEditor {
 
   constructor(
     label: string,
-    onInput: (text: string) => void,
+    private readonly onInput: (text: string) => void,
     private readonly onEscapeChange: (armed: boolean) => void = () => undefined,
   ) {
     const root = document.createElement("div");
@@ -114,6 +114,21 @@ export class CodeEditor {
 
   set readOnly(value: boolean) {
     this.textarea.readOnly = value;
+  }
+
+  get readOnly(): boolean {
+    return this.textarea.readOnly;
+  }
+
+  insert(text: string, caret = text.length): void {
+    if (this.textarea.readOnly) return;
+    const { selectionStart, selectionEnd } = this.textarea;
+    this.textarea.focus();
+    this.textarea.setRangeText(text, selectionStart, selectionEnd, "start");
+    const at = selectionStart + Math.max(0, Math.min(text.length, caret));
+    this.textarea.setSelectionRange(at, at);
+    this.render();
+    this.onInput(this.textarea.value);
   }
 
   setMarks(marks: readonly EditorMark[]): void {

@@ -4,6 +4,11 @@ import { checkDraft } from "./diagnostics";
 import { chooseTemplate, confirmDialog } from "./dialogs";
 import { draftText } from "./draft";
 import { AudioMeters, BEAT_RECENT_MS, meterFill } from "./meters";
+import { BUILTINS, CONSTANTS } from "../expr/builtins";
+import { BUNDLED } from "../preset/bundled";
+import type { Preset } from "../preset/format";
+import { CodeEditor } from "./editor";
+import { FUNCTION_ARGS, ReferencePanel, referenceEntries } from "./reference";
 import { TEMPLATES } from "./templates";
 
 const t = createTranslator({ url: "en", storage: null, languages: [] });
@@ -135,5 +140,85 @@ describe("audio meters", () => {
     expect(dot.style.opacity).toBe("");
     meters.update(levels(0), 0, 1, 100 + BEAT_RECENT_MS + 1);
     expect(dot.dataset["beat"]).toBe("off");
+  });
+});
+
+describe("quick reference", () => {
+  it("lists every builtin and constant with a signature and description", () => {
+    const entries = referenceEntries(t, null);
+    for (const name of BUILTINS.keys()) {
+      const entry = entries.find((e) => e.section === "functions" && e.name === name);
+      expect(entry, name).toBeDefined();
+      expect(FUNCTION_ARGS[name], name).toBeDefined();
+      expect(entry?.signature).toBe(`${name}(${FUNCTION_ARGS[name]})`);
+      expect(entry?.description).not.toContain("studio.");
+    }
+    for (const name of CONSTANTS.keys()) expect(entries.some((e) => e.section === "constants" && e.name === name)).toBe(true);
+    expect(Object.keys(FUNCTION_ARGS).sort()).toEqual([...BUILTINS.keys()].sort());
+    for (const word of ["state", "let", "init", "frame", "each", "if"]) expect(entries.some((e) => e.section === "syntax" && e.name === word)).toBe(true);
+  });
+
+  it("describes every input, output and element field of the bundled presets and templates", () => {
+    const presets = [...BUNDLED.entries.map((e) => e.preset), ...TEMPLATES.map((tpl) => tpl.build("x", "y") as unknown as Preset)];
+    for (const preset of presets) {
+      for (const entry of referenceEntries(t, preset)) {
+        expect(entry.description, `${preset.meta.name} ${entry.name}`).not.toMatch(/studio\.|^Field of/);
+      }
+    }
+    const bars = referenceEntries(t, (TEMPLATES[0]?.build("x", "y") ?? null) as Preset | null);
+    expect(bars.some((e) => e.section === "elements" && e.name === "bars.height")).toBe(true);
+    expect(bars.some((e) => e.section === "inputs" && e.name === "params.hue")).toBe(true);
+    expect(bars.find((e) => e.name === "audio.bands")?.type).toMatch(/^float\[\d+\]$/);
+  });
+
+  it("filters, stays non-modal and inserts only when editable", () => {
+    let editable = true;
+    const inserted: [string, number][] = [];
+    const panel = new ReferencePanel(t, { editable: () => editable, insert: (text, caret) => inserted.push([text, caret]) });
+    document.body.append(panel.element);
+    const summary = panel.element.querySelector("summary") as HTMLElement;
+    expect(panel.element.open).toBe(false);
+    panel.element.open = true;
+    panel.refresh();
+    const search = panel.element.querySelector(".reference-search") as HTMLInputElement;
+    const visible = () => [...panel.element.querySelectorAll("li")].filter((li) => !li.hidden).map((li) => li.querySelector("button")?.textContent);
+    search.value = "smoothstep";
+    search.dispatchEvent(new Event("input"));
+    expect(visible()).toEqual(["smoothstep(edge0, edge1, x)"]);
+    expect(panel.element.querySelector(".reference-status")?.textContent).toBe("1 shown");
+    search.value = "zzzz-nothing";
+    search.dispatchEvent(new Event("input"));
+    expect(visible()).toEqual([]);
+    expect(panel.element.querySelector(".reference-status")?.textContent).toBe(t.t("studio.reference_empty"));
+    search.value = "clamp";
+    search.dispatchEvent(new Event("input"));
+    const button = [...panel.element.querySelectorAll<HTMLButtonElement>(".reference-name")].find((b) => b.textContent?.startsWith("clamp("));
+    button?.click();
+    expect(inserted).toEqual([["clamp()", 6]]);
+    editable = false;
+    panel.syncEditable();
+    expect(button?.disabled).toBe(true);
+    expect((panel.element.querySelector(".reference-hint") as HTMLElement).hidden).toBe(false);
+    button?.click();
+    expect(inserted).toHaveLength(1);
+    const tab = press(search, "Tab");
+    expect(tab.defaultPrevented).toBe(false);
+    expect(summary.tagName).toBe("SUMMARY");
+  });
+
+  it("inserts at the cursor of an editable editor", () => {
+    const seen: string[] = [];
+    const editor = new CodeEditor("Code", (text) => seen.push(text));
+    document.body.append(editor.element);
+    editor.value = "frame {\n  x = \n}";
+    editor.textarea.setSelectionRange(14, 14);
+    editor.insert("sin()", 4);
+    expect(editor.value).toBe("frame {\n  x = sin()\n}");
+    expect(editor.textarea.selectionStart).toBe(18);
+    expect(seen).toEqual([editor.value]);
+    editor.readOnly = true;
+    editor.insert("cos()", 4);
+    expect(editor.value).toBe("frame {\n  x = sin()\n}");
+    expect(seen).toHaveLength(1);
   });
 });

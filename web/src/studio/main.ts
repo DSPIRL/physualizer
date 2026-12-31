@@ -46,6 +46,7 @@ import { bindSaveShortcut } from "./keys";
 import { Banner, isShaderTab, PreviewFrame, TabStrip, tabState, waitingBanner } from "./layout";
 import { chooseTemplate, confirmDialog } from "./dialogs";
 import { AudioMeters } from "./meters";
+import { ReferencePanel } from "./reference";
 import { TEMPLATES } from "./templates";
 import { DraftKeeper, ExternalDrafts, feedOutcome, type PersistResult, StudioDocument } from "./session";
 import { applyBeatOverrides, applyFeatureOverrides, OVERRIDE_RANGES, type OverrideInput, type Overrides } from "./overrides";
@@ -325,6 +326,8 @@ function start(
   );
   editor.textarea.setAttribute("aria-describedby", editorHint.id);
   editorHost.append(editor.element);
+  const reference = guide ? new ReferencePanel(t, { editable: () => !editor.readOnly, insert: (text, caret) => editor.insert(text, caret) }) : null;
+  if (reference) editors.append(reference.element);
 
   const markDirty = (edited = true) => {
     if (edited) doc.touch();
@@ -333,6 +336,7 @@ function start(
   const syncLocks = () => {
     editor.readOnly = doc.locked || (tab !== "json" && !doc.draft.editable);
     nameInput.readOnly = !doc.editable;
+    reference?.syncEditable();
   };
   const showTab = (name: EditorTab) => {
     tab = name;
@@ -435,6 +439,7 @@ function start(
     checkProblems = result.diagnostics;
     if (result.ok && result.preset) {
       lastGood = result.preset;
+      reference?.setPreset(result.preset);
       if (shadersAllowed(result.preset)) {
         runtimeProblems = [];
         stage.activate(draftEntry(result.preset), undefined, false);
@@ -503,6 +508,7 @@ function start(
     markDirty(false);
     runtimeProblems = [];
     lastGood = null;
+    reference?.setPreset(null);
     updateButtons();
     showTab(tab);
     runCheck();
