@@ -99,6 +99,14 @@ export function presentation(conditions: PresentationConditions): Presentation {
   return !conditions.feedback && conditions.scale === 1 ? "direct" : "copy";
 }
 
+export const SAFE_MAX_PIXELS = 1920 * 1080;
+
+export function cappedPixelRatio(cssWidth: number, cssHeight: number, devicePixelRatio: number, maxPixels: number): number {
+  const ratio = Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1;
+  const area = Math.max(1, cssWidth) * Math.max(1, cssHeight);
+  return Math.min(ratio, Math.sqrt(maxPixels / area));
+}
+
 export function presentationSize(
   cssWidth: number,
   cssHeight: number,

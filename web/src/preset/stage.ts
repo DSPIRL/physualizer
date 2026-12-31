@@ -3,7 +3,7 @@ import { AreaFlashLimiter } from "../engine/areaFlash";
 import { FlashLimiter } from "../engine/flash";
 import { PresetGuard } from "../engine/recovery";
 import { type FrameInput, Renderer, type RendererStats } from "../engine/renderer";
-import type { RenderTarget } from "../engine/targets";
+import { cappedPixelRatio, type RenderTarget, SAFE_MAX_PIXELS } from "../engine/targets";
 import type { ParamValues } from "./bindings";
 import {
   type BuildOptions,
@@ -95,6 +95,10 @@ export class Stage {
   setFlashLimit(enabled: boolean): void {
     if (enabled === this.limitFlashes) return;
     this.limitFlashes = enabled;
+    if (this.options.flashLimiterV2) {
+      this.current?.renderer.resize(...this.presented);
+      this.incoming?.renderer.resize(...this.presented);
+    }
     this.current?.renderer.setFlashLimited?.(enabled);
     this.incoming?.renderer.setFlashLimited?.(enabled);
     if (!enabled) {
@@ -149,7 +153,7 @@ export class Stage {
     }
     renderer.setFlashLimited?.(this.limitFlashes);
     renderer.setScale(this.scale);
-    renderer.resize(...this.size);
+    renderer.resize(...this.presented);
     if (this.artwork) renderer.setArtwork?.(this.artwork);
     const slot: Slot = { state: new PresetState(prepared), renderer, frames: 0 };
     if (!this.current || !crossfade) {
@@ -181,10 +185,16 @@ export class Stage {
     (this.incoming ?? this.current)?.state.setParams(values);
   }
 
+  private get presented(): [number, number, number] {
+    const [cssWidth, cssHeight, devicePixelRatio] = this.size;
+    if (!this.limitFlashes || !this.options.flashLimiterV2) return this.size;
+    return [cssWidth, cssHeight, cappedPixelRatio(cssWidth, cssHeight, devicePixelRatio, SAFE_MAX_PIXELS)];
+  }
+
   resize(cssWidth: number, cssHeight: number, devicePixelRatio: number): void {
     this.size = [cssWidth, cssHeight, devicePixelRatio];
-    this.current?.renderer.resize(cssWidth, cssHeight, devicePixelRatio);
-    this.incoming?.renderer.resize(cssWidth, cssHeight, devicePixelRatio);
+    this.current?.renderer.resize(...this.presented);
+    this.incoming?.renderer.resize(...this.presented);
   }
 
   setScale(scale: number): void {

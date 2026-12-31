@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { LOW_POWER } from "./limits";
-import { canvasSize, chooseTargetFormat, lowPowerCanvasSize } from "./targets";
+import { canvasSize, cappedPixelRatio, chooseTargetFormat, lowPowerCanvasSize, SAFE_MAX_PIXELS } from "./targets";
 
 const gl = (float: boolean) =>
   ({
@@ -38,5 +38,16 @@ describe("low power canvas size", () => {
 
   it("leaves the default size policy unchanged", () => {
     expect(canvasSize(1000, 500, 2, 1.5)).toEqual([1500, 750]);
+  });
+});
+
+describe("capped pixel ratio", () => {
+  it("lowers the ratio only when the canvas would exceed the pixel limit", () => {
+    expect(cappedPixelRatio(1280, 720, 1.5, SAFE_MAX_PIXELS)).toBeCloseTo(1.5);
+    expect(cappedPixelRatio(1920, 1080, 2, SAFE_MAX_PIXELS)).toBeCloseTo(1);
+    expect(cappedPixelRatio(3840, 2160, 1, SAFE_MAX_PIXELS)).toBeCloseTo(0.5);
+    expect(cappedPixelRatio(800, 600, Number.NaN, SAFE_MAX_PIXELS)).toBe(1);
+    const [w, h] = canvasSize(1600, 900, cappedPixelRatio(1600, 900, 2, SAFE_MAX_PIXELS), 2);
+    expect(w * h).toBeLessThanOrEqual(SAFE_MAX_PIXELS);
   });
 });
