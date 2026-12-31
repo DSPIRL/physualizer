@@ -52,7 +52,7 @@ export const FLAG_DEFINITIONS = {
   },
   safe_mode: {
     default: true,
-    description: "Offer Safe Mode: bundled presets only, limits on large-area flashes and no camera shake; on with prefers-reduced-motion.",
+    description: "Offer Safe Mode: bundled presets only, fewer large-area flashes and no camera shake; on with prefers-reduced-motion. It reduces flashes and motion but cannot guarantee protection against all flashing patterns.",
   },
   tap_sync: {
     default: true,

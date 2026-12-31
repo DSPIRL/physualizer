@@ -87,7 +87,7 @@
     },
     "flag_safe_mode": {
       "label": "Safe Mode",
-      "description": "Offer Safe Mode: bundled presets only, limits on large-area flashes and no camera shake; on when the device asks for reduced motion. A display's flags address parameter still wins.",
+      "description": "Offer Safe Mode: bundled presets only, fewer large-area flashes and no camera shake; on when the device asks for reduced motion. It reduces flashes and motion but cannot guarantee protection against all flashing patterns. A display's flags address parameter still wins.",
       "options": {
         "default": "Default",
         "on": "On",
@@ -307,7 +307,7 @@
       "pause": "Pause or resume",
       "fullscreen": "Fullscreen",
       "hud": "Show or hide the controls",
-      "safe": "Safe Mode on or off",
+      "safe": "Safe Mode on or off. It reduces flashes and motion but cannot guarantee protection against all flashing patterns.",
       "favourite": "Favourite the preset",
       "sync": "Tap to sync",
       "player": "Stay on this player or follow the playing one",
