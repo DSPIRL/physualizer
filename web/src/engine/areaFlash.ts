@@ -1,0 +1,446 @@
+import { FIRST_REDUCTION, reductionSizes, srgbToLinear } from "./flash";
+import { createProgram } from "./gl";
+import { FULLSCREEN_VERTEX } from "./shaders";
+import { createTarget, deleteTarget, type RenderTarget } from "./targets";
+
+export const FLASH_BUDGET = 6;
+export const FLAG_TRANSITIONS = 4;
+export const SLOT_SEC = 0.25;
+export const SLOTS = 5;
+export const RISK_GATE = 0.5;
+export const RISK_TILES_PER_FIELD = 8;
+
+export function slotClears(previousBucket: number, bucket: number): number {
+  if (bucket - previousBucket >= SLOTS) return (1 << SLOTS) - 1;
+  let mask = 0;
+  for (let b = previousBucket + 1; b <= bucket; b++) mask |= 1 << (b % SLOTS);
+  return mask;
+}
+
+export interface RiskGrid {
+  readonly reductions: number;
+  readonly tile: number;
+  readonly columns: number;
+  readonly rows: number;
+  readonly windowColumns: number;
+  readonly windowRows: number;
+  readonly tileArea: number;
+}
+
+export function riskGrid(width: number, height: number): RiskGrid {
+  const fieldWidth = (341 / 1024) * width;
+  const fieldHeight = (256 / 768) * height;
+  let reductions = 1;
+  while (FIRST_REDUCTION * 2 ** reductions <= fieldWidth / RISK_TILES_PER_FIELD) reductions++;
+  const tile = FIRST_REDUCTION * 2 ** (reductions - 1);
+  const [columns, rows] = reductionSizes(width, height)[reductions - 1] ?? [1, 1];
+  return {
+    reductions,
+    tile,
+    columns,
+    rows,
+    windowColumns: Math.ceil(fieldWidth / tile) + 1,
+    windowRows: Math.ceil(fieldHeight / tile) + 1,
+    tileArea: (tile * tile) / ((fieldWidth * fieldHeight) / 4),
+  };
+}
+
+const LIMIT_FRAGMENT = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp usampler2D;
+layout(location = 0) out vec4 colorOut;
+layout(location = 1) out uvec4 stateOut;
+layout(location = 2) out vec4 maskOut;
+uniform sampler2D u_frame;
+uniform sampler2D u_previous;
+uniform usampler2D u_state;
+uniform sampler2D u_gate;
+uniform int u_tile;
+uniform uint u_slot;
+uniform uint u_clear;
+uniform float u_reset;
+const uint UP = 1u;
+const uint DOWN = 2u;
+const float LUMA_STEP = 0.0995;
+const float DARK = 0.801;
+const float RED_STEP = 0.059;
+struct Track { float high; float low; uint dir; };
+struct Detector { Track luminance; Track red; uint slots; };
+uniform sampler2D u_linear;
+vec3 toLinear(vec3 c) {
+  ivec3 code = ivec3(c * 255.0 + 0.5);
+  return vec3(texelFetch(u_linear, ivec2(code.r, 0), 0).r, texelFetch(u_linear, ivec2(code.g, 0), 0).r, texelFetch(u_linear, ivec2(code.b, 0), 0).r);
+}
+vec3 toSrgb(vec3 c) {
+  return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
+}
+float luma(vec3 linear) {
+  return dot(linear, vec3(0.2126, 0.7152, 0.0722));
+}
+float redness(vec3 linear) {
+  return linear.r - linear.g - linear.b;
+}
+bool crosses(Track s, float v, float threshold, float dark) {
+  return (s.dir != UP && v - s.low >= threshold && s.low < dark) || (s.dir != DOWN && s.high - v >= threshold && v < dark);
+}
+bool flashes(Detector d, vec3 linear) {
+  return crosses(d.luminance, luma(linear), LUMA_STEP, DARK) || crosses(d.red, max(redness(linear), 0.0), RED_STEP, 2.0);
+}
+Track advance(Track s, float v, float threshold, float dark) {
+  if (s.dir != UP && v - s.low >= threshold && s.low < dark) {
+    s.dir = UP;
+    s.high = v;
+  } else if (s.dir != DOWN && s.high - v >= threshold && v < dark) {
+    s.dir = DOWN;
+    s.low = v;
+  }
+  s.high = s.dir == DOWN ? v : max(s.high, v);
+  s.low = s.dir == UP ? v : min(s.low, v);
+  return s;
+}
+float field(uint v, uint shift, uint bits) {
+  return float((v >> shift) & ((1u << bits) - 1u)) / float((1u << bits) - 1u);
+}
+uint quantize(float v, uint shift, uint bits) {
+  return uint(clamp(v, 0.0, 1.0) * float((1u << bits) - 1u) + 0.5) << shift;
+}
+uint total(uint s) {
+  uint sum = 0u;
+  for (uint i = 0u; i < ${SLOTS}u; i++) sum += (s >> (3u * i)) & 7u;
+  return sum;
+}
+Detector decode(uint a, uint b) {
+  uint kept = 0u;
+  for (uint i = 0u; i < ${SLOTS}u; i++) {
+    if ((u_clear & (1u << i)) == 0u) kept |= ((b >> (16u + 3u * i)) & 7u) << (3u * i);
+  }
+  return Detector(Track(field(a, 0u, 12u), field(a, 12u, 12u), (a >> 24u) & 3u), Track(field(b, 0u, 8u), field(b, 8u, 8u), (a >> 26u) & 3u), kept);
+}
+uvec2 encode(Detector d) {
+  return uvec2(
+    quantize(d.luminance.high, 0u, 12u) | quantize(d.luminance.low, 12u, 12u) | (d.luminance.dir << 24u) | (d.red.dir << 26u),
+    quantize(d.red.high, 0u, 8u) | quantize(d.red.low, 8u, 8u) | (d.slots << 16u));
+}
+Detector advance(Detector d, vec3 linear) {
+  Track luminance = advance(d.luminance, luma(linear), LUMA_STEP, DARK);
+  Track red = advance(d.red, max(redness(linear), 0.0), RED_STEP, 2.0);
+  bool moved = luminance.dir != d.luminance.dir || red.dir != d.red.dir;
+  d.luminance = luminance;
+  d.red = red;
+  if (moved) {
+    uint shift = 3u * u_slot;
+    d.slots = (d.slots & ~(7u << shift)) | (min(((d.slots >> shift) & 7u) + 1u, 7u) << shift);
+  }
+  return d;
+}
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  vec3 current = texelFetch(u_frame, p, 0).rgb;
+  vec3 linear = toLinear(current);
+  if (u_reset > 0.5) {
+    float l = luma(linear);
+    float q = max(redness(linear), 0.0);
+    uvec2 fresh = encode(Detector(Track(l, l, 0u), Track(q, q, 0u), 0u));
+    colorOut = vec4(current, 1.0);
+    stateOut = uvec4(fresh, fresh);
+    maskOut = vec4(0.0);
+    return;
+  }
+  uvec4 state = texelFetch(u_state, p, 0);
+  Detector seen = advance(decode(state.x, state.z), linear);
+  Detector shown = decode(state.y, state.w);
+  vec3 color = current;
+  ivec2 tile = min(p / u_tile, textureSize(u_gate, 0) - 1);
+  if (total(shown.slots) >= ${FLASH_BUDGET}u && texelFetch(u_gate, tile, 0).r * 4.0 > ${RISK_GATE - 2 / 255} && flashes(shown, linear)) {
+    vec3 previous = texelFetch(u_previous, p, 0).rgb;
+    vec3 before = toLinear(previous);
+    float lp = luma(before);
+    float li = luma(linear);
+    float qp = redness(before);
+    float qi = redness(linear);
+    Track lt = shown.luminance;
+    Track rt = shown.red;
+    float a = 1.0;
+    if (lt.dir != UP && lt.low < DARK && li > lp) a = min(a, (lt.low + LUMA_STEP - 0.01 - lp) / (li - lp));
+    if (lt.dir != DOWN && li < lp) a = min(a, (lp - lt.high + LUMA_STEP - 0.01) / (lp - li));
+    if (rt.dir != UP && qi > qp) a = min(a, (rt.low + RED_STEP - 0.015 - qp) / (qi - qp));
+    float floorRed = rt.high - RED_STEP + 0.015;
+    if (rt.dir != DOWN && floorRed > 0.0 && qi < qp) a = min(a, (qp - floorRed) / (qp - qi));
+    vec3 held = floor(toSrgb(mix(before, linear, clamp(a, 0.0, 1.0))) * 255.0 + 0.5) / 255.0;
+    color = flashes(shown, toLinear(held)) ? previous : held;
+  }
+  shown = advance(shown, color == current ? linear : toLinear(color));
+  uvec2 seenBits = encode(seen);
+  uvec2 shownBits = encode(shown);
+  colorOut = vec4(color, 1.0);
+  stateOut = uvec4(seenBits.x, shownBits.x, seenBits.y, shownBits.y);
+  maskOut = vec4(total(seen.slots) >= ${FLAG_TRANSITIONS}u ? 1.0 : 0.0, 0.0, 0.0, 1.0);
+}
+`;
+
+const REDUCE_FRAGMENT = `#version 300 es
+precision highp float;
+out vec4 fragColor;
+uniform sampler2D u_source;
+uniform float u_factor;
+void main() {
+  vec2 size = vec2(textureSize(u_source, 0));
+  vec2 base = floor(gl_FragCoord.xy) * u_factor;
+  float value;
+  if (u_factor > 2.5) {
+    value = 0.25 * (texture(u_source, (base + vec2(1.0, 1.0)) / size).r + texture(u_source, (base + vec2(3.0, 1.0)) / size).r
+      + texture(u_source, (base + vec2(1.0, 3.0)) / size).r + texture(u_source, (base + vec2(3.0, 3.0)) / size).r);
+  } else {
+    value = texture(u_source, (base + 1.0) / size).r;
+  }
+  fragColor = vec4(value, 0.0, 0.0, 1.0);
+}
+`;
+
+const sumFragment = (count: number) => `#version 300 es
+precision highp float;
+precision highp int;
+out uint sumOut;
+uniform sampler2D u_source;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  int last = textureSize(u_source, 0).x - 1;
+  uint sum = 0u;
+  for (int k = 0; k < ${count}; k++) {
+    if (p.x + k <= last) sum += uint(texelFetch(u_source, ivec2(p.x + k, p.y), 0).r * 255.0 + 0.5);
+  }
+  sumOut = sum;
+}
+`;
+
+const riskFragment = (count: number, scale: number) => `#version 300 es
+precision highp float;
+precision highp int;
+precision highp usampler2D;
+out vec4 fragColor;
+uniform usampler2D u_source;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  int last = textureSize(u_source, 0).y - 1;
+  uint sum = 0u;
+  for (int k = 0; k < ${count}; k++) {
+    if (p.y + k <= last) sum += texelFetch(u_source, ivec2(p.x, p.y + k), 0).r;
+  }
+  fragColor = vec4(min(float(sum) * ${(scale / 4).toFixed(9)}, 1.0), 0.0, 0.0, 1.0);
+}
+`;
+
+const spreadFragment = (count: number, across: boolean) => `#version 300 es
+precision highp float;
+precision highp int;
+out vec4 fragColor;
+uniform sampler2D u_source;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  float value = 0.0;
+  for (int k = 0; k < ${count}; k++) {
+    ivec2 q = p - ivec2(${across ? "k, 0" : "0, k"});
+    if (q.x >= 0 && q.y >= 0) value = max(value, texelFetch(u_source, q, 0).r);
+  }
+  fragColor = vec4(value, 0.0, 0.0, 1.0);
+}
+`;
+
+interface Surface {
+  readonly framebuffer: WebGLFramebuffer;
+  readonly textures: readonly WebGLTexture[];
+}
+
+interface Targets {
+  readonly input: RenderTarget;
+  readonly mask: WebGLTexture;
+  readonly history: [Surface, Surface];
+  readonly chain: (RenderTarget & Surface)[];
+  readonly sums: RenderTarget & Surface;
+  readonly anchors: RenderTarget & Surface;
+  readonly spread: RenderTarget & Surface;
+  readonly gate: RenderTarget & Surface;
+  readonly grid: RiskGrid;
+  readonly windows: readonly WebGLProgram[];
+}
+
+export class AreaFlashLimiter {
+  private readonly limit: WebGLProgram;
+  private readonly reduce: WebGLProgram;
+  private readonly vao: WebGLVertexArrayObject;
+  private readonly linear: WebGLTexture;
+  private readonly locations = new Map<WebGLProgram, Map<string, WebGLUniformLocation | null>>();
+  private targets: Targets | null = null;
+  private current = 0;
+  private fresh = true;
+  private clock = 0;
+  private bucket = 0;
+
+  constructor(private readonly gl: WebGL2RenderingContext) {
+    this.limit = createProgram(gl, FULLSCREEN_VERTEX, LIMIT_FRAGMENT);
+    this.reduce = createProgram(gl, FULLSCREEN_VERTEX, REDUCE_FRAGMENT);
+    this.vao = gl.createVertexArray();
+    this.linear = this.texture(256, 1, gl.R32F, gl.NEAREST);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 1, gl.RED, gl.FLOAT, Float32Array.from({ length: 256 }, (_, i) => srgbToLinear(i / 255)));
+  }
+
+  private at(program: WebGLProgram, name: string): WebGLUniformLocation | null {
+    let names = this.locations.get(program);
+    if (!names) this.locations.set(program, (names = new Map()));
+    if (!names.has(name)) names.set(name, this.gl.getUniformLocation(program, name));
+    return names.get(name) ?? null;
+  }
+
+  private texture(width: number, height: number, internal: number, filter: number): WebGLTexture {
+    const { gl } = this;
+    const texture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, internal, width, height);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return texture;
+  }
+
+  private surface(textures: readonly WebGLTexture[]): Surface {
+    const { gl } = this;
+    const framebuffer = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    textures.forEach((texture, index) => gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + index, gl.TEXTURE_2D, texture, 0));
+    gl.drawBuffers(textures.map((_, index) => gl.COLOR_ATTACHMENT0 + index));
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return { framebuffer, textures };
+  }
+
+  private single(width: number, height: number, filter: number, internal: number = this.gl.R8): RenderTarget & Surface {
+    const texture = this.texture(width, height, internal, filter);
+    return { ...this.surface([texture]), texture, width, height };
+  }
+
+  target(width: number, height: number): RenderTarget {
+    const existing = this.targets?.input;
+    if (existing && existing.width === width && existing.height === height) return existing;
+    this.release();
+    const { gl } = this;
+    const grid = riskGrid(width, height);
+    const mask = this.texture(width, height, gl.R8, gl.LINEAR);
+    const layer = () => this.surface([this.texture(width, height, gl.RGBA8, gl.NEAREST), this.texture(width, height, gl.RGBA32UI, gl.NEAREST), mask]);
+    this.targets = {
+      input: createTarget(gl, width, height, { internalFormat: gl.RGBA8, type: gl.UNSIGNED_BYTE, float: false }),
+      mask,
+      history: [layer(), layer()],
+      chain: reductionSizes(width, height).slice(0, grid.reductions).map(([w, h]) => this.single(w, h, gl.LINEAR)),
+      sums: this.single(grid.columns, grid.rows, gl.NEAREST, gl.R32UI),
+      anchors: this.single(grid.columns, grid.rows, gl.NEAREST),
+      spread: this.single(grid.columns, grid.rows, gl.NEAREST),
+      gate: this.single(grid.columns, grid.rows, gl.NEAREST),
+      grid,
+      windows: [
+        sumFragment(grid.windowColumns),
+        riskFragment(grid.windowRows, grid.tileArea / 255),
+        spreadFragment(grid.windowColumns, true),
+        spreadFragment(grid.windowRows, false),
+      ].map((source) => createProgram(gl, FULLSCREEN_VERTEX, source)),
+    };
+    this.fresh = true;
+    return this.targets.input;
+  }
+
+  reset(): void {
+    this.fresh = true;
+  }
+
+  private bind(program: WebGLProgram, textures: readonly (readonly [string, WebGLTexture])[]): void {
+    const { gl } = this;
+    gl.useProgram(program);
+    textures.forEach(([name, texture], unit) => {
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.uniform1i(this.at(program, name), unit);
+    });
+  }
+
+  present(dtSec: number): void {
+    const { gl, targets } = this;
+    if (!targets) return;
+    const { input, grid, history } = targets;
+    const next = 1 - this.current;
+    let clear = 0;
+    if (this.fresh) {
+      this.clock = 0;
+      this.bucket = 0;
+    } else {
+      this.clock += Number.isFinite(dtSec) ? Math.max(0, dtSec) : 0;
+      const bucket = Math.floor(this.clock / SLOT_SEC);
+      clear = slotClears(this.bucket, bucket);
+      this.bucket = bucket;
+    }
+    const from = history[this.current] as Surface;
+    const to = history[next] as Surface;
+    gl.disable(gl.BLEND);
+    gl.bindVertexArray(this.vao);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, to.framebuffer);
+    gl.viewport(0, 0, input.width, input.height);
+    this.bind(this.limit, [["u_frame", input.texture], ["u_previous", from.textures[0]!], ["u_state", from.textures[1]!], ["u_gate", targets.gate.texture], ["u_linear", this.linear]]);
+    gl.uniform1ui(this.at(this.limit, "u_slot"), this.bucket % SLOTS);
+    gl.uniform1ui(this.at(this.limit, "u_clear"), clear);
+    gl.uniform1f(this.at(this.limit, "u_reset"), this.fresh ? 1 : 0);
+    gl.uniform1i(this.at(this.limit, "u_tile"), grid.tile);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    this.bind(this.reduce, []);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.uniform1i(this.at(this.reduce, "u_source"), 0);
+    let source = targets.mask;
+    targets.chain.forEach((level, index) => {
+      gl.uniform1f(this.at(this.reduce, "u_factor"), index === 0 ? FIRST_REDUCTION : 2);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, level.framebuffer);
+      gl.viewport(0, 0, level.width, level.height);
+      gl.bindTexture(gl.TEXTURE_2D, source);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      source = level.texture;
+    });
+    const steps = [source, targets.sums.texture, targets.anchors.texture, targets.spread.texture];
+    const outputs = [targets.sums, targets.anchors, targets.spread, targets.gate];
+    targets.windows.forEach((program, index) => {
+      const target = outputs[index] as RenderTarget & Surface;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
+      gl.viewport(0, 0, target.width, target.height);
+      this.bind(program, [["u_source", steps[index] as WebGLTexture]]);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    });
+    gl.bindVertexArray(null);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, to.framebuffer);
+    gl.readBuffer(gl.COLOR_ATTACHMENT0);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+    gl.blitFramebuffer(0, 0, input.width, input.height, 0, 0, input.width, input.height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+    this.current = next;
+    this.fresh = false;
+  }
+
+  release(): void {
+    const { gl, targets } = this;
+    if (!targets) return;
+    deleteTarget(gl, targets.input);
+    const textures = new Set<WebGLTexture>();
+    for (const surface of [...targets.history, ...targets.chain, targets.sums, targets.anchors, targets.spread, targets.gate]) {
+      gl.deleteFramebuffer(surface.framebuffer);
+      for (const texture of surface.textures) textures.add(texture);
+    }
+    for (const texture of textures) gl.deleteTexture(texture);
+    for (const program of targets.windows) {
+      gl.deleteProgram(program);
+      this.locations.delete(program);
+    }
+    this.targets = null;
+  }
+
+  dispose(): void {
+    this.release();
+    for (const program of [this.limit, this.reduce]) this.gl.deleteProgram(program);
+    this.gl.deleteTexture(this.linear);
+    this.gl.deleteVertexArray(this.vao);
+  }
+}

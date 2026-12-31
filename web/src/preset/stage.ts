@@ -1,4 +1,5 @@
 import { Compositor } from "../engine/compositor";
+import { AreaFlashLimiter } from "../engine/areaFlash";
 import { FlashLimiter } from "../engine/flash";
 import { PresetGuard } from "../engine/recovery";
 import { type FrameInput, Renderer, type RendererStats } from "../engine/renderer";
@@ -44,6 +45,7 @@ export interface StageOptions {
   readonly onProblem: (entry: PresetEntry, problems: readonly RuntimeProblem[]) => void;
   readonly onActive?: (entry: PresetEntry) => void;
   readonly lowPower?: boolean;
+  readonly flashLimiterV2?: boolean;
 }
 
 const STABLE_FRAMES = 60;
@@ -58,7 +60,7 @@ export class Stage {
   private size: [number, number, number] = [1, 1, 1];
   private scale = 1;
   private readonly crossfadeSec: number;
-  private limiter: FlashLimiter | null = null;
+  private limiter: FlashLimiter | AreaFlashLimiter | null = null;
   private limitFlashes = false;
   private artwork: TexImageSource | null = null;
   private snapshot: RenderTarget | null = null;
@@ -190,7 +192,7 @@ export class Stage {
     const current = this.current;
     if (!current) return;
     const [width, height] = current.renderer.canvasSize;
-    const output = this.limitFlashes ? (this.limiter ??= new FlashLimiter(this.gl)).target(width, height) : null;
+    const output = this.limitFlashes ? (this.limiter ??= this.options.flashLimiterV2 ? new AreaFlashLimiter(this.gl) : new FlashLimiter(this.gl)).target(width, height) : null;
     if (!this.incoming) {
       if (this.draw(current, context, output)) this.limiter?.present(context.dtSec);
       return;

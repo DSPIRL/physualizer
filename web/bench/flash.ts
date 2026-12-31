@@ -1,3 +1,4 @@
+import { AreaFlashLimiter } from "../src/engine/areaFlash";
 import { FlashLimiter } from "../src/engine/flash";
 import type { RenderTarget } from "../src/engine/targets";
 
@@ -33,6 +34,7 @@ interface Scenario {
 export const SIZES: readonly (readonly [number, number])[] = [[960, 540], [1920, 1080], [1248, 702], [624, 351], [2880, 1620]];
 const LIMITERS: Record<string, (gl: WebGL2RenderingContext) => Limiter> = {
   v1: (gl) => new FlashLimiter(gl),
+  v2: (gl) => new AreaFlashLimiter(gl),
 };
 const MAX_FLASHES = 3;
 const LUMINANCE_STEP = 0.1;

@@ -1,0 +1,62 @@
+import { describe, expect, it } from "vitest";
+import { AreaFlashLimiter, riskGrid, SLOT_SEC, SLOTS, slotClears } from "./areaFlash";
+import { reductionSizes } from "./flash";
+
+function recordingGl() {
+  const calls: { name: string; args: unknown[] }[] = [];
+  let id = 0;
+  const gl = new Proxy({} as Record<string | symbol, unknown>, {
+    get: (_target, prop) => {
+      if (typeof prop !== "string") return undefined;
+      if (/^[A-Z0-9_]+$/.test(prop)) return prop;
+      return (...args: unknown[]) => {
+        calls.push({ name: prop, args });
+        if (prop.startsWith("create")) return { id: ++id, kind: prop };
+        if (prop === "getShaderParameter" || prop === "getProgramParameter") return true;
+        if (prop === "getUniformLocation") return { name: args[1] };
+        return null;
+      };
+    },
+  }) as unknown as WebGL2RenderingContext;
+  return { gl, calls };
+}
+
+describe("area flash limiter", () => {
+  it("clears each time slot it enters", () => {
+    expect(slotClears(0, 0)).toBe(0);
+    expect(slotClears(0, 1)).toBe(0b10);
+    expect(slotClears(3, 6)).toBe(0b00011 | 0b10000);
+    expect(slotClears(2, 2 + SLOTS)).toBe((1 << SLOTS) - 1);
+    expect((SLOTS - 1) * SLOT_SEC).toBeGreaterThanOrEqual(1);
+  });
+
+  it("covers any 10° field with whole tiles", () => {
+    for (const [w, h] of [[960, 540], [1920, 1080], [1248, 702], [624, 351], [2880, 1620]] as const) {
+      const grid = riskGrid(w, h);
+      expect([grid.columns, grid.rows]).toEqual(reductionSizes(w, h)[grid.reductions - 1]);
+      expect(grid.columns * grid.tile).toBeGreaterThanOrEqual(w);
+      expect(grid.rows * grid.tile).toBeGreaterThanOrEqual(h);
+      expect((grid.windowColumns - 1) * grid.tile).toBeGreaterThanOrEqual((341 / 1024) * w);
+      expect((grid.windowRows - 1) * grid.tile).toBeGreaterThanOrEqual((256 / 768) * h);
+      expect(grid.tile).toBeLessThanOrEqual((341 / 1024) * w / 8);
+    }
+    expect(riskGrid(1920, 1080).tile).toBe(64);
+  });
+
+  it("limits, reduces and gates in fixed passes", () => {
+    const { gl, calls } = recordingGl();
+    const limiter = new AreaFlashLimiter(gl);
+    limiter.target(1920, 1080);
+    limiter.present(1 / 60);
+    const draws = calls.filter((c) => c.name === "drawArrays").length;
+    expect(draws).toBe(1 + riskGrid(1920, 1080).reductions + 4);
+    expect(calls.some((c) => c.name === "generateMipmap")).toBe(false);
+    expect(calls.filter((c) => c.name === "blitFramebuffer")).toHaveLength(1);
+    limiter.present(1 / 60);
+    const viewports = calls.filter((c) => c.name === "viewport").map((c) => `${c.args[2]}x${c.args[3]}`);
+    expect(viewports).toContain("30x17");
+    expect(limiter.target(1920, 1080)).toBe(limiter.target(1920, 1080));
+    limiter.dispose();
+    expect(calls.filter((c) => c.name === "deleteProgram")).toHaveLength(6);
+  });
+});
