@@ -112,6 +112,7 @@ export interface StoredDraft {
 export type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem"> & Partial<Pick<Storage, "key" | "length">>;
 export type PutResult = "ok" | "conflict" | "failed";
 export const MAX_DRAFT_TOMBSTONES = 64;
+export const DRAFT_CLOCK_KEY = "physualizer.studio.draft_clock";
 
 interface Entry extends StoredDraft {
   readonly deleted: boolean;
@@ -143,6 +144,7 @@ const live = (entry: Entry): StoredDraft => ({ base: entry.base, json: entry.jso
 
 export class DraftStore {
   private readonly seen = new Map<string, number>();
+  private highestSeen = 0;
 
   constructor(
     private readonly storage: DraftStorage | null,
@@ -183,8 +185,31 @@ export class DraftStore {
     return entry.deleted || entry.writer === this.writer || entry.savedAt <= this.seenAt(entry.base);
   }
 
+  private note(base: string, savedAt: number): void {
+    this.seen.set(base, Math.max(savedAt, this.seen.get(base) ?? 0));
+    this.highestSeen = Math.max(this.highestSeen, savedAt);
+  }
+
+  private highWater(): number {
+    try {
+      const value = Number(this.storage?.getItem(DRAFT_CLOCK_KEY) ?? 0);
+      return Number.isFinite(value) ? value : 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  private raise(savedAt: number): void {
+    if (savedAt <= this.highWater()) return;
+    try {
+      this.storage?.setItem(DRAFT_CLOCK_KEY, String(savedAt));
+    } catch {
+      return;
+    }
+  }
+
   private next(base: string, existing: Entry | null): number {
-    return Math.max(this.now(), (existing?.savedAt ?? 0) + 1, (this.seen.get(base) ?? 0) + 1);
+    return Math.max(this.now(), (existing?.savedAt ?? 0) + 1, (this.seen.get(base) ?? 0) + 1, this.highWater() + 1, this.highestSeen + 1);
   }
 
   private write(base: string, value: Record<string, unknown>, savedAt: number): boolean {
@@ -193,7 +218,8 @@ export class DraftStore {
     } catch {
       return false;
     }
-    this.seen.set(base, savedAt);
+    this.raise(savedAt);
+    this.note(base, savedAt);
     return true;
   }
 
@@ -213,17 +239,23 @@ export class DraftStore {
       return;
     }
     tombstones.sort((a, b) => a.savedAt - b.savedAt);
-    for (const entry of tombstones.slice(0, Math.max(0, tombstones.length - MAX_DRAFT_TOMBSTONES))) this.remove(entry.base);
+    for (const scanned of tombstones.slice(0, Math.max(0, tombstones.length - MAX_DRAFT_TOMBSTONES))) {
+      const current = this.read(scanned.base);
+      if (!current?.deleted || current.savedAt !== scanned.savedAt || current.writer !== scanned.writer) continue;
+      this.raise(scanned.savedAt);
+      if (this.highWater() < scanned.savedAt) continue;
+      this.remove(scanned.base);
+    }
   }
 
   get(base: string): StoredDraft | null {
     const entry = this.read(base) ?? null;
-    this.seen.set(base, Math.max(entry?.savedAt ?? 0, this.seen.get(base) ?? 0));
+    this.note(base, entry?.savedAt ?? 0);
     return entry && !entry.deleted ? live(entry) : null;
   }
 
   acknowledge(record: StoredDraft): void {
-    this.seen.set(record.base, Math.max(record.savedAt, this.seen.get(record.base) ?? 0));
+    this.note(record.base, record.savedAt);
   }
 
   put(base: string, json: string): PutResult {

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import orbit from "../../../providers/physualizer/presets/orbit.physualizer.json";
 import { createTranslator } from "../i18n";
 import { checkDraft, countByTab } from "./diagnostics";
-import { Draft, DRAFT_KEY_PREFIX, DraftStore, draftText, MAX_DRAFT_TOMBSTONES, recoveryFor } from "./draft";
+import { Draft, DRAFT_CLOCK_KEY, DRAFT_KEY_PREFIX, DraftStore, draftText, MAX_DRAFT_TOMBSTONES, recoveryFor } from "./draft";
 import { CodeEditor } from "./editor";
 import { bindSaveShortcut, isSaveShortcut, type SaveAction, saveAction } from "./keys";
 import { Banner, PreviewFrame, renderTab, stepTab, TabStrip, tabState } from "./layout";
@@ -72,9 +72,59 @@ describe("draft store", () => {
       store.put(`p${i}`, "x");
       store.clear(`p${i}`);
     }
-    expect(storage.items.size).toBe(MAX_DRAFT_TOMBSTONES);
+    expect([...storage.items.keys()].filter((k) => k.startsWith(DRAFT_KEY_PREFIX))).toHaveLength(MAX_DRAFT_TOMBSTONES);
     expect(storage.getItem(`${DRAFT_KEY_PREFIX}p0`)).toBeNull();
     expect(storage.getItem(`${DRAFT_KEY_PREFIX}p${MAX_DRAFT_TOMBSTONES + 9}`)).not.toBeNull();
+    expect(Number(storage.getItem(DRAFT_CLOCK_KEY))).toBeGreaterThanOrEqual(clock - 1);
+  });
+
+  it("does not collect a marker that another tab replaced with a live draft after the scan", () => {
+    const storage = new MemoryStorage();
+    let clock = 0;
+    const first = new DraftStore(storage, () => clock++, "first");
+    for (let i = 0; i < MAX_DRAFT_TOMBSTONES; i++) {
+      first.put(`p${i}`, "x");
+      first.clear(`p${i}`);
+    }
+    const second = new DraftStore(storage, () => clock++, "second");
+    second.get("p0");
+    const target = `${DRAFT_KEY_PREFIX}p0`;
+    const read = storage.getItem.bind(storage);
+    let armed = true;
+    storage.getItem = (key: string) => {
+      const value = read(key);
+      if (armed && key === target) {
+        armed = false;
+        second.put("p0", "live");
+      }
+      return value;
+    };
+    first.put("extra", "x");
+    first.clear("extra");
+    storage.getItem = read;
+    expect(armed).toBe(false);
+    expect(second.get("p0")?.json).toBe("live");
+  });
+
+  it("keeps revision order after a marker is collected and a skewed tab writes", () => {
+    const storage = new MemoryStorage();
+    let clock = 1000;
+    const first = new DraftStore(storage, () => clock++, "first");
+    first.get("user:a");
+    first.put("user:a", "one");
+    first.clear("user:a");
+    for (let i = 0; i < MAX_DRAFT_TOMBSTONES + 1; i++) {
+      first.put(`p${i}`, "x");
+      first.clear(`p${i}`);
+    }
+    expect(storage.getItem(`${DRAFT_KEY_PREFIX}user:a`)).toBeNull();
+    const second = new DraftStore(storage, () => 10, "second");
+    expect(second.get("user:a")).toBeNull();
+    expect(second.put("user:a", "two")).toBe("ok");
+    const key = `${DRAFT_KEY_PREFIX}user:a`;
+    expect(first.foreign(key, storage.getItem(key))?.json).toBe("two");
+    expect(first.put("user:a", "three")).toBe("conflict");
+    expect(second.get("user:a")?.json).toBe("two");
   });
 
   it("drops corrupt or mismatched records instead of failing", () => {
