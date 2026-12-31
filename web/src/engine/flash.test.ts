@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countFlashes, FlashLimiter, flashGain, maxLuminanceStep, MAX_FLASHES_PER_SEC, reductionSizes, relativeLuminance, tileLevel } from "./flash";
+import { countFlashes, FIRST_REDUCTION, FlashLimiter, flashGain, maxLuminanceStep, MAX_FLASHES_PER_SEC, reductionSizes, relativeLuminance, tileLevel } from "./flash";
 
 const limit = (series: readonly number[], dtSec: number): number[] => {
   const out: number[] = [];
@@ -88,15 +88,16 @@ describe("flash reduction", () => {
   }
 
   it("keeps the remainder of odd sizes at every level", () => {
-    expect(reductionSizes(1248, 702).slice(0, 6)).toEqual([[624, 351], [312, 176], [156, 88], [78, 44], [39, 22], [20, 11]]);
+    expect(reductionSizes(1248, 702).slice(0, 5)).toEqual([[312, 176], [156, 88], [78, 44], [39, 22], [20, 11]]);
     expect(reductionSizes(624, 351).at(-1)).toEqual([1, 1]);
     expect(reductionSizes(1, 1)).toEqual([]);
     for (const [w, h] of [[960, 540], [1920, 1080], [1248, 702], [624, 351], [2880, 1620]] as const) {
       let pw: number = w;
       let ph: number = h;
-      for (const [lw, lh] of reductionSizes(w, h)) {
-        expect(lw * 2).toBeGreaterThanOrEqual(pw);
-        expect(lh * 2).toBeGreaterThanOrEqual(ph);
+      for (const [index, [lw, lh]] of reductionSizes(w, h).entries()) {
+        const factor = index === 0 ? FIRST_REDUCTION : 2;
+        expect(lw * factor).toBeGreaterThanOrEqual(pw);
+        expect(lh * factor).toBeGreaterThanOrEqual(ph);
         pw = lw;
         ph = lh;
       }

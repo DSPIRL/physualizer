@@ -46,13 +46,16 @@ export function countFlashes(luminance: readonly number[], threshold = FLASH_THR
   return Math.floor(transitions / 2);
 }
 
+export const FIRST_REDUCTION = 4;
+
 export function reductionSizes(width: number, height: number): [number, number][] {
   const sizes: [number, number][] = [];
   let w = Math.max(1, Math.floor(width));
   let h = Math.max(1, Math.floor(height));
   while (w > 1 || h > 1) {
-    w = Math.ceil(w / 2);
-    h = Math.ceil(h / 2);
+    const factor = sizes.length === 0 ? FIRST_REDUCTION : 2;
+    w = Math.ceil(w / factor);
+    h = Math.ceil(h / factor);
     sizes.push([w, h]);
   }
   return sizes;
@@ -66,8 +69,18 @@ const REDUCE_FRAGMENT = `#version 300 es
 precision highp float;
 out vec4 fragColor;
 uniform sampler2D u_source;
+uniform float u_factor;
 void main() {
-  fragColor = vec4(texture(u_source, (floor(gl_FragCoord.xy) * 2.0 + 1.0) / vec2(textureSize(u_source, 0))).rgb, 1.0);
+  vec2 size = vec2(textureSize(u_source, 0));
+  vec2 base = floor(gl_FragCoord.xy) * u_factor;
+  vec3 color;
+  if (u_factor > 2.5) {
+    color = 0.25 * (texture(u_source, (base + vec2(1.0, 1.0)) / size).rgb + texture(u_source, (base + vec2(3.0, 1.0)) / size).rgb
+      + texture(u_source, (base + vec2(1.0, 3.0)) / size).rgb + texture(u_source, (base + vec2(3.0, 3.0)) / size).rgb);
+  } else {
+    color = texture(u_source, (base + 1.0) / size).rgb;
+  }
+  fragColor = vec4(color, 1.0);
 }
 `;
 
@@ -116,6 +129,7 @@ export class FlashLimiter {
   private readonly vao: WebGLVertexArrayObject;
   private readonly uniforms: Record<LimitUniform, WebGLUniformLocation | null>;
   private readonly sourceUniform: WebGLUniformLocation | null;
+  private readonly factorUniform: WebGLUniformLocation | null;
   private input: RenderTarget | null = null;
   private history: [RenderTarget, RenderTarget] | null = null;
   private chains: [RenderTarget[], RenderTarget[]] | null = null;
@@ -140,6 +154,7 @@ export class FlashLimiter {
       reset: at("u_reset"),
     };
     this.sourceUniform = gl.getUniformLocation(this.reduce, "u_source");
+    this.factorUniform = gl.getUniformLocation(this.reduce, "u_factor");
   }
 
   target(width: number, height: number): RenderTarget {
@@ -152,7 +167,7 @@ export class FlashLimiter {
     this.input = make(width, height);
     this.history = [make(width, height), make(width, height)];
     this.chains = [chain(), chain()];
-    this.level = Math.min(tileLevel(width, height), this.chains[0].length) - 1;
+    this.level = Math.min(tileLevel(width, height) - Math.log2(FIRST_REDUCTION), this.chains[0].length - 1);
     this.fresh = true;
     return this.input;
   }
@@ -168,6 +183,7 @@ export class FlashLimiter {
     gl.uniform1i(this.sourceUniform, 0);
     let from = source;
     for (const level of chain) {
+      gl.uniform1f(this.factorUniform, from === source ? FIRST_REDUCTION : 2);
       gl.bindFramebuffer(gl.FRAMEBUFFER, level.framebuffer);
       gl.viewport(0, 0, level.width, level.height);
       gl.bindTexture(gl.TEXTURE_2D, from.texture);
@@ -208,7 +224,7 @@ export class FlashLimiter {
       gl.bindTexture(gl.TEXTURE_2D, texture);
       gl.uniform1i(location, unit);
     });
-    const scale = 2 ** (this.level + 1);
+    const scale = this.level >= 0 ? FIRST_REDUCTION * 2 ** this.level : 1;
     gl.uniform2f(this.uniforms.tileScale, output.width / (frameTiles.width * scale), output.height / (frameTiles.height * scale));
     gl.uniform1f(this.uniforms.step, maxLuminanceStep(dtSec));
     gl.uniform1f(this.uniforms.reset, this.fresh ? 1 : 0);
