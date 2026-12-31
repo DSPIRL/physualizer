@@ -203,6 +203,14 @@ export const ICONS = {
       ["path", "M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16z"],
     ],
   },
+  speakers: {
+    nodes: [
+      ["rect", 9, 3, 12, 18, 2],
+      ["circle", 15, 14.5, 3],
+      ["circle", 15, 7.5, 1],
+      ["path", "M6 6H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h1"],
+    ],
+  },
   music: {
     nodes: [
       ["path", "M9 18V6l11-2v12"],

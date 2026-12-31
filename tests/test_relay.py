@@ -506,6 +506,29 @@ async def test_chosen_player_that_disappears_is_reported(
         await viewer.close()
 
 
+@pytest.mark.usefixtures("quick_follow")
+async def test_chosen_player_that_turns_unavailable_is_reported(
+    relay_url: str,
+    session: aiohttp.ClientSession,
+    token: str,
+    players: dict[str, SimpleNamespace],
+) -> None:
+    """Players the list leaves out can not be chosen, and one that drops out is reported."""
+    viewer = await _viewer(session, relay_url, token)
+    try:
+        for unlisted in ("off", "gone"):
+            refused = await _ask(viewer, **{**CLIENT["player select"], "player_id": unlisted})
+            assert refused["error"]["code"] == "no_player"
+        chosen = await _ask(viewer, **{**CLIENT["player select"], "player_id": "office"})
+        assert chosen["ok"] is True
+        players["office"].available = False
+        while (reply := await _next_text(viewer))["type"] != "error":
+            pass
+        assert reply["code"] == "no_player"
+    finally:
+        await viewer.close()
+
+
 @pytest.mark.usefixtures("players", "quick_follow")
 async def test_revoked_player_access_applies_mid_session(
     mass: MusicAssistant, relay_url: str, session: aiohttp.ClientSession

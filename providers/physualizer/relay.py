@@ -387,12 +387,22 @@ class Relay:
                 "playing": self.is_playing(str(player.player_id)),
             }
             for player in self.mass.players
-            if getattr(player, "enabled", True)
-            and getattr(player, "available", True)
-            and not getattr(player, "hide_in_ui", False)
-            and self.may_view(user, player)
+            if self.usable(user, player) and not getattr(player, "hide_in_ui", False)
         ]
         return sorted(found, key=lambda entry: (entry["name"].casefold(), entry["player_id"]))
+
+    def usable(self, user: User, player: Any) -> bool:
+        """
+        Return whether a player is enabled and available, and the user may view it.
+
+        :param user: The connected user.
+        :param player: The player.
+        """
+        return (
+            bool(getattr(player, "enabled", True))
+            and bool(getattr(player, "available", True))
+            and self.may_view(user, player)
+        )
 
     def resolve_player(self, query: str | None, user: User) -> str | None:
         """
@@ -403,11 +413,11 @@ class Relay:
         """
         if query:
             player = self.mass.players.get_player(query)
-            if player is None or not self.may_view(user, player):
+            if player is None or not self.usable(user, player):
                 return None
             return str(player.player_id)
         for player in self.mass.players:
-            if self.is_playing(str(player.player_id)) and self.may_view(user, player):
+            if self.is_playing(str(player.player_id)) and self.usable(user, player):
                 return str(player.player_id)
         return None
 

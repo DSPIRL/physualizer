@@ -41,6 +41,8 @@ export interface HudState {
   readonly paused: boolean;
   readonly player: string | null;
   readonly pinned: boolean | null;
+  readonly chooser: boolean;
+  readonly playerMissing: boolean;
   readonly offsetMs: number | null;
   readonly fullscreen: boolean;
   readonly customized: boolean;
@@ -261,7 +263,8 @@ export class Hud {
     const { t } = this;
     this.title.textContent = state.preset;
     const parts = [state.player ? t.t("hud.player", state.player) : t.t("hud.no_player")];
-    if (state.pinned !== null) parts.push(state.pinned ? t.t("hud.player_pinned") : t.t("hud.player_auto"));
+    if (state.playerMissing) parts.push(t.t("hud.player_missing"));
+    else if (state.pinned !== null) parts.push(state.pinned ? t.t("hud.player_pinned") : t.t("hud.player_auto"));
     if (state.safe) parts.push(t.t("hud.safe_on"));
     if (state.offsetMs) parts.push(t.t("hud.offset", state.offsetMs));
     if (state.paused) parts.push(t.t("hud.paused"));
@@ -270,6 +273,8 @@ export class Hud {
     this.set("favourite", state.favourite ? "starFilled" : "star", state.favourite ? "hud.unfavourite" : "hud.favourite", state.favourite === null);
     this.set("safe", "shield", state.safe ? "hud.safe_on" : "hud.safe_off", state.safe === null, state.safe ?? false);
     this.set("player", "pin", state.pinned ? "hud.follow_player" : "hud.pin_player", state.pinned === null, state.pinned ?? false);
+    const pin = this.buttons.get("player");
+    if (pin) pin.hidden = state.chooser;
     this.set("sync", "clock", "hud.sync", state.offsetMs === null);
     this.set("fullscreen", state.fullscreen ? "exitFullscreen" : "fullscreen", state.fullscreen ? "hud.exit_fullscreen" : "hud.fullscreen");
     const customize = this.buttons.get("customize");

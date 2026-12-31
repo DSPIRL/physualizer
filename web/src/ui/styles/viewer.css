@@ -302,7 +302,8 @@ body.controls-visible .controls {
   transform: none;
 }
 
-.controls .controls-more {
+.controls .controls-more,
+.controls button[hidden] {
   display: none;
 }
 
@@ -322,6 +323,10 @@ body.controls-visible .controls {
 
   .controls .controls-more:not([hidden]) {
     display: inline-grid;
+  }
+
+  .controls-menu button[hidden] {
+    display: none;
   }
 
   .controls-menu {
@@ -1075,10 +1080,23 @@ body:has(.onboarding) #ambient {
   color: var(--err);
 }
 
+.players-panel {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.players-panel > :not(.players-list) {
+  flex: none;
+}
+
 .players-list {
   display: grid;
+  align-content: start;
+  flex: 1 1 auto;
+  min-height: 0;
   gap: var(--sp-1);
-  overflow-y: auto;
+  overflow: auto;
   overscroll-behavior: contain;
 }
 
@@ -1135,6 +1153,10 @@ body:has(.onboarding) #ambient {
 
 .players-row.missing .players-detail {
   color: var(--warn);
+}
+
+.players-dot[hidden] {
+  display: none;
 }
 
 .players-dot {

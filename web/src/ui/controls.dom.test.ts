@@ -14,6 +14,8 @@ const state: HudState = {
   paused: false,
   player: "Kitchen",
   pinned: false,
+  chooser: false,
+  playerMissing: false,
   offsetMs: 0,
   fullscreen: false,
   customized: false,
@@ -343,5 +345,19 @@ describe("dialogs", () => {
     document.body.append(root);
     expect(focusableIn(root).filter((el) => el === enabled || el === disabled || el === skipped)).toEqual([enabled]);
     expect(focusableIn(root)).toHaveLength(1);
+  });
+});
+
+describe("player controls", () => {
+  it("hides the pin once the player chooser is offered and says when the saved player is missing", () => {
+    const controls = hud();
+    controls.update(state);
+    const pin = button(controls, t.t("hud.pin_player"));
+    expect(pin.hidden).toBe(false);
+    controls.update({ ...state, chooser: true, pinned: true, playerMissing: true });
+    expect(pin.hidden).toBe(true);
+    const subtitle = controls.element.querySelector(".controls-subtitle")?.textContent ?? "";
+    expect(subtitle).toContain(t.t("hud.player_missing"));
+    expect(subtitle).not.toContain(t.t("hud.player_pinned"));
   });
 });

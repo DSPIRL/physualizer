@@ -315,6 +315,8 @@ async function main(): Promise<void> {
   let player: { readonly id: string; readonly name: string } | null = null;
   let physualizer: PhysualizerFeed | null = null;
   let syncPlayers = (): void => undefined;
+  let playersOffered = false;
+  let playerMissing = false;
   let generation = 0;
   worker.onmessage = (event: MessageEvent<AnalysisResult>) => {
     const result = event.data;
@@ -468,11 +470,14 @@ async function main(): Promise<void> {
             if (feed === client) serverStatus = state;
           },
           onPlayer: (id, name) => {
-            if (feed === client) player = { id, name };
+            if (feed !== client) return;
+            player = { id, name };
+            if (id === requested.player) playerMissing = false;
           },
           onPlayerGone: () => {
             if (feed !== client || !flags.enabled("player_picker") || requested.player === context.player) return;
             player = null;
+            playerMissing = true;
             void client.followForNow().catch(() => undefined);
             board.notice({ id: "player_gone" }, performance.now(), 6_000);
             void panel?.players?.refresh();
@@ -572,7 +577,7 @@ async function main(): Promise<void> {
       case "studio":
         return chrome && !context.framed && flags.enabled("studio") && (desktopQuery?.matches ?? false);
       case "player":
-        return chrome && !context.player;
+        return chrome && !context.player && !playersOffered;
       case "hud":
       case "help":
       case "favourite":
@@ -599,7 +604,7 @@ async function main(): Promise<void> {
     extra: { tap?: TapPanel; customizer?: CustomizerPanel; browser?: PresetBrowser; players?: PlayerChooser } = {},
   ) => {
     onboarding?.dismiss();
-    const scrim = kind === "help" || kind === "import";
+    const scrim = kind === "help" || kind === "import" || kind === "players";
     panel = { element, kind, ...extra, dialog: openDialog(overlay, element, { onDismiss: closePanel, onClosed: () => flushControls(), scrim }) };
     flushControls();
   };
@@ -636,17 +641,23 @@ async function main(): Promise<void> {
     const client = physualizer;
     if (!client || feed !== client) throw new Error(t.t("status.stopped"));
     await client.selectPlayer(next);
+    playerMissing = false;
+    let remembered = true;
     if (context.player) {
       requested = next ? { player: next, source: "url" } : { player: null, source: "auto" };
     } else {
       requested = choosePlayer(null, next);
       storePlayerHint(storage, next);
       if (store && displayLoaded) {
-        await saveDisplay({ player_id: next });
-        pinnedPlayer = next;
+        remembered = await saveDisplay({ player_id: next }).then(
+          () => true,
+          () => false,
+        );
+        if (remembered) pinnedPlayer = next;
       }
     }
     flushControls();
+    return remembered;
   };
   const openPlayers = () => {
     if (panel?.kind === "players") return closePanel();
@@ -856,7 +867,7 @@ async function main(): Promise<void> {
   };
   const controlsHud = chrome ? new Hud(t, available, run, () => flushControls()) : null;
   if (controlsHud) controls.append(controlsHud.element);
-  const playersButton = controlsHud && flags.enabled("player_picker") ? controlsHud.addButton("volume", "hud.choose_player", openPlayers) : null;
+  const playersButton = controlsHud && flags.enabled("player_picker") ? controlsHud.addButton("speakers", "hud.choose_player", openPlayers) : null;
   if (playersButton) {
     playersButton.hidden = true;
     playersButton.setAttribute("aria-haspopup", "dialog");
@@ -865,6 +876,10 @@ async function main(): Promise<void> {
     const offered = !!physualizer && feed === physualizer && physualizer.supportsPlayers;
     if (playersButton) playersButton.hidden = !offered;
     if (!offered && panel?.kind === "players") closePanel();
+    if (playersOffered !== (offered && playersButton !== null)) {
+      playersOffered = offered && playersButton !== null;
+      flushControls();
+    }
   };
   syncPlayers();
   if (controlsHud && legacyAudio) {
@@ -996,7 +1011,9 @@ async function main(): Promise<void> {
       safe: safeAvailable ? safe : null,
       paused,
       player: player?.name ?? null,
-      pinned: store && displayLoaded && !context.player ? pinnedPlayer !== null : null,
+      pinned: context.player ? null : playersOffered ? requested.player !== null : store && displayLoaded ? pinnedPlayer !== null : null,
+      chooser: playersOffered,
+      playerMissing,
       offsetMs: store && displayLoaded ? syncOffsetMs : null,
       fullscreen: !!document.fullscreenElement,
       customized: !!entry && sessionParams.has(entry.id),

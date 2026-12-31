@@ -7,7 +7,7 @@ export interface PlayerChooserOptions {
   readonly t: Translator;
   readonly current: () => string | null;
   readonly list: () => Promise<readonly PlayerEntry[]>;
-  readonly onChoose: (playerId: string | null) => Promise<void>;
+  readonly onChoose: (playerId: string | null) => Promise<boolean>;
   readonly onClose: () => void;
   readonly locked: boolean;
   readonly pollMs?: number;
@@ -40,6 +40,8 @@ export class PlayerChooser {
   private pendingId: string | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
+  private signature: string | null = null;
+  private rowElements = new Map<string, HTMLElement>();
 
   constructor(private readonly options: PlayerChooserOptions) {
     const { t } = options;
@@ -55,6 +57,7 @@ export class PlayerChooser {
     this.group.className = "players-list";
     this.group.setAttribute("role", "radiogroup");
     this.group.setAttribute("aria-labelledby", heading.id);
+    this.group.tabIndex = -1;
     this.message = document.createElement("p");
     this.message.className = "players-message";
     this.message.setAttribute("role", "status");
@@ -85,8 +88,8 @@ export class PlayerChooser {
     this.timer = null;
     try {
       this.players = await this.options.list();
+      if (!this.loaded && !this.busy) this.message.textContent = "";
       this.loaded = true;
-      if (!this.busy) this.message.textContent = "";
     } catch (error) {
       if (!this.loaded) this.message.textContent = this.options.t.t("players.failed", errorText(error));
     }
@@ -112,52 +115,75 @@ export class PlayerChooser {
     const current = this.options.current();
     const checked = this.busy ? this.pendingId : current;
     const rows = playerRows(this.players, current, t.t("players.follow"));
-    const focused = this.group.contains(document.activeElement) ? (document.activeElement as HTMLInputElement).value : null;
-    const labels = rows.map((row) => this.row(row, checked));
-    this.group.replaceChildren(...labels);
     if (!this.loaded && !this.message.textContent) this.message.textContent = t.t("players.loading");
-    if (focused !== null) this.group.querySelector<HTMLInputElement>(`input[value="${CSS.escape(focused)}"]`)?.focus();
+    const signature = JSON.stringify([rows, checked]);
+    if (signature === this.signature) return;
+    this.signature = signature;
+    const active = document.activeElement;
+    const hadFocus = active instanceof HTMLElement && this.group.contains(active);
+    const keep = new Map<string, HTMLElement>();
+    rows.forEach((row, index) => {
+      const key = rowKey(row.playerId);
+      const label = this.rowElements.get(key) ?? this.createRow(row.playerId);
+      this.updateRow(label, row, index, checked);
+      keep.set(key, label);
+      const at = this.group.children[index];
+      if (at !== label) this.group.insertBefore(label, at ?? null);
+    });
+    for (const [key, label] of this.rowElements) if (!keep.has(key)) label.remove();
+    this.rowElements = keep;
+    if (hadFocus && !active.isConnected) (this.group.querySelector<HTMLInputElement>("input:checked") ?? this.group).focus();
   }
 
-  private row(row: PlayerRow, checked: string | null): HTMLElement {
-    const { t } = this.options;
+  private createRow(playerId: string | null): HTMLElement {
     const label = document.createElement("label");
     label.className = "players-row";
     const input = document.createElement("input");
     input.type = "radio";
     input.name = this.name;
-    input.value = row.playerId ?? "";
-    input.checked = row.playerId === checked;
+    input.value = playerId ?? "";
     const text = document.createElement("span");
     text.className = "players-name";
-    text.textContent = row.name;
-    const descriptionId = `${this.name}-${row.playerId === null ? "follow" : encodeURIComponent(row.playerId)}`;
     const detail = document.createElement("span");
     detail.className = "players-detail";
-    detail.id = descriptionId;
-    if (row.playerId === null) detail.textContent = t.t("players.follow_detail");
-    else if (row.missing) detail.textContent = t.t("players.missing");
-    else if (row.playing) detail.textContent = t.t("players.playing");
-    label.classList.toggle("playing", row.playing);
-    label.classList.toggle("missing", row.missing);
-    if (detail.textContent) input.setAttribute("aria-describedby", descriptionId);
+    const dot = document.createElement("span");
+    dot.className = "players-dot";
+    dot.setAttribute("aria-hidden", "true");
     input.addEventListener("change", () => {
       if (!input.checked) return;
-      if (this.busy) this.render();
-      else void this.choose(row.playerId);
+      if (this.busy) {
+        this.signature = null;
+        this.render();
+      } else void this.choose(playerId);
     });
     label.addEventListener("click", (event) => event.stopPropagation());
     const body = document.createElement("span");
     body.className = "players-body";
     body.append(text, detail);
-    label.append(input, body);
-    if (row.playing) {
-      const dot = document.createElement("span");
-      dot.className = "players-dot";
-      dot.setAttribute("aria-hidden", "true");
-      label.append(dot);
-    }
+    label.append(input, body, dot);
     return label;
+  }
+
+  private updateRow(label: HTMLElement, row: PlayerRow, index: number, checked: string | null): void {
+    const { t } = this.options;
+    const input = label.querySelector("input") as HTMLInputElement;
+    const text = label.querySelector(".players-name") as HTMLElement;
+    const detail = label.querySelector(".players-detail") as HTMLElement;
+    const dot = label.querySelector(".players-dot") as HTMLElement;
+    text.id = `${this.name}-name-${index}`;
+    detail.id = `${this.name}-detail-${index}`;
+    text.textContent = row.name;
+    if (row.playerId === null) detail.textContent = t.t("players.follow_detail");
+    else if (row.missing) detail.textContent = t.t("players.missing");
+    else if (row.playing) detail.textContent = t.t("players.playing");
+    else detail.textContent = "";
+    input.setAttribute("aria-labelledby", text.id);
+    if (detail.textContent) input.setAttribute("aria-describedby", detail.id);
+    else input.removeAttribute("aria-describedby");
+    input.checked = row.playerId === checked;
+    label.classList.toggle("playing", row.playing);
+    label.classList.toggle("missing", row.missing);
+    dot.hidden = !row.playing;
   }
 
   private async choose(playerId: string | null): Promise<void> {
@@ -167,15 +193,20 @@ export class PlayerChooser {
     this.message.textContent = t.t("players.switching");
     this.render();
     try {
-      await this.options.onChoose(playerId);
-      this.message.textContent = "";
+      const remembered = await this.options.onChoose(playerId);
+      this.message.textContent = remembered ? "" : t.t("players.not_remembered");
     } catch (error) {
       this.message.textContent = t.t("players.choose_failed", errorText(error));
     } finally {
       this.busy = false;
+      this.signature = null;
       if (!this.closed) this.render();
     }
   }
+}
+
+function rowKey(playerId: string | null): string {
+  return playerId === null ? "" : `p:${playerId}`;
 }
 
 function errorText(error: unknown): string {

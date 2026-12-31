@@ -9,7 +9,7 @@ const t = createTranslator({ url: "en", storage: null, languages: [] });
 const KITCHEN: PlayerEntry = { playerId: "kitchen", name: "Kitchen", playing: true };
 const OFFICE: PlayerEntry = { playerId: "office", name: "Office", playing: false };
 
-function chooser(options: { players?: PlayerEntry[]; current?: string | null; locked?: boolean; fail?: boolean } = {}) {
+function chooser(options: { players?: PlayerEntry[]; current?: string | null; locked?: boolean; fail?: boolean; forget?: boolean } = {}) {
   let current = options.current ?? null;
   let players = options.players ?? [KITCHEN, OFFICE];
   const chosen: (string | null)[] = [];
@@ -27,6 +27,7 @@ function chooser(options: { players?: PlayerEntry[]; current?: string | null; lo
       chosen.push(id);
       if (options.fail) throw new Error("nope");
       current = id;
+      return !options.forget;
     },
     onClose: () => closed++,
     pollMs: 1_000,
@@ -84,6 +85,8 @@ describe("PlayerChooser", () => {
     const kitchen = radios()[1]!;
     const description = document.getElementById(kitchen.getAttribute("aria-describedby") ?? "");
     expect(description?.textContent).toBe(t.t("players.playing"));
+    expect(document.getElementById(kitchen.getAttribute("aria-labelledby") ?? "")?.textContent).toBe("Kitchen");
+    expect(radios()[2]!.hasAttribute("aria-describedby")).toBe(false);
     expect(panel.element.querySelector(".players-row.playing .players-dot")?.getAttribute("aria-hidden")).toBe("true");
   });
 
@@ -125,13 +128,54 @@ describe("PlayerChooser", () => {
     expect(lists()).toBe(before);
   });
 
-  it("keeps focus on the focused player when the list refreshes", async () => {
-    const { radios } = chooser();
+  it("leaves rows alone when a refresh changes nothing and patches them in place otherwise", async () => {
+    const { panel, radios, setPlayers } = chooser();
     await settle();
-    radios()[2]!.focus();
+    const before = radios();
+    before[2]!.focus();
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
     vi.advanceTimersByTime(1_000);
     await settle();
-    expect(document.activeElement).toBe(radios()[2]);
+    expect(radios()).toEqual(before);
+    setPlayers([{ ...KITCHEN, playing: false }, { ...OFFICE, playing: true }]);
+    vi.advanceTimersByTime(1_000);
+    await settle();
+    expect(radios()).toEqual(before);
+    expect(document.activeElement).toBe(before[2]);
+    expect(focus).not.toHaveBeenCalled();
+    expect(panel.element.querySelector(".players-row:nth-child(3) .players-detail")?.textContent).toBe(t.t("players.playing"));
+    expect((panel.element.querySelector(".players-row:nth-child(2) .players-dot") as HTMLElement).hidden).toBe(true);
+    focus.mockRestore();
+  });
+
+  it("moves focus to the checked choice when the focused player goes away", async () => {
+    const { radios, setPlayers } = chooser();
+    await settle();
+    radios()[2]!.focus();
+    setPlayers([KITCHEN]);
+    vi.advanceTimersByTime(1_000);
+    await settle();
+    expect(radios()).toHaveLength(2);
+    expect(document.activeElement).toBe(radios()[0]);
+  });
+
+  it("keeps ids apart for a player called follow", async () => {
+    const { panel } = chooser({ players: [{ playerId: "follow", name: "Follow", playing: true }] });
+    await settle();
+    const ids = [...panel.element.querySelectorAll("[id]")].map((el) => el.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("says when a switch worked but could not be remembered", async () => {
+    const { panel, radios } = chooser({ forget: true });
+    await settle();
+    radios()[1]!.click();
+    await settle();
+    expect(radios()[1]!.checked).toBe(true);
+    expect(panel.element.querySelector("[role=status]")?.textContent).toBe(t.t("players.not_remembered"));
+    vi.advanceTimersByTime(1_000);
+    await settle();
+    expect(panel.element.querySelector("[role=status]")?.textContent).toBe(t.t("players.not_remembered"));
   });
 
   it("marks a chosen player that is gone and notes an address override", async () => {

@@ -296,7 +296,8 @@
       "display": "Display",
       "browse": "Choose a preset",
       "customized": "Changed for this session",
-      "choose_player": "Choose the player"
+      "choose_player": "Choose the player",
+      "player_missing": "Following playback (saved player not available)"
     },
     "help": {
       "title": "Keyboard shortcuts",
@@ -700,7 +701,8 @@
       "failed": "Could not load the players: {0}",
       "choose_failed": "Could not switch the player: {0}",
       "locked": "This display's address picks the player, so a choice here lasts until the page reloads.",
-      "close": "Close"
+      "close": "Close",
+      "not_remembered": "Switched, but this display could not remember the choice."
     }
   }
 }
