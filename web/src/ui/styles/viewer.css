@@ -1132,18 +1132,22 @@ body:has(.onboarding) #ambient {
 }
 
 @media (max-width: 760px), (max-height: 520px) {
-  .preset-browser:has(.browser-footer[open]) {
+  .preset-browser {
     overflow-y: auto;
     overscroll-behavior: contain;
   }
 
-  .preset-browser:has(.browser-footer[open]) .browser-list {
+  .preset-browser > :not(.browser-list) {
     flex: none;
-    min-height: 0;
-    max-height: 40vh;
   }
 
-  .preset-browser:has(.browser-footer[open]) .switch-body {
+  .preset-browser .browser-list {
+    flex: 1 1 auto;
+    min-height: min(8rem, 30vh);
+  }
+
+  .preset-browser .switch-body {
     max-height: none;
+    overflow-y: visible;
   }
 }
