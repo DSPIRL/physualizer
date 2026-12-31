@@ -2,7 +2,7 @@ import { createProgram } from "../engine/gl";
 import { LIMITS } from "../engine/limits";
 import type { RendererStats } from "../engine/renderer";
 import { FULLSCREEN_VERTEX } from "../engine/shaders";
-import { canvasSize, internalSize, type RenderTarget } from "../engine/targets";
+import { internalSize, presentationSize, type RenderTarget } from "../engine/targets";
 import type { RuntimeProblem } from "../preset/runtime";
 import type { LegacyAudio } from "./audio";
 import type { ButterchurnPreset } from "./preset";
@@ -28,6 +28,7 @@ export interface LegacyRendererOptions {
   readonly spawn?: () => Worker;
   readonly source?: () => Promise<string>;
   readonly maxPixelRatio?: number;
+  readonly lowPower?: boolean;
 }
 
 export function legacySize(width: number, height: number): [number, number] {
@@ -113,7 +114,7 @@ export class LegacyRenderer {
   }
 
   resize(cssWidth: number, cssHeight: number, devicePixelRatio: number): void {
-    const [width, height] = canvasSize(cssWidth, cssHeight, devicePixelRatio, this.maxPixelRatio);
+    const [width, height] = presentationSize(cssWidth, cssHeight, devicePixelRatio, this.maxPixelRatio, this.options.lowPower ?? false);
     const canvas = this.gl.canvas as HTMLCanvasElement;
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width;

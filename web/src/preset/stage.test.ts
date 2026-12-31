@@ -2,13 +2,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { silentFeatures, SPECTRUM_BINS, WAVEFORM_POINTS } from "../analysis/features";
 import { Compositor } from "../engine/compositor";
 import { Renderer } from "../engine/renderer";
+import { lowPowerCanvasSize } from "../engine/targets";
+import { LegacyAudio, legacyFactory } from "../legacy";
+import { LegacyRenderer } from "../legacy/renderer";
 import { DEFAULT_PALETTE } from "./bindings";
 import { BUNDLED } from "./bundled";
+import { FORMAT_MINOR, validatePreset } from "./format";
 import type { FrameContext, PresetEntry } from "./runtime";
 import { Stage } from "./stage";
 
-function fakeGl(): WebGL2RenderingContext {
-  const canvas = { width: 0, height: 0 };
+function fakeGl(canvas = { width: 0, height: 0 }): WebGL2RenderingContext {
   return new Proxy({} as Record<string | symbol, unknown>, {
     get: (_target, prop) => (prop === "canvas" ? canvas : typeof prop === "string" && /^[A-Z0-9_]+$/.test(prop) ? 1 : () => ({})),
   }) as unknown as WebGL2RenderingContext;
@@ -92,5 +95,67 @@ describe("Stage crossfade", () => {
     const result = crossfade(true, 5);
     expect(result.outgoingDraws).toBe(2);
     expect(result.incomingDraws).toBe(result.frames);
+  });
+});
+
+function milkdropEntry(): PresetEntry {
+  const result = validatePreset({
+    format: 1,
+    format_minor: FORMAT_MINOR,
+    meta: { name: "Legacy", intensity: "chill" },
+    requires: ["milkdrop"],
+    milkdrop: {
+      preset: {
+        baseVals: { decay: 0.98 },
+        shapes: [],
+        waves: [],
+        init_eqs_str: "",
+        frame_eqs_str: "",
+        pixel_eqs_str: "",
+        warp: " shader_body { ret = texture(sampler_main, uv).xyz; }",
+        comp: " shader_body { ret = texture(sampler_main, uv).xyz; }",
+      },
+    },
+  });
+  if (!result.ok) throw new Error(JSON.stringify(result.errors));
+  return { id: "user:legacy", bundled: false, preset: result.preset };
+}
+
+describe("Stage presentation size", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([false, true])("gives native and MilkDrop renderers the same canvas size (low power %s)", (lowPower) => {
+    const canvas = { width: 0, height: 0 };
+    const layers: (readonly [number, number])[] = [];
+    vi.spyOn(Compositor.prototype, "layers").mockImplementation(function (this: Compositor, width: number, height: number) {
+      layers.push([width, height]);
+      return [{} as never, {} as never];
+    });
+    vi.spyOn(Compositor.prototype, "blend").mockImplementation(() => {});
+    const sizes: (readonly [number, number])[] = [];
+    vi.spyOn(LegacyRenderer.prototype, "render").mockImplementation(function (this: LegacyRenderer) {
+      sizes.push(this.canvasSize);
+    });
+    const stage = new Stage(fakeGl(canvas), {
+      fallback: named("Waterfall"),
+      importedShaders: true,
+      onProblem: (entry, problems) => {
+        throw new Error(`${entry.id}: ${JSON.stringify(problems)}`);
+      },
+      legacy: legacyFactory(new LegacyAudio(), { spawn: () => ({ postMessage() {}, terminate() {} }) as unknown as Worker, source: () => new Promise(() => {}) }),
+      lowPower,
+    });
+    stage.resize(1600, 900, 2);
+    stage.activate(named("Waterfall"), undefined, false);
+    const native = stage.stats?.canvas;
+    stage.activate(milkdropEntry());
+    stage.render(context(0));
+    const expected = lowPower ? lowPowerCanvasSize(1600, 900) : [2400, 1350];
+    expect(native).toEqual(expected);
+    expect(sizes[0]).toEqual(expected);
+    expect(layers[0]).toEqual(expected);
+    expect([canvas.width, canvas.height]).toEqual(expected);
   });
 });

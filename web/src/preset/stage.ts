@@ -26,7 +26,7 @@ export interface StageRenderer {
   dispose(): void;
 }
 
-export type LegacyFactory = (gl: WebGL2RenderingContext, entry: PresetEntry) => StageRenderer;
+export type LegacyFactory = (gl: WebGL2RenderingContext, entry: PresetEntry, settings: { readonly lowPower: boolean }) => StageRenderer;
 
 interface Slot {
   readonly state: PresetState;
@@ -130,7 +130,7 @@ export class Stage {
     }
     let renderer: StageRenderer;
     try {
-      renderer = legacy ? legacy(this.gl, entry) : new Renderer(this.gl, prepared.config, { lowPower: this.lowPower });
+      renderer = legacy ? legacy(this.gl, entry, { lowPower: this.lowPower }) : new Renderer(this.gl, prepared.config, { lowPower: this.lowPower });
     } catch (error) {
       this.options.onProblem(entry, shaderProblems(error));
       return false;

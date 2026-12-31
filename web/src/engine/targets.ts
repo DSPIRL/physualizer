@@ -94,3 +94,13 @@ export interface BypassConditions {
 export function bypassesPost(conditions: BypassConditions): boolean {
   return conditions.lowPower && !conditions.post && conditions.scale === 1 && !conditions.flashLimited;
 }
+
+export function presentationSize(
+  cssWidth: number,
+  cssHeight: number,
+  devicePixelRatio: number,
+  maxRatio: number,
+  lowPower: boolean,
+): [number, number] {
+  return lowPower ? lowPowerCanvasSize(cssWidth, cssHeight) : canvasSize(cssWidth, cssHeight, devicePixelRatio, maxRatio);
+}

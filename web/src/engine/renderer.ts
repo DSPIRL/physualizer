@@ -26,12 +26,11 @@ const TEXT_TEXTURE_UNIT = 4;
 import {
   blitTarget,
   bypassesPost,
-  canvasSize,
   chooseTargetFormat,
   createTarget,
   deleteTarget,
   internalSize,
-  lowPowerCanvasSize,
+  presentationSize,
   type RenderTarget,
   type TargetFormat,
   type TargetPlan,
@@ -344,9 +343,7 @@ export class Renderer {
   }
 
   resize(cssWidth: number, cssHeight: number, devicePixelRatio: number): void {
-    const [width, height] = this.lowPower
-      ? lowPowerCanvasSize(cssWidth, cssHeight)
-      : canvasSize(cssWidth, cssHeight, devicePixelRatio, this.maxPixelRatio);
+    const [width, height] = presentationSize(cssWidth, cssHeight, devicePixelRatio, this.maxPixelRatio, this.lowPower);
     const canvas = this.gl.canvas as HTMLCanvasElement;
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width;
