@@ -14,6 +14,8 @@ interface Call {
   result?: unknown;
 }
 
+const snapshot = (value: unknown): unknown => (value instanceof Float32Array ? value.slice() : value);
+
 function recordingGl(float = true, unused: Set<string> = new Set()) {
   const calls: Call[] = [];
   const throwing = new Set<string>();
@@ -25,7 +27,7 @@ function recordingGl(float = true, unused: Set<string> = new Set()) {
       if (typeof prop !== "string") return undefined;
       if (/^[A-Z0-9_]+$/.test(prop)) return prop;
       return (...args: unknown[]) => {
-        const call: Call = { name: prop, args };
+        const call: Call = { name: prop, args: args.map(snapshot) };
         calls.push(call);
         if (throwing.has(prop)) throw new Error("lost");
         if (prop === "getExtension") return float && args[0] === "EXT_color_buffer_float" ? {} : null;
@@ -281,31 +283,48 @@ describe("audio texture uploads", () => {
     const always = audioRenderer(["u_waveform", "u_spectrum"]);
     const later = audioRenderer(AUDIO);
     const frames = Array.from({ length: 90 }, (_, f) => frameAt(f / 30, f + 1));
-    for (const frame of frames.slice(0, 60)) {
-      always.r.render(frame);
-      later.r.render(frame);
-    }
-    later.set.delete("u_spectrogram");
-    later.r.setConfig(layers.background);
-    expect(later.r.audioSamplers.spectrogram).toBe(true);
-    for (const frame of frames.slice(60)) {
-      always.r.render(frame);
-      later.r.render(frame);
-    }
+    const spectrogramUploads = (calls: Call[]) => {
+      let bound = "";
+      return calls.filter((c) => {
+        if (c.name === "activeTexture") bound = c.args[0] as string;
+        return c.name === "texSubImage2D" && bound === `TEXTURE0${TEXTURE_UNITS.spectrogram}`;
+      });
+    };
     const rowsOf = (calls: Call[]) => {
       const texture = new Float32Array(SPECTRUM_BINS * SPECTROGRAM_ROWS);
-      let bound = "";
-      for (const c of calls) {
-        if (c.name === "activeTexture") bound = c.args[0] as string;
-        if (c.name !== "texSubImage2D" || bound !== `TEXTURE0${TEXTURE_UNITS.spectrogram}`) continue;
+      for (const c of spectrogramUploads(calls)) {
         const y = c.args[3] as number;
         const height = c.args[5] as number;
         texture.set((c.args[8] as Float32Array).subarray(0, SPECTRUM_BINS * height), y * SPECTRUM_BINS);
       }
       return texture;
     };
+    const head = (calls: Call[]) =>
+      calls.filter((c) => c.name === "uniform1f" && (c.args[0] as { name: string }).name === "u_spectrogram_head").map((c) => c.args[1]);
+    for (const frame of frames.slice(0, 60)) {
+      always.r.render(frame);
+      later.r.render(frame);
+    }
+    expect(spectrogramUploads(later.calls)).toHaveLength(0);
+    later.set.delete("u_spectrogram");
+    later.r.setConfig(layers.background);
+    expect(later.r.audioSamplers.spectrogram).toBe(true);
+    const alwaysBefore = always.calls.length;
+    later.calls.length = 0;
+    always.r.render(frames[60] as FrameInput);
+    later.r.render(frames[60] as FrameInput);
+    const catchUp = spectrogramUploads(later.calls);
+    expect(catchUp.map((c) => [c.args[3], c.args[4], c.args[5]])).toEqual([[0, SPECTRUM_BINS, SPECTROGRAM_ROWS]]);
     const expected = rowsOf(always.calls);
     expect(expected.some((v) => v > 0)).toBe(true);
-    expect([...rowsOf(later.calls)]).toEqual([...expected]);
+    expect([...(catchUp[0]?.args[8] as Float32Array)]).toEqual([...expected]);
+    const alwaysHead = head(always.calls.slice(alwaysBefore));
+    expect(alwaysHead.length).toBeGreaterThan(0);
+    expect(head(later.calls)).toEqual(alwaysHead);
+    for (const frame of frames.slice(61)) {
+      always.r.render(frame);
+      later.r.render(frame);
+    }
+    expect([...rowsOf(later.calls)]).toEqual([...rowsOf(always.calls)]);
   });
 });
