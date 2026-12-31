@@ -35,7 +35,7 @@ export default defineConfig(({ mode }) =>
           },
         },
         test: {
-          include: ["src/**/*.test.ts", "build/**/*.test.ts"],
+          include: ["src/**/*.test.ts", "build/**/*.test.ts", "bench/**/*.test.ts"],
         },
       },
 );

@@ -23,13 +23,13 @@ export function syntheticPcm(size = 1024, rate = 22_050): Float32Array {
     0.08 * Math.sin(i * 2 * Math.PI * 3200 / rate));
 }
 
-export function fixture(): FrameContext {
+export function fixture(aspect = WIDTH / HEIGHT): FrameContext {
   const extractor = new FeatureExtractor(22_050);
   const pcm = syntheticPcm();
   for (let i = 0; i < 120; i++) extractor.process(pcm, pcm);
   const audio = extractor.process(pcm, pcm);
   return {
-    timeSec: 0, dtSec: DT, frame: 0, aspect: WIDTH / HEIGHT,
+    timeSec: 0, dtSec: DT, frame: 0, aspect,
     features: audio.features, waveform: audio.waveform, spectrum: audio.spectrum,
     beatPulse: 0.5, downbeat: 0, beatSource: 1, beatCount: 0, tempoBpm: 120,
     streamState: "playing", palette: DEFAULT_PALETTE, trackDuration: 240, trackPosition: 0,

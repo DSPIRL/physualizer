@@ -6,16 +6,17 @@
     <title>Physualizer renderer benchmark</title>
     <style>
       body { font: 15px system-ui; margin: 2rem; color: #ddd; background: #15171c; }
-      button, input { font: inherit; margin: .5rem; }
+      button, input, select { font: inherit; margin: .5rem; }
       pre { white-space: pre-wrap; overflow-wrap: anywhere; }
     </style>
   </head>
   <body>
     <h1>Renderer benchmark</h1>
-    <p>Development only. Detached canvases, 960 × 540, DPR 1, fixed synthetic audio, 60 Hz simulation, no adaptive resolution or crossfades. Keep this tab visible.</p>
-    <p>Butterchurn 2.6.7 uses three original synthetic reference presets, its default 48 × 36 mesh and its own audio analysis. Its worker transport and presentation copy are excluded. Physualizer uses precomputed features; analysis has a separate CPU benchmark.</p>
-    <p>CPU measures frame work and GL submission. GPU uses raw disjoint timer queries; unavailable or dropped queries are counted, never treated as zero. Startup and shader compilation are excluded. This compares rendering workloads, not equivalent images or power consumption.</p>
+    <p>Development only. Detached canvases at the selected resolution, DPR 1, fixed synthetic audio, 60 Hz simulation, no adaptive resolution or crossfades. Keep this tab visible.</p>
+    <p>Butterchurn 2.6.7 renders three synthetic reference presets and four MilkDrop presets from butterchurn-presets 2.4.7 (MIT, Jordan Berg), its default 48 × 36 mesh and its own audio analysis. Its worker transport and presentation copy are excluded. Physualizer uses precomputed features; analysis has a separate CPU benchmark.</p>
+    <p>CPU measures frame work and GL submission. GPU uses raw disjoint timer queries; unavailable or dropped queries are counted, never treated as zero. CPU mean is the total measured CPU time divided by measured frames. Startup and shader compilation are excluded. This compares rendering workloads, not equivalent images or power consumption.</p>
     <label>Warmup frames <input id="warmup" type="number" value="120" min="0" max="3000"></label>
+    <label>Resolution <select id="resolution"><option value="960x540" selected>960 × 540</option><option value="1920x1080">1920 × 1080</option></select></label>
     <label>Measured frames <input id="frames" type="number" value="600" min="1" max="10000"></label>
     <button id="run">Run all presets</button>
     <button id="download" disabled>Download JSON</button>

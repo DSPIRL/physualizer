@@ -5,8 +5,15 @@ import type { ButterchurnPreset } from "../src/legacy/preset";
 import { butterchurnSource } from "../src/legacy/vendor";
 import { BUNDLED } from "../src/preset/bundled";
 import type { PresetEntry } from "../src/preset/runtime";
-import { REFERENCES } from "./references";
+import { PRESET_PACK, REFERENCES } from "./references";
 import { contextAt, DT, fixture, HEIGHT, SEED, stateFor, summarize, syntheticPcm, WIDTH } from "./workloads";
+
+interface Size {
+  readonly width: number;
+  readonly height: number;
+}
+
+const SIZES: readonly Size[] = [{ width: WIDTH, height: HEIGHT }, { width: 1920, height: 1080 }];
 
 if (!import.meta.env.DEV) throw new Error("The benchmark is development only");
 
@@ -27,21 +34,21 @@ interface Library {
   createVisualizer(context: null, canvas: HTMLCanvasElement, options: Record<string, number>): Visualizer;
 }
 
-function detachedContext(): WebGL2RenderingContext {
+function detachedContext(size: Size): WebGL2RenderingContext {
   const canvas = document.createElement("canvas");
-  canvas.width = WIDTH;
-  canvas.height = HEIGHT;
+  canvas.width = size.width;
+  canvas.height = size.height;
   const gl = canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: false });
   if (!gl) throw new Error("WebGL2 is unavailable");
   return gl;
 }
 
-function nativeCase(entry: PresetEntry): Case {
+function nativeCase(entry: PresetEntry, size: Size): Case {
   const state = stateFor(entry);
-  const context = fixture();
-  const gl = detachedContext();
+  const context = fixture(size.width / size.height);
+  const gl = detachedContext(size);
   const renderer = new Renderer(gl, state.prepared.config, { maxPixelRatio: 1 });
-  renderer.resize(WIDTH, HEIGHT, 1);
+  renderer.resize(size.width, size.height, 1);
   return {
     name: entry.preset.meta.name, engine: "physualizer", gl,
     step(frame) {
@@ -53,8 +60,8 @@ function nativeCase(entry: PresetEntry): Case {
   };
 }
 
-function legacyCase(library: Library, name: string, preset: ButterchurnPreset): Case {
-  const gl = detachedContext();
+function legacyCase(library: Library, name: string, preset: ButterchurnPreset, size: Size): Case {
+  const gl = detachedContext(size);
   let seed = SEED;
   const random = () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -66,8 +73,8 @@ function legacyCase(library: Library, name: string, preset: ButterchurnPreset): 
     try { return fn(); } finally { Math.random = previous; }
   };
   const visualizer = seeded(() => {
-    const v = library.createVisualizer(null, gl.canvas as HTMLCanvasElement, { width: WIDTH, height: HEIGHT, pixelRatio: 1, textureRatio: 1, meshWidth: 48, meshHeight: 36 });
-    v.loadPreset(preset, 0);
+    const v = library.createVisualizer(null, gl.canvas as HTMLCanvasElement, { width: size.width, height: size.height, pixelRatio: 1, textureRatio: 1, meshWidth: 48, meshHeight: 36 });
+    v.loadPreset(structuredClone(preset), 0);
     return v;
   });
   const audio = new LegacyAudio();
@@ -90,6 +97,7 @@ async function measure(item: Case, warmup: number, frames: number) {
   const gpuSamples: number[] = [];
   const timer = new GpuTimer(gl, (ms) => gpuSamples.push(ms));
   const cpuSamples: number[] = [];
+  let cpuTotalMs = 0;
   try {
     for (let frame = 0; frame < warmup + frames; frame++) {
       await nextFrame();
@@ -100,7 +108,7 @@ async function measure(item: Case, warmup: number, frames: number) {
       const start = performance.now();
       item.step(frame);
       const elapsed = performance.now() - start;
-      if (frame >= warmup) { cpuSamples.push(elapsed); timer.end(); }
+      if (frame >= warmup) { cpuSamples.push(elapsed); cpuTotalMs += elapsed; timer.end(); }
     }
     for (let attempt = 0; timer.pendingCount > 0 && attempt < 120; attempt++) {
       await nextFrame();
@@ -110,7 +118,7 @@ async function measure(item: Case, warmup: number, frames: number) {
     const debug = gl.getExtension("WEBGL_debug_renderer_info");
     return {
       name: item.name, engine: item.engine,
-      cpu: summarize(cpuSamples), gpu: summarize(gpuSamples),
+      cpu: summarize(cpuSamples), cpuTotalMs, cpuMeanMs: cpuTotalMs / frames, gpu: summarize(gpuSamples),
       gpuTimerSupported: timer.supported, gpuMissingFrames: frames - gpuSamples.length,
       gpuRenderer: debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) as string : gl.getParameter(gl.RENDERER) as string,
       floatTargets: item.engine === "physualizer" && Boolean(gl.getExtension("EXT_color_buffer_float")),
@@ -126,7 +134,14 @@ const run = document.querySelector<HTMLButtonElement>("#run")!;
 const download = document.querySelector<HTMLButtonElement>("#download")!;
 const status = document.querySelector<HTMLElement>("#status")!;
 const output = document.querySelector<HTMLElement>("#results")!;
+const resolution = document.querySelector<HTMLSelectElement>("#resolution")!;
 let json = "";
+
+function selectedSize(): Size {
+  const size = SIZES.find(({ width, height }) => `${width}x${height}` === resolution.value);
+  if (!size) throw new Error("Invalid resolution");
+  return size;
+}
 
 function count(id: string, max: number): number {
   const value = Number(document.querySelector<HTMLInputElement>(`#${id}`)!.value);
@@ -141,14 +156,15 @@ run.addEventListener("click", () => {
   void (async () => {
     const warmup = count("warmup", 3000);
     const frames = count("frames", 10000);
+    const size = selectedSize();
     if (BUNDLED.problems.length) throw new Error(BUNDLED.problems.join("; "));
     (0, eval)(await butterchurnSource());
     const exported = (globalThis as unknown as { butterchurn?: Library & { default?: Library } }).butterchurn;
     const library = exported?.createVisualizer ? exported : exported?.default;
     if (!library) throw new Error("Butterchurn did not load");
     const cases = [
-      ...BUNDLED.entries.map((entry) => () => nativeCase(entry)),
-      ...REFERENCES.map(({ name, preset }) => () => legacyCase(library, name, preset)),
+      ...BUNDLED.entries.map((entry) => () => nativeCase(entry, size)),
+      ...REFERENCES.map(({ name, preset }) => () => legacyCase(library, name, preset, size)),
     ];
     const rows = [];
     for (let i = 0; i < cases.length; i++) {
@@ -163,7 +179,7 @@ run.addEventListener("click", () => {
     }
     json = JSON.stringify({
       schema: 1, createdAt: new Date().toISOString(), userAgent: navigator.userAgent,
-      settings: { width: WIDTH, height: HEIGHT, dpr: 1, dtSec: DT, warmup, frames, seed: SEED, mesh: [48, 36], audio: "fixed synthetic stereo", legacyWorkerTransport: false, nativeAudioAnalysis: false },
+      settings: { width: size.width, height: size.height, dpr: 1, dtSec: DT, warmup, frames, seed: SEED, mesh: [48, 36], audio: "fixed synthetic stereo", legacyWorkerTransport: false, nativeAudioAnalysis: false, cpuMean: "sum of measured frame CPU times / measured frames", references: `${PRESET_PACK.name}@${PRESET_PACK.version}` },
       rows,
     }, null, 2);
     output.textContent = json;
