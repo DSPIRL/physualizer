@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Physualizer flash limiter acceptance</title>
+    <style>
+      body { font: 15px system-ui; margin: 2rem; color: #ddd; background: #15171c; }
+      button { font: inherit; margin: .5rem 0; }
+      pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+    </style>
+  </head>
+  <body>
+    <h1>Flash limiter acceptance</h1>
+    <p>Development only. Runs the FlashLimiter on synthetic frame sequences at every supported canvas size and counts flashes in the limited output for each group of flashing areas. The threshold is a quarter of a 10° field, scaled from 341 × 256 px on a 1024 × 768 screen to the canvas. Single flashes at the threshold and many small flashes whose combined area in one field reaches it, in sync and inverting, must stay at or below 3 flashes per second in every one-second window; steady images must pass through unchanged. Smaller isolated flashes are recorded but not judged.</p>
+    <button id="run">Run</button>
+    <pre id="status">Loading…</pre>
+    <pre id="summary"></pre>
+    <pre id="results"></pre>
+    <script type="module" src="./flash.ts"></script>
+  </body>
+</html>

@@ -24,6 +24,10 @@ run = "pnpm --dir web build"
 description = "Measure the preset CPU path with fixed synthetic audio"
 run = "pnpm --dir web exec vitest run --config bench/vitest.config.ts"
 
+[tasks."bench:flash"]
+description = "Check the flash limiter on synthetic flashes in headless Chrome"
+run = "pnpm --dir web exec node bench/flash.mjs"
+
 [tasks.lint]
 description = "Lint, type check and spell check everything"
 run = [
