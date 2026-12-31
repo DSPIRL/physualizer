@@ -276,8 +276,11 @@ export class AreaFlashLimiter {
   private fresh = true;
   private clock = 0;
   private bucket = 0;
+  private readout: { readonly buffer: WebGLBuffer; sync: WebGLSync | null } | null = null;
+  risk: number | null = null;
 
-  constructor(private readonly gl: WebGL2RenderingContext) {
+  constructor(private readonly gl: WebGL2RenderingContext, options: { readonly readout?: boolean } = {}) {
+    if (options.readout) this.readout = { buffer: gl.createBuffer(), sync: null };
     this.limit = createProgram(gl, FULLSCREEN_VERTEX, LIMIT_FRAGMENT);
     this.reduce = createProgram(gl, FULLSCREEN_VERTEX, REDUCE_FRAGMENT);
     this.vao = gl.createVertexArray();
@@ -416,8 +419,35 @@ export class AreaFlashLimiter {
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
     gl.blitFramebuffer(0, 0, input.width, input.height, 0, 0, input.width, input.height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+    this.sample(targets.gate);
     this.current = next;
     this.fresh = false;
+  }
+
+  private sample(gate: RenderTarget & Surface): void {
+    const { gl, readout } = this;
+    if (!readout) return;
+    const size = gate.width * gate.height * 4;
+    if (readout.sync) {
+      if (gl.getSyncParameter(readout.sync, gl.SYNC_STATUS) !== gl.SIGNALED) return;
+      gl.deleteSync(readout.sync);
+      readout.sync = null;
+      const data = new Uint8Array(size);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, readout.buffer);
+      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, data);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      let peak = 0;
+      for (let i = 0; i < size; i += 4) peak = Math.max(peak, data[i] ?? 0);
+      this.risk = (peak / 255) * 4;
+      return;
+    }
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, gate.framebuffer);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, readout.buffer);
+    gl.bufferData(gl.PIXEL_PACK_BUFFER, size, gl.STREAM_READ);
+    gl.readPixels(0, 0, gate.width, gate.height, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+    readout.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
   }
 
   release(): void {
@@ -441,6 +471,11 @@ export class AreaFlashLimiter {
     this.release();
     for (const program of [this.limit, this.reduce]) this.gl.deleteProgram(program);
     this.gl.deleteTexture(this.linear);
+    if (this.readout) {
+      if (this.readout.sync) this.gl.deleteSync(this.readout.sync);
+      this.gl.deleteBuffer(this.readout.buffer);
+      this.readout = null;
+    }
     this.gl.deleteVertexArray(this.vao);
   }
 }

@@ -59,4 +59,19 @@ describe("area flash limiter", () => {
     limiter.dispose();
     expect(calls.filter((c) => c.name === "deleteProgram")).toHaveLength(6);
   });
+
+  it("reads the field risk back only when asked", () => {
+    const quiet = recordingGl();
+    new AreaFlashLimiter(quiet.gl).target(960, 540);
+    const watched = recordingGl();
+    const limiter = new AreaFlashLimiter(watched.gl, { readout: true });
+    limiter.target(960, 540);
+    limiter.present(1 / 60);
+    limiter.present(1 / 60);
+    expect(quiet.calls.some((c) => c.name === "fenceSync")).toBe(false);
+    const fences = watched.calls.filter((c) => c.name === "fenceSync").length;
+    expect(fences).toBeGreaterThan(0);
+    expect(watched.calls.filter((c) => c.name === "readPixels")).toHaveLength(fences);
+    expect(limiter.risk).toBeNull();
+  });
 });

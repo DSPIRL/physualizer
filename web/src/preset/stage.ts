@@ -46,6 +46,7 @@ export interface StageOptions {
   readonly onActive?: (entry: PresetEntry) => void;
   readonly lowPower?: boolean;
   readonly flashLimiterV2?: boolean;
+  readonly flashRiskReadout?: boolean;
 }
 
 const STABLE_FRAMES = 60;
@@ -81,6 +82,10 @@ export class Stage {
 
   get activeEntry(): PresetEntry | null {
     return (this.incoming ?? this.current)?.state.prepared.entry ?? null;
+  }
+
+  get flashRisk(): number | null {
+    return this.limiter instanceof AreaFlashLimiter ? this.limiter.risk : null;
   }
 
   get flashLimited(): boolean {
@@ -192,7 +197,7 @@ export class Stage {
     const current = this.current;
     if (!current) return;
     const [width, height] = current.renderer.canvasSize;
-    const output = this.limitFlashes ? (this.limiter ??= this.options.flashLimiterV2 ? new AreaFlashLimiter(this.gl) : new FlashLimiter(this.gl)).target(width, height) : null;
+    const output = this.limitFlashes ? (this.limiter ??= this.options.flashLimiterV2 ? new AreaFlashLimiter(this.gl, { readout: this.options.flashRiskReadout ?? false }) : new FlashLimiter(this.gl)).target(width, height) : null;
     if (!this.incoming) {
       if (this.draw(current, context, output)) this.limiter?.present(context.dtSec);
       return;
