@@ -44,6 +44,8 @@ import { DRAFT_KEY_PREFIX, DraftStore, recoveryFor, type StoredDraft } from "./d
 import { CodeEditor, marksFor } from "./editor";
 import { bindSaveShortcut } from "./keys";
 import { Banner, isShaderTab, PreviewFrame, TabStrip, tabState, waitingBanner } from "./layout";
+import { chooseTemplate, confirmDialog } from "./dialogs";
+import { TEMPLATES } from "./templates";
 import { DraftKeeper, ExternalDrafts, feedOutcome, type PersistResult, StudioDocument } from "./session";
 import { applyBeatOverrides, applyFeatureOverrides, OVERRIDE_RANGES, type OverrideInput, type Overrides } from "./overrides";
 import { TestPlayback } from "./playback";
@@ -174,12 +176,16 @@ function start(
   dirtyBadge.append(element("span", "unsaved-dot"), element("span", "unsaved-text", t.t("studio.unsaved_short")));
   dirtyBadge.hidden = true;
   docGroup.append(presetLabel, nameLabel, dirtyBadge);
+  const guide = flags.enabled("studio_guide");
   const actions = element("div", "studio-actions");
+  const newButton = element("button", "", t.t("studio.new"));
+  newButton.type = "button";
+  newButton.title = t.t("studio.new_title");
   const saveButton = element("button", "", t.t("studio.save"));
   const saveAsButton = element("button", "primary", t.t("studio.save_as"));
   const exportButton = element("button", "", t.t("studio.export"));
   for (const button of [saveButton, saveAsButton, exportButton]) button.type = "button";
-  actions.append(saveButton, saveAsButton, exportButton);
+  actions.append(...(guide ? [newButton] : []), saveButton, saveAsButton, exportButton);
   const session = element("div", "studio-session");
   const connection = element("span", "connection");
   const connectButton = element("button", "", t.t("studio.connect"));
@@ -487,6 +493,7 @@ function start(
     else keeper.leave();
     doc.open(id, preset);
     external.reset();
+    fillPicker();
     if (!(doc.locked && banner.topic === "waiting")) banner.hide();
     nameInput.value = doc.draft.name;
     presetSelect.value = id ?? "";
@@ -541,22 +548,51 @@ function start(
       option.value = doc.baseId;
       yours.append(option);
     }
-    presetSelect.replaceChildren(group(t.t("studio.group_bundled"), library.entries.filter((e) => e.bundled)), ...(yours.children.length > 0 ? [yours] : []));
-    if (selected) presetSelect.value = selected;
+    const untitled = element("option", "", t.t("studio.untitled"));
+    untitled.value = "";
+    untitled.disabled = true;
+    presetSelect.replaceChildren(
+      ...(doc.baseId === null ? [untitled] : []),
+      group(t.t("studio.group_bundled"), library.entries.filter((e) => e.bundled)),
+      ...(yours.children.length > 0 ? [yours] : []),
+    );
+    presetSelect.value = doc.baseId === null ? "" : (selected ?? "");
+  };
+  const confirmLeave = async (): Promise<boolean> => {
+    const left = keeper.leave();
+    if (left === "ok" || left === "skipped") return true;
+    const message = t.t(left === "conflict" ? "studio.discard_conflict" : "studio.discard");
+    if (!guide) return confirm(message);
+    return confirmDialog(overlay, { title: t.t("studio.leave_title"), message, confirm: t.t("studio.leave_confirm"), cancel: t.t("studio.cancel") });
+  };
+  const unlock = () => {
+    if (!doc.locked) return;
+    doc.locked = false;
+    banner.hide("waiting");
+  };
+  let switching = false;
+  const switchTo = async (open: () => void) => {
+    if (switching) return;
+    switching = true;
+    try {
+      if (!(await confirmLeave())) return;
+      unlock();
+      open();
+    } finally {
+      switching = false;
+    }
   };
   presetSelect.addEventListener("change", () => {
     const entry = library.find(presetSelect.value);
+    presetSelect.value = doc.baseId ?? "";
     if (!entry) return;
-    const left = keeper.leave();
-    if (left !== "ok" && left !== "skipped" && !confirm(t.t(left === "conflict" ? "studio.discard_conflict" : "studio.discard"))) {
-      presetSelect.value = doc.baseId ?? "";
-      return;
-    }
-    if (doc.locked) {
-      doc.locked = false;
-      banner.hide("waiting");
-    }
-    load(entry.id, entry.preset, { flush: false });
+    void switchTo(() => load(entry.id, entry.preset, { flush: false }));
+  });
+  newButton.addEventListener("click", () => {
+    void chooseTemplate(overlay, t, TEMPLATES).then((template) => {
+      if (!template) return;
+      void switchTo(() => load(null, template.build(t.t(template.name), t.t(template.description)), { flush: false }));
+    });
   });
   nameInput.addEventListener("input", () => {
     if (!doc.editable || !doc.draft.setName(nameInput.value)) {

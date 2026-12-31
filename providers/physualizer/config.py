@@ -36,6 +36,7 @@ FLAGS = (
     "onboarding",
     "studio",
     "studio_listen",
+    "studio_guide",
     "ingress",
     "frame_feed",
     "low_power",

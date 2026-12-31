@@ -166,6 +166,15 @@
         "off": "Off"
       }
     },
+    "flag_studio_guide": {
+      "label": "Studio help for newcomers",
+      "description": "Offer starter templates, audio meters, a quick reference, a Params tab and file import in the Studio. A display's flags address parameter still wins.",
+      "options": {
+        "default": "Default",
+        "on": "On",
+        "off": "Off"
+      }
+    },
     "flag_low_power": {
       "label": "Low power",
       "description": "Cap the frame rate at 30 fps, render at a reduced resolution with 8-bit targets and slow down while idle. A display's flags address parameter still wins.",
@@ -418,6 +427,19 @@
       "keep_mine": "Keep mine",
       "waiting_preset": "Waiting for the preset store to open the requested preset. This one is read-only until then.",
       "stop_waiting": "Stop waiting",
+      "new": "New",
+      "new_title": "Start from a template",
+      "new_intro": "Pick a small starting point. It opens untitled; use Save as new to keep it.",
+      "untitled": "Untitled",
+      "cancel": "Cancel",
+      "leave_title": "Leave this preset?",
+      "leave_confirm": "Leave anyway",
+      "template_bars": "Bars from the spectrum",
+      "template_bars_description": "Spectrum bars whose colour follows the sound's brightness.",
+      "template_pulse": "Shape that pulses on the beat",
+      "template_pulse_description": "One glowing circle that grows on every beat.",
+      "template_trails": "Feedback trails",
+      "template_trails_description": "A waveform ring leaving spinning trails through feedback.",
       "drafts_off": "Draft recovery is off because this browser does not let the Studio store data."
     },
     "browser": {

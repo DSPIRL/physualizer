@@ -83,6 +83,11 @@ export const FLAG_DEFINITIONS = {
     dependsOn: ["studio"],
     description: "Let the Studio play its test loops aloud.",
   },
+  studio_guide: {
+    default: true,
+    dependsOn: ["studio"],
+    description: "Help newcomers in the Studio: starter templates, audio meters, a quick reference, a Params tab and file import.",
+  },
   ingress: {
     default: true,
     description: "Connect through Home Assistant Ingress, signed in by Home Assistant, when the page is opened there.",

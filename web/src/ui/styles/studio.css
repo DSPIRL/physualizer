@@ -611,3 +611,39 @@ button, select, input[type="text"] {
   margin: 0;
   color: var(--ink-secondary);
 }
+
+.studio-dialog .row {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+}
+
+.studio-dialog .row button {
+  flex: none;
+}
+
+.template-dialog {
+  width: min(30rem, 90vw);
+}
+
+.template-list {
+  display: grid;
+  gap: var(--sp-2);
+}
+
+.template-option {
+  display: grid;
+  gap: 2px;
+  padding: var(--sp-3);
+  text-align: left;
+}
+
+.template-option strong {
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.template-option span {
+  color: var(--ink-secondary);
+  font-size: var(--text-sm);
+}
