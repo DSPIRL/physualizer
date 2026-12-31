@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createTranslator } from "../i18n";
 import { attachSwipe } from "./input";
-import { markOnboardingSeen, OnboardingCard, onboardingSeen, PresetFlash, resetOnboardingMemory } from "./onboarding";
+import { feedAccepted, markOnboardingSeen, OnboardingCard, onboardingSeen, PresetFlash, resetOnboardingMemory } from "./onboarding";
 
 const t = createTranslator({ url: "en", storage: null, languages: [] });
 
@@ -46,6 +46,12 @@ describe("first-run hints", () => {
     expect(dismissed).toBe(1);
     expect(card.shown).toBe(false);
     expect(document.body.contains(card.element)).toBe(false);
+  });
+
+  it("wait until the feed accepts the token", () => {
+    expect(["connecting", "auth_failed", "incompatible", "stopped"].map(feedAccepted)).toEqual([false, false, false, false]);
+    expect(feedAccepted("waiting")).toBe(true);
+    expect(feedAccepted("streaming")).toBe(true);
   });
 
   it("ignore dismissal until the card is on screen", () => {

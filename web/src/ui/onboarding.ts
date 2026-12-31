@@ -6,6 +6,10 @@ const FLASH_MS = 1_600;
 
 let seenHere = false;
 
+export function feedAccepted(state: string): boolean {
+  return state === "waiting" || state === "streaming";
+}
+
 export function onboardingSeen(storage: Pick<Storage, "getItem"> | null): boolean {
   if (seenHere) return true;
   try {

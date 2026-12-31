@@ -47,7 +47,7 @@ import { eligibleEntries, initialSafeMode, safeEligible, storedSafeMode, storeSa
 import { feedStatus, type StatusMessage, StatusBoard, StatusView } from "./ui/status";
 import { BeatHistory, clampOffset, TapPanel } from "./ui/tapsync";
 import { icon } from "./ui/icons";
-import { markOnboardingSeen, OnboardingCard, onboardingSeen, PresetFlash } from "./ui/onboarding";
+import { feedAccepted, markOnboardingSeen, OnboardingCard, onboardingSeen, PresetFlash } from "./ui/onboarding";
 import { askForToken, forgetToken, rememberedToken } from "./ui/token";
 import { viewerContext, withIngress } from "./viewer";
 
@@ -358,6 +358,7 @@ async function main(): Promise<void> {
       board.set("app", null);
     }
     board.set("feed", feedStatus(state, detail, streamedBefore));
+    if (feedAccepted(state)) revealOnboarding();
     if (state === "waiting") resetStream();
     if (state === "auth_failed") {
       forgetToken(storage);
@@ -431,7 +432,6 @@ async function main(): Promise<void> {
         return;
       }
     }
-    revealOnboarding();
     if (feed) return;
     if (source === "physualizer") {
       let synced = false;
