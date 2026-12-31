@@ -1,10 +1,10 @@
 import { AreaFlashLimiter } from "../src/engine/areaFlash";
 import { FlashLimiter } from "../src/engine/flash";
 import type { RenderTarget } from "../src/engine/targets";
+import { FlashOracle, type Rect } from "./flashOracle";
 
 if (!import.meta.env.DEV) throw new Error("The flash check is development only");
 
-type Rect = readonly [number, number, number, number];
 type Color = readonly [number, number, number];
 type Kind = "single" | "aggregate" | "steady" | "pulse" | "motion" | "below";
 
@@ -28,6 +28,7 @@ interface Scenario {
   readonly drop: number;
   readonly bounds: Rect;
   readonly coverage: number;
+  readonly exact?: boolean;
   readonly paint: (t: number) => { readonly background: Color; readonly rects: readonly (readonly [Rect, Color])[] };
 }
 
@@ -36,19 +37,10 @@ const LIMITERS: Record<string, (gl: WebGL2RenderingContext) => Limiter> = {
   v1: (gl) => new FlashLimiter(gl),
   v2: (gl) => new AreaFlashLimiter(gl),
 };
-const MAX_FLASHES = 3;
-const LUMINANCE_STEP = 0.1;
-const DARK_LIMIT = 0.8;
-const RED_STEP = 20;
-const RED_SATURATION = 0.8;
 const BLACK: Color = [0, 0, 0];
 const WHITE: Color = [1, 1, 1];
 const RED: Color = [1, 0, 0];
 const GREY_ISOLUMINANT: Color = [127 / 255, 127 / 255, 127 / 255];
-const LUT = Float64Array.from({ length: 256 }, (_, i) => {
-  const c = i / 255;
-  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-});
 
 export function field(w: number, h: number): { readonly width: number; readonly height: number; readonly threshold: number } {
   const width = (341 / 1024) * w;
@@ -82,11 +74,13 @@ interface Pattern {
   readonly hertz: number;
   readonly phases?: readonly number[];
   readonly burst?: { readonly start: number; readonly period: number; readonly on: number };
+  readonly active?: (group: number, t: number) => boolean;
 }
 
 function lit(pattern: Pattern, group: number, t: number): boolean {
   const { burst } = pattern;
   if (burst && (t < burst.start || ((t - burst.start) % burst.period) >= burst.on)) return false;
+  if (pattern.active && !pattern.active(group, t)) return false;
   const offset = pattern.phases ? (pattern.phases[group] ?? 0) : group === 0 ? 0 : 0.5;
   return Math.floor(2 * (t * pattern.hertz + offset) + 1e-6) % 2 === 1;
 }
@@ -105,15 +99,15 @@ function scenarios(w: number, h: number): Scenario[] {
   const coverage = (spots: readonly Spot[], win: Rect) => spots.reduce((sum, spot) => sum + overlap(spot.rect, win), 0) / threshold;
   const around = (rect: Rect) => window(Math.min(w - fw, Math.max(0, rect[0] + rect[2] / 2 - fw / 2)), Math.min(h - fh, Math.max(0, rect[1] + rect[3] / 2 - fh / 2)));
   const out: Scenario[] = [];
-  const hazard = (name: string, kind: Kind, spots: readonly Spot[], bounds: Rect, win: Rect, pattern: Pattern, options: { fps?: number; drop?: number; on?: Color; off?: Color } = {}) => {
+  const hazard = (name: string, kind: Kind, spots: readonly Spot[], bounds: Rect, win: Rect, pattern: Pattern, options: { fps?: number; drop?: number; on?: Color; off?: Color; exact?: boolean; duration?: number } = {}) => {
     out.push({
-      name, kind, fps: options.fps ?? 60, duration: 2.2, drop: options.drop ?? 0, bounds, coverage: coverage(spots, win),
+      name, kind, fps: options.fps ?? 60, duration: options.duration ?? 2.2, drop: options.drop ?? 0, bounds, coverage: coverage(spots, win), exact: options.exact ?? false,
       paint: flashing(spots, pattern, options.on ?? WHITE, options.off ?? BLACK),
     });
   };
-  const side = Math.ceil(Math.sqrt(threshold));
-  const barH = Math.ceil(fh / 4);
-  const barW = Math.ceil(fw / 4);
+  const side = Math.ceil(Math.sqrt(threshold) * 1.02);
+  const barH = Math.ceil((fh / 4) * 1.03);
+  const barW = Math.ceil((fw / 4) * 1.03);
   const corner = (v: number) => Math.round(v / tile) * tile;
   const centred: Rect = [Math.round((w - side) / 2), Math.round((h - side) / 2), side, side];
   const singles: [string, Rect][] = [
@@ -129,7 +123,7 @@ function scenarios(w: number, h: number): Scenario[] {
     ["tall bar on the right edge", [w - barW, 0, barW, h]],
   ];
   for (const [name, rect] of singles) {
-    for (const hertz of [3, 5, 10, 15, 30]) hazard(`${name} ${hertz} Hz`, "single", [{ rect, group: 0 }], rect, around(rect), { hertz });
+    for (const hertz of [3, 5, 10, 15, 30]) hazard(`${name} ${hertz} Hz`, hertz === 3 ? "below" : "single", [{ rect, group: 0 }], rect, around(rect), { hertz });
   }
   const lattice = (win: Rect, dot: number, offsets: readonly number[], group: (gx: number, gy: number, k: number) => number) => {
     const spots: Spot[] = [];
@@ -146,7 +140,7 @@ function scenarios(w: number, h: number): Scenario[] {
     });
     return spots;
   };
-  const third = Math.round(tile / Math.sqrt(3));
+  const third = Math.ceil((tile / Math.sqrt(3)) * 1.04);
   const lattices: [string, number, readonly number[]][] = [
     ["third-tile dots on tile corners", third, [0]],
     ["third-tile dots on mip boundaries", third, [1]],
@@ -167,13 +161,46 @@ function scenarios(w: number, h: number): Scenario[] {
   const inverting = lattice(centreWin, third, [0], (gx, gy) => (gx + gy) & 1);
   const quarters = lattice(centreWin, third, [0], (gx, gy) => (gx + 2 * gy) & 3);
   const quarterPhases = { phases: [0, 0.25, 0.5, 0.75] };
-  for (const hertz of [5, 10]) {
-    hazard(`red square centred ${hertz} Hz`, "single", [{ rect: centred, group: 0 }], centred, around(centred), { hertz }, { on: RED });
-    hazard(`isoluminant red square centred ${hertz} Hz`, "single", [{ rect: centred, group: 0 }], centred, around(centred), { hertz }, { on: RED, off: GREY_ISOLUMINANT });
+  const code = (r: number, g: number, b: number): Color => [r / 255, g / 255, b / 255];
+  const reds: [string, Color, Color, Kind][] = [
+    ["red on black", RED, BLACK, "single"],
+    ["isoluminant red on grey", RED, GREY_ISOLUMINANT, "single"],
+    ["dark red 39 on grey 14", code(39, 0, 0), code(14, 14, 14), "single"],
+    ["red and brown 0.210 apart", RED, code(156, 117, 75), "single"],
+    ["red and brown 0.193 apart", RED, code(165, 114, 51), "below"],
+    ["pink at ratio 0.81 on grey, 0.153 apart", code(255, 96, 96), code(154, 154, 154), "below"],
+  ];
+  for (const [name, on, off, kind] of reds) {
+    for (const hertz of [5, 10]) hazard(`${name}, square centred ${hertz} Hz`, kind, [{ rect: centred, group: 0 }], centred, around(centred), { hertz }, { on, off, exact: true });
   }
-  for (const [name, spots] of [["in sync", sync], ["inverting", inverting]] as const) {
-    hazard(`red third-tile dots, centre, ${name} 10 Hz`, "aggregate", spots, centreWin, centreWin, { hertz: 10 }, { on: RED });
-    hazard(`isoluminant red third-tile dots, centre, ${name} 10 Hz`, "aggregate", spots, centreWin, centreWin, { hertz: 10 }, { on: RED, off: GREY_ISOLUMINANT });
+  for (const [name, on, off] of reds.slice(0, 4)) {
+    for (const [mode, spots] of [["in sync", sync], ["inverting", inverting]] as const) {
+      hazard(`${name}, third-tile dots, centre, ${mode} 10 Hz`, "aggregate", spots, centreWin, centreWin, { hertz: 10 }, { on, off, exact: true });
+    }
+  }
+  const rowsSide = Math.ceil(Math.sqrt(1.4 * threshold));
+  const rowsBlock: Rect = [Math.round((w - rowsSide) / 2), Math.round((h - rowsSide) / 2), rowsSide, rowsSide];
+  const rows: Spot[] = [];
+  for (let y = rowsBlock[1]; y < rowsBlock[1] + rowsSide; y += 5) rows.push({ rect: [rowsBlock[0], y, rowsSide, Math.min(4, rowsBlock[1] + rowsSide - y)], group: 0 });
+  for (const hertz of [5, 10]) hazard(`four flashing rows and one static row, 1.4 threshold block ${hertz} Hz`, "aggregate", rows, rowsBlock, around(rowsBlock), { hertz }, { exact: true });
+  const big = lattice(centreWin, Math.round(tile * 0.62), [0], (gx, gy) => ((gx + 2 * gy) & 3) * 2 + ((gx + gy) & 1));
+  const cohortPhases = Array.from({ length: 8 }, (_, g) => (g & 1 ? 0.5 : 0));
+  for (const fps of [60, 30]) {
+    for (const gap of [0.25, 0.4]) {
+      hazard(`staggered cohorts starting ${gap} s apart, 10 Hz, ${fps} fps`, "aggregate", big, centreWin, centreWin, { hertz: 10, phases: cohortPhases, active: (g, t) => t >= gap * (g >> 1) }, { fps, exact: true, duration: 2.6 });
+    }
+  }
+  const releaseSide = Math.ceil(Math.sqrt(1.1 * threshold));
+  const release: Rect = [Math.round((w - releaseSide) / 2), Math.round((h - releaseSide) / 2), releaseSide, releaseSide];
+  for (const pause of [0.3, 0.8, 1.3]) {
+    hazard(`square flashing 0.7 s, pausing ${pause} s, flashing again 10 Hz`, "single", [{ rect: release, group: 0 }], release, around(release), { hertz: 10, active: (_, t) => t < 0.7 || t >= 0.7 + pause }, { exact: true, duration: 3.6 });
+  }
+  const splitSide = Math.ceil(Math.sqrt(1.3 * threshold));
+  const split: Rect = [Math.round((w - splitSide) / 2), Math.round((h - splitSide) / 2), splitSide, splitSide];
+  const keep = Math.round(splitSide * 0.3);
+  const halves: Spot[] = [{ rect: [split[0], split[1], keep, splitSide], group: 0 }, { rect: [split[0] + keep, split[1], splitSide - keep, splitSide], group: 2 }];
+  for (const [from, to] of [[1, 1.5], [1, 2]] as const) {
+    hazard(`30% keeps flashing while 70% pauses ${from}–${to} s, 10 Hz`, "aggregate", halves, split, around(split), { hertz: 10, phases: [0, 0, 0], active: (g, t) => g === 0 || t < from || t >= to }, { exact: true, duration: 3.2 });
   }
   const unit = Math.max(1, Math.floor(Math.min(fw, fh) / 64));
   const blockSide = Math.ceil(Math.sqrt(2 * threshold));
@@ -186,7 +213,7 @@ function scenarios(w: number, h: number): Scenario[] {
     x += width;
   }
   out.push({
-    name: "double-threshold block, 55% flashing to 0.17 and 45% to 0.01, 10 Hz", kind: "aggregate", fps: 60, duration: 2.2, drop: 0, bounds: block,
+    name: "double-threshold block, 55% flashing to 0.17 and 45% to 0.01, 10 Hz", kind: "aggregate", fps: 60, duration: 2.2, drop: 0, bounds: block, exact: true,
     coverage: coverage(stripes.filter((spot) => spot.on?.[0] === 115 / 255), around(block)),
     paint: flashing(stripes, { hertz: 10 }, WHITE, BLACK),
   });
@@ -284,163 +311,6 @@ function frameTimes(scenario: Scenario): number[] {
   }
 }
 
-function sliceFlashes(values: Float32Array, base: number, from: number, to: number): number {
-  let low = values[base + from]!;
-  let high = low;
-  let direction = 0;
-  let transitions = 0;
-  for (let f = from + 1; f <= to; f++) {
-    const value = values[base + f]!;
-    if (direction !== 1 && value - low >= LUMINANCE_STEP && low < DARK_LIMIT) {
-      transitions++;
-      direction = 1;
-      high = value;
-    } else if (direction !== -1 && high - value >= LUMINANCE_STEP && value < DARK_LIMIT) {
-      transitions++;
-      direction = -1;
-      low = value;
-    }
-    if (direction === -1) high = value;
-    else high = Math.max(high, value);
-    if (direction === 1) low = value;
-    else low = Math.min(low, value);
-  }
-  return transitions >> 1;
-}
-
-function sliceRedFlashes(values: Float32Array, saturated: Uint8Array, base: number, from: number, to: number): number {
-  let low = values[base + from]!;
-  let high = low;
-  let highSaturated = saturated[base + from]!;
-  let direction = 0;
-  let transitions = 0;
-  for (let f = from + 1; f <= to; f++) {
-    const value = values[base + f]!;
-    const sat = saturated[base + f]!;
-    if (direction !== 1 && value - low > RED_STEP && sat) {
-      transitions++;
-      direction = 1;
-      high = value;
-      highSaturated = sat;
-    } else if (direction !== -1 && high - value > RED_STEP && highSaturated) {
-      transitions++;
-      direction = -1;
-      low = value;
-    }
-    if (direction === -1 || value >= high) {
-      high = value;
-      highSaturated = sat;
-    }
-    if (direction === 1) low = value;
-    else low = Math.min(low, value);
-  }
-  return transitions >> 1;
-}
-
-interface Capture {
-  readonly luminance: Float32Array;
-  readonly red: Float32Array;
-  readonly saturated: Uint8Array;
-  readonly codes: Uint8Array;
-}
-
-class Sampler {
-  readonly step: number;
-  readonly nx: number;
-  readonly ny: number;
-  constructor(readonly bounds: Rect, readonly frames: number, w: number, h: number, coarse: boolean) {
-    const { width, height } = field(w, h);
-    this.step = Math.max(1, Math.floor(Math.min(width, height) / 64), coarse ? Math.ceil(Math.max(w, h) / 160) : 1);
-    this.nx = Math.ceil(bounds[2] / this.step);
-    this.ny = Math.ceil(bounds[3] / this.step);
-  }
-
-  create(): Capture {
-    const n = this.nx * this.ny * this.frames;
-    return { luminance: new Float32Array(n), red: new Float32Array(n), saturated: new Uint8Array(n), codes: new Uint8Array(n * 3) };
-  }
-
-  record(capture: Capture, frame: number, px: Uint8Array): void {
-    const [, , bw, bh] = this.bounds;
-    const half = this.step >> 1;
-    for (let j = 0; j < this.ny; j++) {
-      const y = Math.min(bh - 1, j * this.step + half);
-      for (let i = 0; i < this.nx; i++) {
-        const x = Math.min(bw - 1, i * this.step + half);
-        const o = ((bh - 1 - y) * bw + x) * 4;
-        const r = LUT[px[o]!]!;
-        const g = LUT[px[o + 1]!]!;
-        const b = LUT[px[o + 2]!]!;
-        const k = (j * this.nx + i) * this.frames + frame;
-        capture.luminance[k] = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-        capture.red[k] = Math.max(0, r - g - b) * 320;
-        capture.saturated[k] = r + g + b > 0 && r / (r + g + b) >= RED_SATURATION ? 1 : 0;
-        capture.codes[k * 3] = px[o]!;
-        capture.codes[k * 3 + 1] = px[o + 1]!;
-        capture.codes[k * 3 + 2] = px[o + 2]!;
-      }
-    }
-  }
-
-  area(capture: Capture, times: readonly number[], w: number, h: number): number {
-    const { width, height, threshold } = field(w, h);
-    const samples = this.nx * this.ny;
-    const frames = this.frames;
-    const ends = times.map((t0) => {
-      let end = times.length - 1;
-      while (times[end]! - t0 > 1 + 1e-6) end--;
-      return end;
-    });
-    const flagged = new Uint8Array(samples * frames);
-    for (let s = 0; s < samples; s++) {
-      const base = s * frames;
-      let lowL = Infinity, highL = -Infinity, lowR = Infinity, highR = -Infinity;
-      for (let f = 0; f < frames; f++) {
-        lowL = Math.min(lowL, capture.luminance[base + f]!);
-        highL = Math.max(highL, capture.luminance[base + f]!);
-        lowR = Math.min(lowR, capture.red[base + f]!);
-        highR = Math.max(highR, capture.red[base + f]!);
-      }
-      if (highL - lowL < LUMINANCE_STEP && highR - lowR <= RED_STEP) continue;
-      for (let f = 0; f < frames; f++) {
-        const end = ends[f]!;
-        if (end - f < 2 * MAX_FLASHES + 1) continue;
-        if (sliceFlashes(capture.luminance, base, f, end) > MAX_FLASHES || sliceRedFlashes(capture.red, capture.saturated, base, f, end) > MAX_FLASHES) flagged[f * samples + s] = 1;
-      }
-    }
-    const wx = Math.min(this.nx, Math.max(1, Math.round(width / this.step)));
-    const wy = Math.min(this.ny, Math.max(1, Math.round(height / this.step)));
-    const sums = new Int32Array((this.nx + 1) * (this.ny + 1));
-    let worst = 0;
-    for (let f = 0; f < frames; f++) {
-      let any = false;
-      for (let s = 0; s < samples && !any; s++) any = flagged[f * samples + s] === 1;
-      if (!any) continue;
-      for (let j = 0; j < this.ny; j++) {
-        for (let i = 0; i < this.nx; i++) {
-          sums[(j + 1) * (this.nx + 1) + i + 1] = flagged[f * samples + j * this.nx + i]! + sums[j * (this.nx + 1) + i + 1]! + sums[(j + 1) * (this.nx + 1) + i]! - sums[j * (this.nx + 1) + i]!;
-        }
-      }
-      for (let j = 0; j + wy <= this.ny; j++) {
-        for (let i = 0; i + wx <= this.nx; i++) {
-          const at = (x: number, y: number) => sums[y * (this.nx + 1) + x]!;
-          worst = Math.max(worst, at(i + wx, j + wy) - at(i, j + wy) - at(i + wx, j) + at(i, j));
-        }
-      }
-    }
-    return (worst * this.step * this.step) / threshold;
-  }
-}
-
-function maxDifference(a: Capture, b: Capture, frames: number): number {
-  let worst = 0;
-  for (let k = 0; k < a.codes.length; k++) {
-    if (Math.floor(k / 3) % frames === 0) continue;
-    worst = Math.max(worst, Math.abs(a.codes[k]! - b.codes[k]!));
-  }
-  return worst;
-}
-
 function run(scenario: Scenario, w: number, h: number, names: readonly string[]) {
   const canvas = document.createElement("canvas");
   canvas.width = w;
@@ -454,14 +324,17 @@ function run(scenario: Scenario, w: number, h: number, names: readonly string[])
     return { name, limiter, input: limiter.target(w, h) };
   });
   const times = frameTimes(scenario);
-  const sampler = new Sampler(scenario.bounds, times.length, w, h, scenario.kind === "steady" || scenario.kind === "pulse");
-  const input = sampler.create();
-  const outputs = limiters.map(() => sampler.create());
+  const { width: fw, height: fh } = field(w, h);
+  const coarse = scenario.kind === "steady" || scenario.kind === "pulse";
+  const step = scenario.exact ? 1 : Math.max(1, Math.floor(Math.min(fw, fh) / 64), coarse ? Math.ceil(Math.max(w, h) / 160) : 1);
+  const oracle = () => new FlashOracle(scenario.bounds, times.length, w, h, step);
+  const input = oracle();
+  const outputs = limiters.map(() => oracle());
   const [bx, by, bw, bh] = scenario.bounds;
   const px = new Uint8Array(bw * bh * 4);
-  const read = (frame: number, capture: Capture) => {
+  const read = (frame: number, capture: FlashOracle) => {
     gl.readPixels(bx, h - by - bh, bw, bh, gl.RGBA, gl.UNSIGNED_BYTE, px);
-    sampler.record(capture, frame, px);
+    capture.record(frame, px);
   };
   times.forEach((t, frame) => {
     const { background, rects } = scenario.paint(t);
@@ -488,16 +361,17 @@ function run(scenario: Scenario, w: number, h: number, names: readonly string[])
   for (const { limiter } of limiters) limiter.dispose();
   gl.getExtension("WEBGL_lose_context")?.loseContext();
   const hazardous = scenario.kind === "single" || scenario.kind === "aggregate";
-  const measured = scenario.kind !== "steady" && scenario.kind !== "pulse";
-  const inputArea = measured ? sampler.area(input, times, w, h) : 0;
+  const measured = !coarse;
+  const before = measured ? input.measure(times) : { area: 0, general: 0, red: 0 };
+  const rejected = hazardous && before.area <= 1;
   return limiters.map(({ name }, index) => {
     const output = outputs[index]!;
-    const outputArea = measured ? sampler.area(output, times, w, h) : 0;
-    const difference = maxDifference(input, output, times.length);
-    const passed = hazardous ? outputArea <= 1 : scenario.kind === "steady" || scenario.kind === "pulse" ? difference <= 2 : null;
+    const after = measured ? output.measure(times) : { area: 0, general: 0, red: 0 };
+    const difference = input.maxDifference(output);
+    const passed = hazardous ? !rejected && after.area <= 1 : coarse ? difference <= 2 : null;
     return {
-      limiter: name, size: `${w}x${h}`, scenario: scenario.name, kind: scenario.kind, fps: scenario.fps, coverage: Number(scenario.coverage.toFixed(2)),
-      inputArea: Number(inputArea.toFixed(2)), outputArea: Number(outputArea.toFixed(2)), maxDifference: difference, passed,
+      limiter: name, size: `${w}x${h}`, scenario: scenario.name, kind: scenario.kind, fps: scenario.fps, exact: scenario.exact ?? false, coverage: Number(scenario.coverage.toFixed(2)),
+      inputArea: Number(before.area.toFixed(3)), inputRed: Number(before.red.toFixed(2)), outputArea: Number(after.area.toFixed(3)), maxDifference: difference, rejected, passed,
     };
   });
 }
@@ -522,7 +396,7 @@ document.querySelector<HTMLButtonElement>("#run")!.addEventListener("click", () 
     }
     const failed = rows.filter((row) => row.passed === false);
     results.textContent = JSON.stringify(rows, null, 2);
-    summary.textContent = failed.map((row) => `FAIL ${row.limiter} ${row.size} ${row.scenario}: area ${row.outputArea}, max difference ${row.maxDifference}`).join("\n");
+    summary.textContent = failed.map((row) => `FAIL ${row.limiter} ${row.size} ${row.scenario}: ${row.rejected ? `fixture rejected, input area ${row.inputArea}` : `area ${row.outputArea}, max difference ${row.maxDifference}`}`).join("\n");
     status.textContent = `Finished: ${failed.length} failed of ${rows.filter((row) => row.passed !== null).length} judged.`;
   })().catch((error: unknown) => { status.textContent = `Error: ${String(error)}`; });
 });
