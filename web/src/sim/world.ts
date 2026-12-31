@@ -46,6 +46,24 @@ const pressureTorque = (upstream: number, downstream: number, open: number): num
 const iterationStiffness = (k: number, iterations: number): number =>
   k >= 1 ? 1 : k <= 0 ? 0 : 1 - Math.pow(1 - k, 1 / iterations);
 
+const force = new Float64Array(2);
+const move = new Float64Array(2);
+
+function refreshStiffness(body: Body, iterations: number): void {
+  const { linkStiffness, linkStep, bendStiffness, bendStep, bendB, bendC, pressure, open } = body;
+  if (body.stiffnessDirty) {
+    for (let l = 0; l < body.linkCount; l++) linkStep[l] = iterationStiffness(linkStiffness[l] ?? 1, iterations);
+  }
+  if (!body.stiffnessDirty && !body.model) return;
+  const boost = body.model?.stiffness ?? 0;
+  for (let j = 0; j < body.bendCount; j++) {
+    const b = bendB[j] ?? 0;
+    const c = bendC[j] ?? 0;
+    bendStep[j] = iterationStiffness(Math.min(1, (bendStiffness[j] ?? 0) + boost * pressureTorque(pressure[b] ?? 0, pressure[c] ?? 0, open[c] ?? 1)), iterations);
+  }
+  body.stiffnessDirty = false;
+}
+
 export class SimWorld {
   readonly bodies: Body[] = [];
   readonly loop = new FixedStepLoop(SIM_STEP_SEC, LIMITS.maxCatchUpSteps);
@@ -179,23 +197,28 @@ export class SimWorld {
         continue;
       }
       const w = invMass[i] ?? 1;
-      const [tfx, tfy] = clampVector(
+      clampVector(
         (fx[i] ?? 0) + (pfx[i] ?? 0) + body.forceX + this.globalForceX,
         (fy[i] ?? 0) + (pfy[i] ?? 0) + body.forceY + this.globalForceY,
         LIMITS.maxSimForce,
+        force,
       );
-      let dx = (xi - (px[i] ?? xi)) * keep + (gx + tfx * w) * dt2;
-      let dy = (yi - (py[i] ?? yi)) * keep + (gy + tfy * w) * dt2;
-      [dx, dy] = clampVector(dx, dy, maxMove);
+      clampVector(
+        (xi - (px[i] ?? xi)) * keep + (gx + (force[0] as number) * w) * dt2,
+        (yi - (py[i] ?? yi)) * keep + (gy + (force[1] as number) * w) * dt2,
+        maxMove,
+        move,
+      );
       px[i] = xi;
       py[i] = yi;
-      x[i] = xi + dx;
-      y[i] = yi + dy;
+      x[i] = xi + (move[0] as number);
+      y[i] = yi + (move[1] as number);
     }
     const iterations = SIM_ITERATIONS;
+    refreshStiffness(body, iterations);
     for (let iteration = 0; iteration < iterations; iteration++) {
-      this.solveLinks(body, iterations);
-      this.solveBends(body, iterations);
+      this.solveLinks(body);
+      this.solveBends(body);
       this.solveSelf(body);
       if (body.collide) this.collide(body, iteration === iterations - 1);
     }
@@ -205,8 +228,8 @@ export class SimWorld {
     }
   }
 
-  private solveLinks(body: Body, iterations: number): void {
-    const { x, y, invMass, linkA, linkB, linkLength, linkStiffness } = body;
+  private solveLinks(body: Body): void {
+    const { x, y, invMass, linkA, linkB, linkLength, linkStep } = body;
     for (let l = 0; l < body.linkCount; l++) {
       const a = linkA[l] ?? 0;
       const b = linkB[l] ?? 0;
@@ -218,7 +241,7 @@ export class SimWorld {
       const dy = (y[b] ?? 0) - (y[a] ?? 0);
       const distance = Math.hypot(dx, dy);
       if (distance < 1e-9) continue;
-      const k = iterationStiffness(linkStiffness[l] ?? 1, iterations);
+      const k = linkStep[l] ?? 0;
       const offset = ((distance - (linkLength[l] ?? 0)) / distance) * (k / w);
       x[a] = (x[a] ?? 0) + dx * offset * wa;
       y[a] = (y[a] ?? 0) + dy * offset * wa;
@@ -227,9 +250,8 @@ export class SimWorld {
     }
   }
 
-  private solveBends(body: Body, iterations: number): void {
-    const { x, y, invMass, bendA, bendB, bendC, bendAngle, bendStiffness, pressure, open } = body;
-    const boost = body.model?.stiffness ?? 0;
+  private solveBends(body: Body): void {
+    const { x, y, invMass, bendA, bendB, bendC, bendAngle, bendStep } = body;
     const fold = body.model?.fold ?? Math.PI;
     for (let j = 0; j < body.bendCount; j++) {
       const a = bendA[j] ?? 0;
@@ -246,7 +268,7 @@ export class SimWorld {
       const cx = x[c] ?? 0;
       const cy = y[c] ?? 0;
       let theta = bendAngle[j] ?? 0;
-      let k = iterationStiffness(Math.min(1, (bendStiffness[j] ?? 0) + boost * pressureTorque(pressure[b] ?? 0, pressure[c] ?? 0, open[c] ?? 1)), iterations);
+      let k = bendStep[j] ?? 0;
       if (fold < Math.PI) {
         const turn = wrapAngle(signedAngle(ax, ay, bx, by, cx, cy) - theta);
         if (Math.abs(turn) > fold) {

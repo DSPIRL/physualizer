@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { LIMITS } from "../engine/limits";
 import { ShapeBatch, ShapeKind, SHAPE_FLOATS } from "../engine/shapes";
+import { clampVector } from "./body";
 import { Body, BodyBuilder, chain, drawBody, drawChain, MAX_AIR, MAX_PRESSURE, type PressureDef, SIM_STEP_SEC, SimWorld } from "./index";
 
 function tubeGuy(world: SimWorld) {
@@ -510,5 +511,44 @@ describe("pressure", () => {
     expect(body.pairA.length).toBe(0);
     body.updatePressure(SIM_STEP_SEC);
     expect([...body.pfx, ...body.pfy].every((v) => v === 0)).toBe(true);
+  });
+});
+
+describe("solver caches", () => {
+  it("clamps vectors into a reused output", () => {
+    const out = new Float64Array(2);
+    expect(clampVector(3, 4, 10, out)).toBe(out);
+    expect([...out]).toEqual([3, 4]);
+    clampVector(30, 40, 10, out);
+    expect([...out]).toEqual(clampVector(30, 40, 10));
+    clampVector(Number.POSITIVE_INFINITY, Number.NaN, 2, out);
+    expect([...out]).toEqual([2, 0]);
+  });
+
+  it("applies a stiffness change on the next step and ignores unchanged values", () => {
+    const make = () => {
+      const world = new SimWorld({ gravity: [0, -2] });
+      const result = world.addBody(chain({ from: [0, 0], to: [1, 0], segments: 6, stiffness: 0.3, bend: 0.2, pinStart: true }));
+      if (!result.ok) throw new Error(result.reason);
+      return { world, body: result.body };
+    };
+    const a = make();
+    const b = make();
+    for (let i = 0; i < 50; i++) {
+      a.world.step();
+      b.world.step();
+    }
+    expect(b.body.stiffnessDirty).toBe(false);
+    b.body.setLinkStiffness(0, 0.3);
+    b.body.setBendStiffness(0, b.body.bendStiffness[0] ?? 0);
+    expect(b.body.stiffnessDirty).toBe(false);
+    b.body.setLinkStiffness(0, 0.9);
+    b.body.setBendStiffness(1, 0.9);
+    expect(b.body.stiffnessDirty).toBe(true);
+    a.world.step();
+    b.world.step();
+    expect(b.body.stiffnessDirty).toBe(false);
+    expect([...b.body.x]).not.toEqual([...a.body.x]);
+    expect(b.body.linkStep[0]).toBeCloseTo(1 - Math.pow(0.1, 1 / 8), 12);
   });
 });

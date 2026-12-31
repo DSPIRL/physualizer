@@ -89,7 +89,9 @@ export const clamp = (value: unknown, min: number, max: number, fallback: number
 
 export const extent = (value: unknown): number => clamp(value, -LIMITS.maxSimExtent, LIMITS.maxSimExtent, 0);
 
-export function clampVector(x: number, y: number, max: number): [number, number] {
+export type Pair = [number, number] | Float64Array;
+
+export function clampVector<T extends Pair = [number, number]>(x: number, y: number, max: number, out: T = [0, 0] as T): T {
   const fx = Number.isNaN(x) ? 0 : x;
   const fy = Number.isNaN(y) ? 0 : y;
   const length = Math.hypot(fx, fy);
@@ -97,11 +99,19 @@ export function clampVector(x: number, y: number, max: number): [number, number]
     const sx = Math.sign(fx);
     const sy = Math.sign(fy);
     const norm = Math.hypot(sx, sy) || 1;
-    return [(sx / norm) * max, (sy / norm) * max];
+    out[0] = (sx / norm) * max;
+    out[1] = (sy / norm) * max;
+    return out;
   }
-  if (length <= max) return [fx, fy];
+  if (length <= max) {
+    out[0] = fx;
+    out[1] = fy;
+    return out;
+  }
   const scale = max / length;
-  return [fx * scale, fy * scale];
+  out[0] = fx * scale;
+  out[1] = fy * scale;
+  return out;
 }
 
 export const wrapAngle = (angle: number): number => Math.atan2(Math.sin(angle), Math.cos(angle));
@@ -147,6 +157,9 @@ export class Body {
   readonly bendC: Uint32Array;
   readonly bendAngle: Float64Array;
   readonly bendStiffness: Float64Array;
+  readonly linkStep: Float64Array;
+  readonly bendStep: Float64Array;
+  stiffnessDirty = true;
   readonly parent: Int32Array;
   readonly children: Uint16Array;
   readonly restTurn: Float64Array;
@@ -209,6 +222,7 @@ export class Body {
     this.linkB = new Uint32Array(links.length);
     this.linkLength = new Float64Array(links.length);
     this.linkStiffness = new Float64Array(links.length);
+    this.linkStep = new Float64Array(links.length);
     links.forEach((link, i) => {
       this.linkA[i] = link.a;
       this.linkB[i] = link.b;
@@ -229,6 +243,7 @@ export class Body {
     this.bendC = new Uint32Array(bends.length);
     this.bendAngle = new Float64Array(bends.length);
     this.bendStiffness = new Float64Array(bends.length);
+    this.bendStep = new Float64Array(bends.length);
     bends.forEach((bend, i) => {
       this.bendA[i] = bend.a;
       this.bendB[i] = bend.b;
@@ -433,13 +448,21 @@ export class Body {
 
   setLinkStiffness(index: number, value: number): boolean {
     if (!validIndex(index, this.linkCount)) return false;
-    this.linkStiffness[index] = clamp(value, 0, 1, this.linkStiffness[index] ?? 1);
+    const next = clamp(value, 0, 1, this.linkStiffness[index] ?? 1);
+    if (next !== this.linkStiffness[index]) {
+      this.linkStiffness[index] = next;
+      this.stiffnessDirty = true;
+    }
     return true;
   }
 
   setBendStiffness(index: number, value: number): boolean {
     if (!validIndex(index, this.bendCount)) return false;
-    this.bendStiffness[index] = clamp(value, 0, 1, this.bendStiffness[index] ?? 0.5);
+    const next = clamp(value, 0, 1, this.bendStiffness[index] ?? 0.5);
+    if (next !== this.bendStiffness[index]) {
+      this.bendStiffness[index] = next;
+      this.stiffnessDirty = true;
+    }
     return true;
   }
 
