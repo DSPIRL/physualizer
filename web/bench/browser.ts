@@ -30,6 +30,7 @@ interface Case {
   readonly ticksPerFrame: number;
   readonly dims: () => { readonly canvas: readonly [number, number]; readonly internal: readonly [number, number] };
   readonly details?: () => Record<string, unknown>;
+  readonly floatTargets: () => boolean;
   prepare?(): Promise<void>;
   step(frame: number): void;
   dispose(): void;
@@ -68,6 +69,7 @@ function nativeCase(entry: PresetEntry, size: Size): Case {
   return {
     name: entry.preset.meta.name, engine: "physualizer", gl, ticksPerFrame: NATIVE_TICKS,
     dims: () => ({ canvas: renderer.stats.canvas, internal: renderer.stats.internal }),
+    floatTargets: () => renderer.stats.floatTargets,
     step(frame) {
       const outcome = state.frame({ ...contextAt(context, frame * NATIVE_TICKS), frame, dtSec: DT * NATIVE_TICKS });
       if (!outcome.ok) throw new Error(JSON.stringify(outcome.problem));
@@ -100,6 +102,7 @@ function legacyCase(library: Library, name: string, preset: ButterchurnPreset, s
   return {
     name, engine: "butterchurn", gl, ticksPerFrame: 1,
     dims: () => ({ canvas: [size.width, size.height], internal: [size.width, size.height] }),
+    floatTargets: () => false,
     step() { seeded(() => visualizer.render({ audioLevels: audio.levels(), elapsedTime: DT })); },
     dispose() { gl.getExtension("WEBGL_lose_context")?.loseContext(); },
   };
@@ -127,6 +130,7 @@ interface StageSpec {
   readonly to?: () => PresetEntry;
   readonly lowPower: boolean;
   readonly safe: boolean;
+  readonly milkdrop?: boolean;
   readonly css: Size;
   readonly dpr: number;
 }
@@ -139,6 +143,8 @@ function stageCase(spec: StageSpec): Case {
   const samples = syntheticPcm();
   audio.push(samples, samples, 22_050);
   const workers: Worker[] = [];
+  let delivered = 0;
+  let steps = 0;
   let waiting: Promise<void> | null = null;
   const spawn = () => {
     const worker = new Worker(sandboxUrl());
@@ -146,7 +152,9 @@ function stageCase(spec: StageSpec): Case {
     waiting = new Promise<void>((resolve, reject) => {
       const timeout = setTimeout(() => reject(new Error("The MilkDrop worker did not start")), MILKDROP_READY_TIMEOUT_MS);
       worker.addEventListener("message", (event: MessageEvent) => {
-        if ((event.data as { type?: string } | null)?.type !== "ready") return;
+        const type = (event.data as { type?: string } | null)?.type;
+        if (type === "frame") delivered++;
+        if (type !== "ready") return;
         clearTimeout(timeout);
         resolve();
       });
@@ -180,8 +188,10 @@ function stageCase(spec: StageSpec): Case {
   return {
     name: spec.name, engine: "physualizer", gl, ticksPerFrame: ticks,
     dims: () => ({ canvas: stage.stats?.canvas ?? [0, 0], internal: stage.stats?.internal ?? [0, 0] }),
+    floatTargets: () => stage.stats?.floatTargets ?? false,
     details: () => ({
       stage: { lowPower: spec.lowPower, safeMode: spec.safe, flashLimited: stage.flashLimited, css: [spec.css.width, spec.css.height], dpr: spec.dpr, crossfadeSec: spec.to ? CROSSFADE_SEC : null, restarts, framesOutsideCrossfade: measuredWithoutFade, problems },
+      ...(spec.milkdrop ? { timing: "host-only: host thread and host GL context; MilkDrop renders in its worker", milkdropFramesDelivered: delivered, stageFrames: steps } : {}),
     }),
     async prepare() {
       if (!spec.to && !started) await activate(spec.from(), false);
@@ -194,6 +204,7 @@ function stageCase(spec: StageSpec): Case {
       if (problems.length) throw new Error(problems.join("\n"));
     },
     step(frame) {
+      steps++;
       if (spec.to && !stage.transitioning) measuredWithoutFade++;
       stage.render({ ...contextAt(context, frame * ticks), frame, dtSec: DT * ticks });
     },
@@ -211,11 +222,13 @@ function stageSpecs(size: Size): StageSpec[] {
   for (const low of [false, true]) {
     const suffix = low ? " [low_power]" : "";
     specs.push({ name: `Stage crossfade native→native${suffix}`, from: () => bundled("Plasma Drift"), to: () => bundled("Tube Guy"), lowPower: low, safe: false, css: size, dpr: 1 });
-    specs.push({ name: `Stage crossfade native→MilkDrop${suffix}`, from: () => bundled("Plasma Drift"), to: milkdropEntry, lowPower: low, safe: false, css: size, dpr: 1 });
+    specs.push({ name: `Stage crossfade native→MilkDrop, host only${suffix}`, from: () => bundled("Plasma Drift"), to: milkdropEntry, lowPower: low, safe: false, milkdrop: true, css: size, dpr: 1 });
   }
   specs.push({ name: "Stage Safe Mode (FlashLimiter)", from: () => bundled("Pulse Grid"), lowPower: false, safe: true, css: size, dpr: 1 });
   specs.push({ name: "Stage without Safe Mode", from: () => bundled("Pulse Grid"), lowPower: false, safe: false, css: size, dpr: 1 });
   specs.push({ name: "Stage DPR 1.5 at 1080p", from: () => bundled("Tube Guy"), lowPower: false, safe: false, css: fullHd, dpr: 1.5 });
+  specs.push({ name: "Stage Safe Mode at DPR 1.5 1080p", from: () => bundled("Pulse Grid"), lowPower: false, safe: true, css: fullHd, dpr: 1.5 });
+  specs.push({ name: "Stage without Safe Mode at DPR 1.5 1080p", from: () => bundled("Pulse Grid"), lowPower: false, safe: false, css: fullHd, dpr: 1.5 });
   return specs;
 }
 
@@ -254,7 +267,7 @@ async function measure(item: Case, warmup: number, frames: number) {
       cpu: summarize(cpuSamples), cpuTotalMs, cpuMeanMs: cpuTotalMs / frames, gpu: summarize(gpuSamples),
       gpuTimerSupported: timer.supported, gpuMissingFrames: frames - gpuSamples.length,
       gpuRenderer: debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) as string : gl.getParameter(gl.RENDERER) as string,
-      floatTargets: item.engine === "physualizer" && !lowPower && Boolean(gl.getExtension("EXT_color_buffer_float")),
+      floatTargets: item.floatTargets(),
     };
   } finally {
     document.removeEventListener("visibilitychange", onVisibility);
