@@ -235,7 +235,9 @@ describe("input and output bindings", () => {
     const declared = {};
     expect(readOutputs(program, declared)).toBe(readOutputs(program, declared));
     expect(readOutputs(program, declared).float("camera.zoom", 0)).toBe(3.5);
-    expect(qualified("flies", "pos")).toBe("flies.pos");
-    expect(qualified("flies", "pos")).toBe(qualified("flies", "pos"));
+    const flies = { id: "flies" };
+    expect(qualified(flies, "pos")).toBe("flies.pos");
+    expect(qualified(flies, "pos")).toBe(qualified(flies, "pos"));
+    expect(qualified({ id: "bees" }, "pos")).toBe("bees.pos");
   });
 });

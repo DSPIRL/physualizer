@@ -203,14 +203,13 @@ export class SceneSim {
         if ((state.bendAt[b * perBody + centrePoint] ?? -1) < 0) state.bendAt[b * perBody + centrePoint] = n;
       }
     }
-    const id = element.id;
-    state.columns.set(qualified(id, "t"), state.t);
-    state.columns.set(qualified(id, "branch"), state.branch);
-    state.columns.set(qualified(id, "body"), state.bodyIndex);
-    state.columns.set(qualified(id, "pos"), state.pos);
-    state.columns.set(qualified(id, "vel"), state.vel);
-    state.columns.set(qualified(id, "bend"), state.bend);
-    if (element.pressure) state.columns.set(qualified(id, "flow"), state.flow);
+    state.columns.set(qualified(element, "t"), state.t);
+    state.columns.set(qualified(element, "branch"), state.branch);
+    state.columns.set(qualified(element, "body"), state.bodyIndex);
+    state.columns.set(qualified(element, "pos"), state.pos);
+    state.columns.set(qualified(element, "vel"), state.vel);
+    state.columns.set(qualified(element, "bend"), state.bend);
+    if (element.pressure) state.columns.set(qualified(element, "flow"), state.flow);
     this.chains.push(state);
   }
 
@@ -225,7 +224,7 @@ export class SceneSim {
 
   writeInputs(program: Program): void {
     for (const chain of this.chains) {
-      const name = `${chain.element.id}.tip`;
+      const name = qualified(chain.element, "tip");
       const last = chain.element.points;
       const alpha = this.world.alpha;
       if (program.inputs.has(name)) {
@@ -239,7 +238,7 @@ export class SceneSim {
         });
         program.setInput(name, tip);
       }
-      const handsName = `${chain.element.id}.hands`;
+      const handsName = qualified(chain.element, "hands");
       const branches = chain.element.branches ?? [];
       if (branches.length === 0 || !program.inputs.has(handsName)) continue;
       const hands = chain.hands;
@@ -282,11 +281,11 @@ export class SceneSim {
   private stepChain(chain: ChainState, outputs: Outputs): RunResult | null {
     const { element, bodies, perBody } = chain;
     const id = element.id;
-    const [ax, ay] = outputs.vec2(qualified(id, "anchor"), [0, 0]);
-    const [wx, wy] = outputs.vec2(qualified(id, "wind"), [0, 0]);
-    const gravity = outputs.float(qualified(id, "gravity_scale"), element.gravity_scale ?? 1);
-    const damping = outputs.float(qualified(id, "damping"), element.damping ?? 1);
-    const shown = outputs.float(qualified(id, "alpha"), element.alpha ?? 1) > 0;
+    const [ax, ay] = outputs.vec2(qualified(element, "anchor"), [0, 0]);
+    const [wx, wy] = outputs.vec2(qualified(element, "wind"), [0, 0]);
+    const gravity = outputs.float(qualified(element, "gravity_scale"), element.gravity_scale ?? 1);
+    const damping = outputs.float(qualified(element, "damping"), element.damping ?? 1);
+    const shown = outputs.float(qualified(element, "alpha"), element.alpha ?? 1) > 0;
     for (const body of bodies) {
       body.asleep = !shown;
       for (let i = 0; i < body.pointCount; i++) {
@@ -316,11 +315,11 @@ export class SceneSim {
     }
     const result = program.runEach(id, total, chain.columns);
     if (!result.ok) return result;
-    const force = this.assigned(id, qualified(id, "force"));
-    const stiffness = this.assigned(id, qualified(id, "stiffness"));
-    const bendStiffness = this.assigned(id, qualified(id, "bend_stiffness"));
-    const air = element.pressure ? this.assigned(id, qualified(id, "air")) : undefined;
-    const pointAlpha = this.assigned(id, qualified(id, "alpha"));
+    const force = this.assigned(id, qualified(element, "force"));
+    const stiffness = this.assigned(id, qualified(element, "stiffness"));
+    const bendStiffness = this.assigned(id, qualified(element, "bend_stiffness"));
+    const air = element.pressure ? this.assigned(id, qualified(element, "air")) : undefined;
+    const pointAlpha = this.assigned(id, qualified(element, "alpha"));
     for (let b = 0; b < bodies.length; b++) {
       const body = bodies[b] as Body;
       const base = b * perBody;
@@ -338,10 +337,10 @@ export class SceneSim {
   }
 
   private stepParticles(p: ParticleState, outputs: Outputs): RunResult | null {
-    const id = p.element.id;
-    const [ox, oy] = outputs.vec2(qualified(id, "origin"), [0, 0]);
-    const rate = outputs.float(qualified(id, "rate"), 1);
-    const burst = Math.floor(outputs.float(qualified(id, "burst"), 0));
+    const element = p.element;
+    const [ox, oy] = outputs.vec2(qualified(element, "origin"), [0, 0]);
+    const rate = outputs.float(qualified(element, "rate"), 1);
+    const burst = Math.floor(outputs.float(qualified(element, "burst"), 0));
     p.system.emitters.forEach((emitter, i) => {
       const base = p.base[i] ?? {};
       const [bx, by] = base.position ?? [0, 0];
@@ -366,11 +365,11 @@ export class SceneSim {
     const alpha = this.world.alpha;
     const frameColour = element.color ?? [1, 1, 1];
     const frameAlpha = element.alpha ?? 1;
-    const glow = outputs.float(qualified(id, "glow"), element.glow ?? 0);
+    const glow = outputs.float(qualified(element, "glow"), element.glow ?? 0);
     const additive = element.additive ?? false;
-    const radius = this.assigned(id, qualified(id, "radius"));
-    const colour = this.assigned(id, qualified(id, "color"));
-    const pointAlpha = this.assigned(id, qualified(id, "alpha"));
+    const radius = this.assigned(id, qualified(element, "radius"));
+    const colour = this.assigned(id, qualified(element, "color"));
+    const pointAlpha = this.assigned(id, qualified(element, "alpha"));
     const styleAt = (k: number): ShapeStyle => {
       const c: Rgba = [
         colour?.[k * 3] ?? frameColour[0],
@@ -405,18 +404,17 @@ export class SceneSim {
   updateLabels(outputs: Outputs, track: TrackText): readonly TextLabelSpec[] {
     this.labels.length = 0;
     for (const element of this.texts) {
-      const id = element.id;
       const text = element.source === "literal" ? (element.text ?? "") : track[element.source];
       if (!text) continue;
-      const [x, y] = outputs.vec2(qualified(id, "pos"), [element.x ?? 0, element.y ?? 0]);
-      const colour = outputs.colour(qualified(id, "color"), element.color ?? [1, 1, 1]);
+      const [x, y] = outputs.vec2(qualified(element, "pos"), [element.x ?? 0, element.y ?? 0]);
+      const colour = outputs.colour(qualified(element, "color"), element.color ?? [1, 1, 1]);
       this.labels.push({
         text,
         x,
         y,
-        size: outputs.float(qualified(id, "size"), element.size ?? 0.08),
-        color: [colour[0], colour[1], colour[2], outputs.float(qualified(id, "alpha"), element.alpha ?? 1)],
-        rotation: outputs.float(qualified(id, "rotation"), element.rotation ?? 0),
+        size: outputs.float(qualified(element, "size"), element.size ?? 0.08),
+        color: [colour[0], colour[1], colour[2], outputs.float(qualified(element, "alpha"), element.alpha ?? 1)],
+        rotation: outputs.float(qualified(element, "rotation"), element.rotation ?? 0),
         ...(element.font ? { font: element.font } : {}),
         ...(element.align ? { align: element.align } : {}),
         ...(element.baseline ? { baseline: element.baseline } : {}),

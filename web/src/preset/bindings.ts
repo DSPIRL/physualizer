@@ -397,17 +397,17 @@ export function shaderQ(outputs: Outputs): Float32Array {
   return q;
 }
 
-const qualifiedNames = new Map<string, Map<string, string>>();
+const qualifiedNames = new WeakMap<{ readonly id: string }, Map<string, string>>();
 
-export function qualified(kind: string, name: string): string {
-  let names = qualifiedNames.get(kind);
+export function qualified(element: { readonly id: string }, name: string): string {
+  let names = qualifiedNames.get(element);
   if (names === undefined) {
     names = new Map();
-    qualifiedNames.set(kind, names);
+    qualifiedNames.set(element, names);
   }
   let full = names.get(name);
   if (full === undefined) {
-    full = `${kind}.${name}`;
+    full = `${element.id}.${name}`;
     names.set(name, full);
   }
   return full;
