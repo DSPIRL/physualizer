@@ -61,6 +61,20 @@ describe("entryFromRecord", () => {
 });
 
 describe("PresetLibrary", () => {
+  it("follows edit permission changes on unchanged presets in both directions", async () => {
+    const library = new PresetLibrary(bundled);
+    const api = new FakeApi([summary("user:a", 1, "Alpha")], new Map([["user:a", body("Alpha")]]));
+    await library.sync(api);
+    expect(library.editable("user:a")).toBe(true);
+    api.presets = [{ ...summary("user:a", 1, "Alpha"), editable: false }];
+    await library.sync(api);
+    expect(library.editable("user:a")).toBe(false);
+    api.presets = [summary("user:a", 1, "Alpha")];
+    await library.sync(api);
+    expect(library.editable("user:a")).toBe(true);
+    expect(api.gets).toEqual(["user:a"]);
+  });
+
   it("remembers which user presets this display may edit", async () => {
     const library = new PresetLibrary(bundled);
     const shared = { ...summary("user:shared", 1, "Shared"), editable: false };

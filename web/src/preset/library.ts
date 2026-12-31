@@ -87,6 +87,10 @@ export class PresetLibrary {
     for (const id of [...this.user.keys()]) if (!ids.has(id)) this.user.delete(id);
     for (const id of [...this.problemMap.keys()]) if (!ids.has(id)) this.problemMap.delete(id);
     this.favouriteIds = new Set(list.favourites);
+    for (const summary of listed) {
+      const cached = this.user.get(summary.id);
+      if (cached && cached.editable !== summary.editable) this.user.set(summary.id, { ...cached, editable: summary.editable });
+    }
     const stale = listed.filter((p) => !this.user.has(p.id) || this.user.get(p.id)?.updated !== p.updated);
     const queue = stale.map((p) => p.id);
     const worker = async () => {
