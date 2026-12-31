@@ -36,6 +36,4 @@ export const LOW_POWER = Object.freeze({
   pixelRatio: 1,
   canvasScale: 0.65,
   maxCanvasEdge: 1280,
-  simStepSec: 1 / 60,
-  simMaxSteps: 2,
 });

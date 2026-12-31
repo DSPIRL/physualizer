@@ -15,8 +15,6 @@ export interface WorldOptions {
   readonly ground?: number | null;
   readonly restitution?: number;
   readonly friction?: number;
-  readonly stepSec?: number;
-  readonly maxSteps?: number;
 }
 
 export type AddBodyResult =
@@ -50,8 +48,7 @@ const iterationStiffness = (k: number, iterations: number): number =>
 
 export class SimWorld {
   readonly bodies: Body[] = [];
-  readonly loop: FixedStepLoop;
-  private readonly stiffnessSteps: number;
+  readonly loop = new FixedStepLoop(SIM_STEP_SEC, LIMITS.maxCatchUpSteps);
   gravityX = 0;
   gravityY = -2;
   globalForceX = 0;
@@ -67,9 +64,6 @@ export class SimWorld {
   private springs = 0;
 
   constructor(options: WorldOptions = {}) {
-    const stepSec = options.stepSec ?? SIM_STEP_SEC;
-    this.loop = new FixedStepLoop(stepSec, options.maxSteps ?? LIMITS.maxCatchUpSteps);
-    this.stiffnessSteps = stepSec === SIM_STEP_SEC ? SIM_ITERATIONS : (SIM_ITERATIONS * SIM_STEP_SEC) / stepSec;
     if (options.gravity) this.setGravity(options.gravity[0], options.gravity[1]);
     this.bounds = sanitizeBounds(options.bounds);
     this.ground =
@@ -163,7 +157,7 @@ export class SimWorld {
   }
 
   private stepBody(body: Body): void {
-    const dt = this.loop.stepSec;
+    const dt = SIM_STEP_SEC;
     const dt2 = dt * dt;
     const keep = Math.exp(-body.damping * dt);
     const maxMove = LIMITS.maxSimSpeed * dt;
@@ -200,8 +194,8 @@ export class SimWorld {
     }
     const iterations = SIM_ITERATIONS;
     for (let iteration = 0; iteration < iterations; iteration++) {
-      this.solveLinks(body, this.stiffnessSteps);
-      this.solveBends(body, this.stiffnessSteps);
+      this.solveLinks(body, iterations);
+      this.solveBends(body, iterations);
       this.solveSelf(body);
       if (body.collide) this.collide(body, iteration === iterations - 1);
     }

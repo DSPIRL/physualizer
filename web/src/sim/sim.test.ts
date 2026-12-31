@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LIMITS, LOW_POWER } from "../engine/limits";
+import { LIMITS } from "../engine/limits";
 import { ShapeBatch, ShapeKind, SHAPE_FLOATS } from "../engine/shapes";
 import { Body, BodyBuilder, chain, drawBody, drawChain, MAX_AIR, MAX_PRESSURE, type PressureDef, SIM_STEP_SEC, SimWorld } from "./index";
 
@@ -510,66 +510,5 @@ describe("pressure", () => {
     expect(body.pairA.length).toBe(0);
     body.updatePressure(SIM_STEP_SEC);
     expect([...body.pfx, ...body.pfy].every((v) => v === 0)).toBe(true);
-  });
-});
-
-describe("low power step", () => {
-  const timing = { stepSec: LOW_POWER.simStepSec, maxSteps: LOW_POWER.simMaxSteps };
-
-  it("steps at 60 Hz with at most two catch-up steps", () => {
-    const world = new SimWorld(timing);
-    world.addBody(chain({ from: [0, 0], to: [1, 0], segments: 3 }));
-    for (let i = 0; i < 30; i++) world.advance(1 / 30);
-    expect(world.steps).toBe(60);
-    const result = world.advance(1);
-    expect(result.steps).toBe(2);
-    expect(result.droppedSec).toBeGreaterThan(0.9);
-    expect(new SimWorld().loop.stepSec).toBe(SIM_STEP_SEC);
-  });
-
-  it("keeps the tube guy bounded and upright at 60 Hz", () => {
-    const world = new SimWorld({ ground: -1.2, ...timing });
-    const guy = tubeGuy(world);
-    for (let i = 0; i < 120 * 60; i++) {
-      const t = i * LOW_POWER.simStepSec;
-      const bass = Math.max(0, Math.sin(t * 2.1)) * 4 + (i % 30 === 0 ? 20 : 0);
-      blow(guy.body, guy.tube, bass, t);
-      world.step();
-      expect(allFinite(guy.body)).toBe(true);
-    }
-    expect(world.resets).toBe(0);
-    expect(maxAbs(guy.body)).toBeLessThan(5);
-    expect(guy.body.x[0]).toBe(0);
-    expect(guy.body.y[0]).toBe(-1);
-  });
-
-  it("keeps the air dancer finite, bounded and uncrossed under steady air at 60 Hz", () => {
-    const world = new SimWorld({ ground: -0.78, ...timing });
-    const { body, tube } = airDancer(world);
-    let crossed = 0;
-    for (let i = 0; i < 40 * 60; i++) {
-      body.setAir(1.4);
-      world.step();
-      expect(allFinite(body)).toBe(true);
-      if (crosses(body, tube)) crossed++;
-    }
-    expect(crossed).toBe(0);
-    expect(world.resets).toBe(0);
-    expect(maxAbs(body)).toBeLessThan(2);
-    expect(body.y[0]).toBe(-0.78);
-  });
-
-  it("keeps the same stiffness per second at 60 Hz", () => {
-    const sag = (options: { stepSec?: number; maxSteps?: number }) => {
-      const world = new SimWorld({ gravity: [0, -2], ...options });
-      const result = world.addBody(chain({ from: [0, 0], to: [1, 0], segments: 8, bend: 0.05, stiffness: 0.05, pinStart: true }));
-      if (!result.ok) throw new Error(result.reason);
-      for (let i = 0; i < 600; i++) world.advance(1 / 60);
-      return result.body.y[result.body.pointCount - 1] ?? 0;
-    };
-    const reference = sag({});
-    const compensated = sag(timing);
-    expect(reference).toBeLessThan(-1.1);
-    expect(Math.abs(compensated - reference)).toBeLessThan(Math.abs(reference) * 0.15);
   });
 });

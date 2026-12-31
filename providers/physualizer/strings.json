@@ -150,7 +150,7 @@
     },
     "flag_low_power": {
       "label": "Low power",
-      "description": "Cap the frame rate at 30 fps, render at a reduced resolution, run physics at 60 Hz and slow down while idle. A display's flags address parameter still wins.",
+      "description": "Cap the frame rate at 30 fps, render at a reduced resolution with 8-bit targets and slow down while idle. A display's flags address parameter still wins.",
       "options": {
         "default": "Default",
         "on": "On",

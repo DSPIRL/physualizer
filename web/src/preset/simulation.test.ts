@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { silentFeatures, SPECTRUM_BINS, WAVEFORM_POINTS } from "../analysis/features";
-import { LIMITS, LOW_POWER } from "../engine/limits";
+import { LIMITS } from "../engine/limits";
 import { SHAPE_FLOATS } from "../engine/shapes";
 import { DEFAULT_PALETTE } from "./bindings";
 import { BUNDLED } from "./bundled";
@@ -217,15 +217,13 @@ describe("chain pressure", () => {
     expect(s.sim.world.bodies.map((b) => b.asleep)).toEqual([true, false, true]);
   });
 
-  it.each([false, true])("runs the bundled Tube Guy with a full troupe and every value finite (low power %s)", (lowPower) => {
+  it("runs the bundled Tube Guy with a full troupe and every value finite", () => {
     const entry = BUNDLED.entries.find((e) => e.preset.meta.name === "Tube Guy");
     expect(entry?.preset.layers.scene?.elements.some((e) => e.type === "chain" && e.pressure)).toBe(true);
     if (!entry) return;
     const prepared = preparePreset(entry, { importedShaders: false, seed: 3, params: { troupe: 3, flail: 2 } });
     if (!prepared.ok) throw new Error(JSON.stringify(prepared.problems));
-    const s = new PresetState(prepared, { lowPower });
-    expect(s.sim.world.loop.stepSec).toBe(lowPower ? LOW_POWER.simStepSec : LIMITS.fixedStepSec);
-    expect(s.sim.world.loop.maxSteps).toBe(lowPower ? LOW_POWER.simMaxSteps : LIMITS.maxCatchUpSteps);
+    const s = new PresetState(prepared);
     for (let f = 0; f < 1200; f++) {
       const t = f / 60;
       const features = silentFeatures();

@@ -4,7 +4,7 @@ import { LegacyAudio } from "../src/legacy/audio";
 import type { ButterchurnPreset } from "../src/legacy/preset";
 import { butterchurnSource } from "../src/legacy/vendor";
 import { BUNDLED } from "../src/preset/bundled";
-import { type PresetEntry, PresetState } from "../src/preset/runtime";
+import type { PresetEntry } from "../src/preset/runtime";
 import { PRESET_PACK, REFERENCES } from "./references";
 import { contextAt, DT, fixture, HEIGHT, SEED, stateFor, summarize, syntheticPcm, WIDTH } from "./workloads";
 
@@ -46,7 +46,7 @@ function detachedContext(size: Size): WebGL2RenderingContext {
 const lowPower = new URLSearchParams(location.search).has("low_power");
 
 function nativeCase(entry: PresetEntry, size: Size): Case {
-  const state = lowPower ? new PresetState(stateFor(entry).prepared, { lowPower }) : stateFor(entry);
+  const state = stateFor(entry);
   const context = fixture(size.width / size.height);
   const gl = detachedContext(size);
   const renderer = new Renderer(gl, state.prepared.config, { maxPixelRatio: 1, lowPower });

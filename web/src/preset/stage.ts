@@ -144,7 +144,7 @@ export class Stage {
     renderer.setScale(this.scale);
     renderer.resize(...this.size);
     if (this.artwork) renderer.setArtwork?.(this.artwork);
-    const slot: Slot = { state: new PresetState(prepared, { lowPower: this.lowPower }), renderer, frames: 0 };
+    const slot: Slot = { state: new PresetState(prepared), renderer, frames: 0 };
     if (!this.current || !crossfade) {
       this.dispose(this.current);
       this.dispose(this.incoming);

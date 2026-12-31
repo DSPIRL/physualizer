@@ -83,7 +83,7 @@ export const FLAG_DEFINITIONS = {
   },
   low_power: {
     default: false,
-    description: "Save power: 30 fps cap, reduced resolution, 8-bit render targets, 60 Hz physics and a slower idle cadence.",
+    description: "Save power: 30 fps cap, reduced resolution, 8-bit render targets and a slower idle cadence.",
   },
   debug_hud: {
     default: false,
