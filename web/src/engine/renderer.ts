@@ -25,11 +25,12 @@ import { pixelsPerUnit, type TextLabelSpec, TextRenderer } from "../text";
 const TEXT_TEXTURE_UNIT = 4;
 import {
   blitTarget,
-  bypassesPost,
   chooseTargetFormat,
   createTarget,
   deleteTarget,
   internalSize,
+  type Presentation,
+  presentation,
   presentationSize,
   type RenderTarget,
   type TargetFormat,
@@ -80,7 +81,7 @@ export interface RendererStats {
   readonly floatTargets: boolean;
   readonly shapes: number;
   readonly targets?: number;
-  readonly direct?: boolean;
+  readonly presentation?: Presentation;
 }
 
 class Pass {
@@ -303,12 +304,18 @@ export class Renderer {
       floatTargets: this.format.float,
       shapes: this.lastShapes,
       targets: this.frames.length + (this.backgroundTarget ? 1 : 0),
-      direct: this.direct,
+      presentation: this.presentation,
     };
   }
 
-  get direct(): boolean {
-    return bypassesPost({ lowPower: this.lowPower, post: this.config.post, scale: this.scale, flashLimited: this.flashLimited });
+  get presentation(): Presentation {
+    return presentation({
+      lowPower: this.lowPower,
+      post: this.config.post,
+      feedback: Boolean(this.config.feedback),
+      scale: this.scale,
+      flashLimited: this.flashLimited,
+    });
   }
 
   get canvasSize(): readonly [number, number] {
@@ -325,7 +332,7 @@ export class Renderer {
     this.programs = next;
     this.config = config;
     if (!this.allocated) return;
-    const plan = targetPlan(config, this.direct);
+    const plan = targetPlan(config, this.presentation === "direct");
     if (plan.frames !== this.plan.frames || plan.background !== this.plan.background) this.allocate();
     else this.clearTargets();
   }
@@ -359,10 +366,10 @@ export class Renderer {
     const { gl, programs } = this;
     if (!this.allocated) return;
     const [width, height] = this.internalDims;
-    const direct = this.direct;
+    const mode = this.presentation;
     const target = this.frames[this.current] ?? null;
     const previous = this.frames.length === 2 ? (this.frames[1 - this.current] ?? null) : null;
-    if (!target && !direct) return;
+    if (!target && mode !== "direct") return;
 
     gl.disable(gl.BLEND);
     gl.disable(gl.DEPTH_TEST);
@@ -392,17 +399,22 @@ export class Renderer {
       gl.clearColor(0, 0, 0, 1);
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.colorMask(true, true, true, false);
-      if (programs.background) this.fullscreen(programs.background, input, width, height);
+      try {
+        if (programs.background) this.fullscreen(programs.background, input, width, height);
+        if (this.config.scene !== false) this.drawScene(input, width, height);
+      } finally {
+        gl.colorMask(true, true, true, true);
+      }
+      return;
     }
 
     if (this.config.scene !== false) this.drawScene(input, width, height);
 
-    if (!target) {
-      gl.colorMask(true, true, true, true);
-    } else if (direct) {
+    if (mode === "copy") {
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.framebuffer);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, destination?.framebuffer ?? null);
-      gl.blitFramebuffer(0, 0, width, height, 0, 0, this.canvasDims[0], this.canvasDims[1], gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      const filter = width === this.canvasDims[0] && height === this.canvasDims[1] ? gl.NEAREST : gl.LINEAR;
+      gl.blitFramebuffer(0, 0, width, height, 0, 0, this.canvasDims[0], this.canvasDims[1], gl.COLOR_BUFFER_BIT, filter);
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
     } else {
@@ -446,7 +458,7 @@ export class Renderer {
   private allocate(): void {
     const { gl } = this;
     const [width, height] = internalSize(this.canvasDims[0], this.canvasDims[1], this.scale);
-    const plan = targetPlan(this.config, this.direct);
+    const plan = targetPlan(this.config, this.presentation === "direct");
     const sameSize = this.allocated && width === this.internalDims[0] && height === this.internalDims[1];
     if (sameSize && plan.frames === this.plan.frames && plan.background === this.plan.background) return;
     const next = Array.from({ length: plan.frames }, () => createTarget(gl, width, height, this.format));

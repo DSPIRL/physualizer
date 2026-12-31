@@ -84,15 +84,19 @@ export function targetPlan(layers: Pick<LayerConfig, "background" | "feedback">,
   return { frames: direct ? 0 : 1, background: false };
 }
 
-export interface BypassConditions {
+export type Presentation = "post" | "copy" | "direct";
+
+export interface PresentationConditions {
   readonly lowPower: boolean;
   readonly post?: string | undefined;
+  readonly feedback: boolean;
   readonly scale: number;
   readonly flashLimited: boolean;
 }
 
-export function bypassesPost(conditions: BypassConditions): boolean {
-  return conditions.lowPower && !conditions.post && conditions.scale === 1 && !conditions.flashLimited;
+export function presentation(conditions: PresentationConditions): Presentation {
+  if (!conditions.lowPower || conditions.post || conditions.flashLimited) return "post";
+  return !conditions.feedback && conditions.scale === 1 ? "direct" : "copy";
 }
 
 export function presentationSize(

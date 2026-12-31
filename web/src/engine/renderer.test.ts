@@ -5,7 +5,7 @@ import { DEFAULT_FEEDBACK_PARAMS } from "./feedback";
 import { type FrameInput, type LayerConfig, Renderer } from "./renderer";
 import { TEXTURE_UNITS } from "./shaders";
 import { ShapeBatch } from "./shapes";
-import { bypassesPost, targetPlan } from "./targets";
+import { presentation, targetPlan } from "./targets";
 
 interface Call {
   readonly name: string;
@@ -15,6 +15,7 @@ interface Call {
 
 function recordingGl(float = true) {
   const calls: Call[] = [];
+  const throwing = new Set<string>();
   const canvas = { width: 0, height: 0 };
   let id = 0;
   const gl = new Proxy({} as Record<string | symbol, unknown>, {
@@ -25,6 +26,7 @@ function recordingGl(float = true) {
       return (...args: unknown[]) => {
         const call: Call = { name: prop, args };
         calls.push(call);
+        if (throwing.has(prop)) throw new Error("lost");
         if (prop === "getExtension") return float && args[0] === "EXT_color_buffer_float" ? {} : null;
         if (prop.startsWith("create")) return (call.result = { id: ++id, kind: prop });
         if (prop === "getShaderParameter" || prop === "getProgramParameter") return true;
@@ -33,7 +35,7 @@ function recordingGl(float = true) {
       };
     },
   }) as unknown as WebGL2RenderingContext;
-  return { gl, calls };
+  return { gl, calls, throwing };
 }
 
 const SHADER = "void main() { fragColor = vec4(1.0); }";
@@ -65,12 +67,12 @@ function input(): FrameInput {
 }
 
 function renderer(config: LayerConfig, lowPower: boolean, options: { flashLimited?: boolean; scale?: number; float?: boolean } = {}) {
-  const { gl, calls } = recordingGl(options.float ?? true);
+  const { gl, calls, throwing } = recordingGl(options.float ?? true);
   const r = new Renderer(gl, config, { lowPower });
   if (options.flashLimited) r.setFlashLimited(true);
   if (options.scale !== undefined) r.setScale(options.scale);
   r.resize(800, 450, 2);
-  return { renderer: r, calls };
+  return { renderer: r, calls, throwing };
 }
 
 function frame(subject: ReturnType<typeof renderer>) {
@@ -94,14 +96,19 @@ describe("targetPlan", () => {
   });
 });
 
-describe("bypassesPost", () => {
-  const on = { lowPower: true, scale: 1, flashLimited: false };
-  it("skips the default post only in low power, at full scale, with no post shader and no flash limiting", () => {
-    expect(bypassesPost(on)).toBe(true);
-    expect(bypassesPost({ ...on, lowPower: false })).toBe(false);
-    expect(bypassesPost({ ...on, post: SHADER })).toBe(false);
-    expect(bypassesPost({ ...on, scale: 0.9 })).toBe(false);
-    expect(bypassesPost({ ...on, flashLimited: true })).toBe(false);
+describe("presentation", () => {
+  const on = { lowPower: true, feedback: false, scale: 1, flashLimited: false };
+  it("never runs the default post in low power without a post shader or flash limiting", () => {
+    expect(presentation(on)).toBe("direct");
+    expect(presentation({ ...on, scale: 0.9 })).toBe("copy");
+    expect(presentation({ ...on, feedback: true })).toBe("copy");
+    expect(presentation({ ...on, feedback: true, scale: 0.6 })).toBe("copy");
+  });
+
+  it("keeps the post pass without low power, with a post shader or with flash limiting", () => {
+    expect(presentation({ ...on, lowPower: false })).toBe("post");
+    expect(presentation({ ...on, post: SHADER })).toBe("post");
+    expect(presentation({ ...on, flashLimited: true })).toBe("post");
   });
 });
 
@@ -127,7 +134,7 @@ describe("Renderer targets", () => {
   it("keeps half float targets and the post pass without low power", () => {
     const subject = renderer(layers.background, false);
     expect(subject.renderer.floatTargets).toBe(true);
-    expect(subject.renderer.stats.direct).toBe(false);
+    expect(subject.renderer.stats.presentation).toBe("post");
     const names = frame(subject);
     expect(names.filter((n) => n === "drawArrays")).toHaveLength(2);
     expect(names).not.toContain("blitFramebuffer");
@@ -137,7 +144,7 @@ describe("Renderer targets", () => {
   it("draws a layer without feedback straight to the output in low power", () => {
     const subject = renderer(layers.background, true);
     expect(subject.renderer.floatTargets).toBe(false);
-    expect(subject.renderer.stats.direct).toBe(true);
+    expect(subject.renderer.stats.presentation).toBe("direct");
     const names = frame(subject);
     expect(names.filter((n) => n === "drawArrays")).toHaveLength(1);
     const binds = subject.calls.filter((c) => c.name === "bindFramebuffer");
@@ -154,13 +161,32 @@ describe("Renderer targets", () => {
     expect(names.filter((n) => n === "drawElements")).toHaveLength(1);
   });
 
+  it("upsamples with a plain linear copy instead of the default post at a reduced scale", () => {
+    const subject = renderer(layers.background, true, { scale: 0.8 });
+    expect(subject.renderer.stats.presentation).toBe("copy");
+    expect(subject.renderer.stats.targets).toBe(1);
+    const names = frame(subject);
+    expect(names.filter((n) => n === "drawArrays")).toHaveLength(1);
+    const blit = subject.calls.find((c) => c.name === "blitFramebuffer");
+    expect(blit?.args[9]).toBe("LINEAR");
+    expect(blit?.args.slice(4, 8)).toEqual([0, 0, ...subject.renderer.canvasSize]);
+  });
+
+  it("restores the colour mask when a direct draw throws", () => {
+    const subject = renderer(layers.background, true);
+    subject.throwing.add("drawArrays");
+    subject.calls.length = 0;
+    expect(() => subject.renderer.render(input())).toThrow("lost");
+    const masks = subject.calls.filter((c) => c.name === "colorMask").map((c) => c.args);
+    expect(masks.at(-1)).toEqual([true, true, true, true]);
+  });
+
   it.each([
     ["a post shader", layers.post, {}],
     ["flash limiting", layers.background, { flashLimited: true }],
-    ["a reduced scale", layers.background, { scale: 0.8 }],
   ] as const)("keeps the post pass with %s", (_label, config, options) => {
     const subject = renderer(config, true, options);
-    expect(subject.renderer.stats.direct).toBe(false);
+    expect(subject.renderer.stats.presentation).toBe("post");
     expect(subject.renderer.stats.targets).toBe(1);
     const names = frame(subject);
     expect(names.filter((n) => n === "drawArrays")).toHaveLength(2);
