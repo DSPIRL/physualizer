@@ -1,3 +1,6 @@
+import "./ui/styles/tokens.css";
+import "./ui/styles/base.css";
+import "./ui/styles/viewer.css";
 import { ArtworkLoader } from "./ui/artwork";
 import { SILENT_FEATURES, SPECTRUM_BINS, WAVEFORM_POINTS, type AudioFeatures } from "./analysis/features";
 import type { AnalysisRequest, AnalysisResult } from "./analysis/protocol";

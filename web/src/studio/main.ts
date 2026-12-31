@@ -1,3 +1,6 @@
+import "../ui/styles/tokens.css";
+import "../ui/styles/base.css";
+import "../ui/styles/studio.css";
 import { SILENT_FEATURES, SPECTRUM_BINS, WAVEFORM_POINTS, type AudioFeatures } from "../analysis/features";
 import type { AnalysisRequest, AnalysisResult } from "../analysis/protocol";
 import { SampleRateEstimator } from "../analysis/sampleRate";
