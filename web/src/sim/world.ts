@@ -132,11 +132,15 @@ export class SimWorld {
   }
 
   setGravity(x: number, y: number): void {
-    [this.gravityX, this.gravityY] = clampVector(x, y, MAX_GRAVITY);
+    clampVector(x, y, MAX_GRAVITY, force);
+    this.gravityX = force[0] as number;
+    this.gravityY = force[1] as number;
   }
 
   setGlobalForce(x: number, y: number): void {
-    [this.globalForceX, this.globalForceY] = clampVector(x, y, LIMITS.maxSimForce);
+    clampVector(x, y, LIMITS.maxSimForce, force);
+    this.globalForceX = force[0] as number;
+    this.globalForceY = force[1] as number;
   }
 
   setBounds(bounds: Bounds | null): void {

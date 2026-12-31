@@ -91,6 +91,8 @@ export const extent = (value: unknown): number => clamp(value, -LIMITS.maxSimExt
 
 export type Pair = [number, number] | Float64Array;
 
+const clamped = new Float64Array(2);
+
 export function clampVector<T extends Pair = [number, number]>(x: number, y: number, max: number, out: T = [0, 0] as T): T {
   const fx = Number.isNaN(x) ? 0 : x;
   const fy = Number.isNaN(y) ? 0 : y;
@@ -164,12 +166,14 @@ export class Body {
   readonly linkA: Uint32Array;
   readonly linkB: Uint32Array;
   readonly linkLength: Float64Array;
-  readonly linkStiffness: Float64Array;
+  readonly linkStiffness: ArrayLike<number>;
+  private readonly linkStiffnessValues: Float64Array;
   readonly bendA: Uint32Array;
   readonly bendB: Uint32Array;
   readonly bendC: Uint32Array;
   readonly bendAngle: Float64Array;
-  readonly bendStiffness: Float64Array;
+  readonly bendStiffness: ArrayLike<number>;
+  private readonly bendStiffnessValues: Float64Array;
   readonly linkStep: Float64Array;
   readonly bendStep: Float64Array;
   stiffnessDirty = true;
@@ -234,7 +238,8 @@ export class Body {
     this.linkA = new Uint32Array(links.length);
     this.linkB = new Uint32Array(links.length);
     this.linkLength = new Float64Array(links.length);
-    this.linkStiffness = new Float64Array(links.length);
+    this.linkStiffnessValues = new Float64Array(links.length);
+    this.linkStiffness = this.linkStiffnessValues;
     this.linkStep = new Float64Array(links.length);
     links.forEach((link, i) => {
       this.linkA[i] = link.a;
@@ -244,7 +249,7 @@ export class Body {
         (this.restY[link.b] ?? 0) - (this.restY[link.a] ?? 0),
       );
       this.linkLength[i] = clamp(link.length, 0, LIMITS.maxSimExtent * 2, rest);
-      this.linkStiffness[i] = clamp(link.stiffness, 0, 1, 1);
+      this.linkStiffnessValues[i] = clamp(link.stiffness, 0, 1, 1);
     });
 
     const bends = (def.bends ?? []).filter(
@@ -255,7 +260,8 @@ export class Body {
     this.bendB = new Uint32Array(bends.length);
     this.bendC = new Uint32Array(bends.length);
     this.bendAngle = new Float64Array(bends.length);
-    this.bendStiffness = new Float64Array(bends.length);
+    this.bendStiffnessValues = new Float64Array(bends.length);
+    this.bendStiffness = this.bendStiffnessValues;
     this.bendStep = new Float64Array(bends.length);
     bends.forEach((bend, i) => {
       this.bendA[i] = bend.a;
@@ -270,7 +276,7 @@ export class Body {
         this.restY[bend.c] ?? 0,
       );
       this.bendAngle[i] = wrapAngle(finite(bend.angle, rest));
-      this.bendStiffness[i] = clamp(bend.stiffness, 0, 1, 0.5);
+      this.bendStiffnessValues[i] = clamp(bend.stiffness, 0, 1, 0.5);
     });
 
     this.parent = new Int32Array(n).fill(-1);
@@ -363,9 +369,9 @@ export class Body {
 
   setForce(index: number, x: number, y: number): boolean {
     if (!validIndex(index, this.pointCount)) return false;
-    const [cx, cy] = clampVector(x, y, LIMITS.maxSimForce);
-    this.fx[index] = cx;
-    this.fy[index] = cy;
+    clampVector(x, y, LIMITS.maxSimForce, clamped);
+    this.fx[index] = clamped[0] as number;
+    this.fy[index] = clamped[1] as number;
     return true;
   }
 
@@ -375,7 +381,9 @@ export class Body {
   }
 
   setBodyForce(x: number, y: number): void {
-    [this.forceX, this.forceY] = clampVector(x, y, LIMITS.maxSimForce);
+    clampVector(x, y, LIMITS.maxSimForce, clamped);
+    this.forceX = clamped[0] as number;
+    this.forceY = clamped[1] as number;
   }
 
   clearForces(): void {
@@ -463,7 +471,7 @@ export class Body {
     if (!validIndex(index, this.linkCount)) return false;
     const next = clamp(value, 0, 1, this.linkStiffness[index] ?? 1);
     if (next !== this.linkStiffness[index]) {
-      this.linkStiffness[index] = next;
+      this.linkStiffnessValues[index] = next;
       this.stiffnessDirty = true;
     }
     return true;
@@ -473,7 +481,7 @@ export class Body {
     if (!validIndex(index, this.bendCount)) return false;
     const next = clamp(value, 0, 1, this.bendStiffness[index] ?? 0.5);
     if (next !== this.bendStiffness[index]) {
-      this.bendStiffness[index] = next;
+      this.bendStiffnessValues[index] = next;
       this.stiffnessDirty = true;
     }
     return true;
