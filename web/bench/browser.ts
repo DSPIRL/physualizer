@@ -1,4 +1,5 @@
 import { GpuTimer } from "../src/engine/gputimer";
+import { LOW_POWER } from "../src/engine/limits";
 import { Renderer } from "../src/engine/renderer";
 import { LegacyAudio } from "../src/legacy/audio";
 import type { ButterchurnPreset } from "../src/legacy/preset";
@@ -21,6 +22,8 @@ interface Case {
   readonly name: string;
   readonly engine: "physualizer" | "butterchurn";
   readonly gl: WebGL2RenderingContext;
+  readonly ticksPerFrame: number;
+  readonly dims: () => { readonly canvas: readonly [number, number]; readonly internal: readonly [number, number] };
   step(frame: number): void;
   dispose(): void;
 }
@@ -44,6 +47,7 @@ function detachedContext(size: Size): WebGL2RenderingContext {
 }
 
 const lowPower = new URLSearchParams(location.search).has("low_power");
+const NATIVE_TICKS = lowPower ? Math.round(1 / (DT * LOW_POWER.fps)) : 1;
 
 function nativeCase(entry: PresetEntry, size: Size): Case {
   const state = stateFor(entry);
@@ -52,9 +56,10 @@ function nativeCase(entry: PresetEntry, size: Size): Case {
   const renderer = new Renderer(gl, state.prepared.config, { maxPixelRatio: 1, lowPower });
   renderer.resize(size.width, size.height, 1);
   return {
-    name: entry.preset.meta.name, engine: "physualizer", gl,
+    name: entry.preset.meta.name, engine: "physualizer", gl, ticksPerFrame: NATIVE_TICKS,
+    dims: () => ({ canvas: renderer.stats.canvas, internal: renderer.stats.internal }),
     step(frame) {
-      const outcome = state.frame(contextAt(context, frame));
+      const outcome = state.frame({ ...contextAt(context, frame * NATIVE_TICKS), frame, dtSec: DT * NATIVE_TICKS });
       if (!outcome.ok) throw new Error(JSON.stringify(outcome.problem));
       renderer.render(outcome.input);
     },
@@ -83,7 +88,8 @@ function legacyCase(library: Library, name: string, preset: ButterchurnPreset, s
   const samples = syntheticPcm();
   audio.push(samples, samples, 22_050);
   return {
-    name, engine: "butterchurn", gl,
+    name, engine: "butterchurn", gl, ticksPerFrame: 1,
+    dims: () => ({ canvas: [size.width, size.height], internal: [size.width, size.height] }),
     step() { seeded(() => visualizer.render({ audioLevels: audio.levels(), elapsedTime: DT })); },
     dispose() { gl.getExtension("WEBGL_lose_context")?.loseContext(); },
   };
@@ -102,7 +108,7 @@ async function measure(item: Case, warmup: number, frames: number) {
   let cpuTotalMs = 0;
   try {
     for (let frame = 0; frame < warmup + frames; frame++) {
-      await nextFrame();
+      for (let tick = 0; tick < item.ticksPerFrame; tick++) await nextFrame();
       if (hidden || document.hidden) throw new Error("The tab was hidden; discard this run and retry in a visible tab");
       if (gl.isContextLost()) throw new Error("The WebGL context was lost");
       if (frame === warmup) gl.finish();
@@ -119,7 +125,7 @@ async function measure(item: Case, warmup: number, frames: number) {
     if (hidden || document.hidden) throw new Error("The tab was hidden; discard this run and retry in a visible tab");
     const debug = gl.getExtension("WEBGL_debug_renderer_info");
     return {
-      name: item.name, engine: item.engine,
+      name: item.name, engine: item.engine, ...item.dims(), ticksPerFrame: item.ticksPerFrame,
       cpu: summarize(cpuSamples), cpuTotalMs, cpuMeanMs: cpuTotalMs / frames, gpu: summarize(gpuSamples),
       gpuTimerSupported: timer.supported, gpuMissingFrames: frames - gpuSamples.length,
       gpuRenderer: debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) as string : gl.getParameter(gl.RENDERER) as string,
@@ -181,7 +187,7 @@ run.addEventListener("click", () => {
     }
     json = JSON.stringify({
       schema: 1, createdAt: new Date().toISOString(), userAgent: navigator.userAgent,
-      settings: { width: size.width, height: size.height, dpr: 1, lowPower, dtSec: DT, warmup, frames, seed: SEED, mesh: [48, 36], audio: "fixed synthetic stereo", legacyWorkerTransport: false, nativeAudioAnalysis: false, cpuMean: "sum of measured frame CPU times / measured frames", references: `${PRESET_PACK.name}@${PRESET_PACK.version}` },
+      settings: { width: size.width, height: size.height, dpr: 1, lowPower, nativeFrameDtSec: DT * NATIVE_TICKS, dtSec: DT, warmup, frames, seed: SEED, mesh: [48, 36], audio: "fixed synthetic stereo", legacyWorkerTransport: false, nativeAudioAnalysis: false, cpuMean: "sum of measured frame CPU times / measured frames", references: `${PRESET_PACK.name}@${PRESET_PACK.version}` },
       rows,
     }, null, 2);
     output.textContent = json;
