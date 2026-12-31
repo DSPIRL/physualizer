@@ -4,7 +4,7 @@ import { type EmitterDef, ParticleProgram, ParticleSystem } from "../particles";
 import { type Body, BodyBuilder, SIM_STEP_SEC, SimWorld } from "../sim";
 import { signedAngle } from "../sim/body";
 import type { TextLabelSpec } from "../text";
-import type { Outputs } from "./bindings";
+import { type Outputs, qualified } from "./bindings";
 import {
   type ChainElement,
   chainBodyPoints,
@@ -204,13 +204,13 @@ export class SceneSim {
       }
     }
     const id = element.id;
-    state.columns.set(`${id}.t`, state.t);
-    state.columns.set(`${id}.branch`, state.branch);
-    state.columns.set(`${id}.body`, state.bodyIndex);
-    state.columns.set(`${id}.pos`, state.pos);
-    state.columns.set(`${id}.vel`, state.vel);
-    state.columns.set(`${id}.bend`, state.bend);
-    if (element.pressure) state.columns.set(`${id}.flow`, state.flow);
+    state.columns.set(qualified(id, "t"), state.t);
+    state.columns.set(qualified(id, "branch"), state.branch);
+    state.columns.set(qualified(id, "body"), state.bodyIndex);
+    state.columns.set(qualified(id, "pos"), state.pos);
+    state.columns.set(qualified(id, "vel"), state.vel);
+    state.columns.set(qualified(id, "bend"), state.bend);
+    if (element.pressure) state.columns.set(qualified(id, "flow"), state.flow);
     this.chains.push(state);
   }
 
@@ -282,11 +282,11 @@ export class SceneSim {
   private stepChain(chain: ChainState, outputs: Outputs): RunResult | null {
     const { element, bodies, perBody } = chain;
     const id = element.id;
-    const [ax, ay] = outputs.vec2(`${id}.anchor`, [0, 0]);
-    const [wx, wy] = outputs.vec2(`${id}.wind`, [0, 0]);
-    const gravity = outputs.float(`${id}.gravity_scale`, element.gravity_scale ?? 1);
-    const damping = outputs.float(`${id}.damping`, element.damping ?? 1);
-    const shown = outputs.float(`${id}.alpha`, element.alpha ?? 1) > 0;
+    const [ax, ay] = outputs.vec2(qualified(id, "anchor"), [0, 0]);
+    const [wx, wy] = outputs.vec2(qualified(id, "wind"), [0, 0]);
+    const gravity = outputs.float(qualified(id, "gravity_scale"), element.gravity_scale ?? 1);
+    const damping = outputs.float(qualified(id, "damping"), element.damping ?? 1);
+    const shown = outputs.float(qualified(id, "alpha"), element.alpha ?? 1) > 0;
     for (const body of bodies) {
       body.asleep = !shown;
       for (let i = 0; i < body.pointCount; i++) {
@@ -316,11 +316,11 @@ export class SceneSim {
     }
     const result = program.runEach(id, total, chain.columns);
     if (!result.ok) return result;
-    const force = this.assigned(id, `${id}.force`);
-    const stiffness = this.assigned(id, `${id}.stiffness`);
-    const bendStiffness = this.assigned(id, `${id}.bend_stiffness`);
-    const air = element.pressure ? this.assigned(id, `${id}.air`) : undefined;
-    const pointAlpha = this.assigned(id, `${id}.alpha`);
+    const force = this.assigned(id, qualified(id, "force"));
+    const stiffness = this.assigned(id, qualified(id, "stiffness"));
+    const bendStiffness = this.assigned(id, qualified(id, "bend_stiffness"));
+    const air = element.pressure ? this.assigned(id, qualified(id, "air")) : undefined;
+    const pointAlpha = this.assigned(id, qualified(id, "alpha"));
     for (let b = 0; b < bodies.length; b++) {
       const body = bodies[b] as Body;
       const base = b * perBody;
@@ -339,9 +339,9 @@ export class SceneSim {
 
   private stepParticles(p: ParticleState, outputs: Outputs): RunResult | null {
     const id = p.element.id;
-    const [ox, oy] = outputs.vec2(`${id}.origin`, [0, 0]);
-    const rate = outputs.float(`${id}.rate`, 1);
-    const burst = Math.floor(outputs.float(`${id}.burst`, 0));
+    const [ox, oy] = outputs.vec2(qualified(id, "origin"), [0, 0]);
+    const rate = outputs.float(qualified(id, "rate"), 1);
+    const burst = Math.floor(outputs.float(qualified(id, "burst"), 0));
     p.system.emitters.forEach((emitter, i) => {
       const base = p.base[i] ?? {};
       const [bx, by] = base.position ?? [0, 0];
@@ -366,11 +366,11 @@ export class SceneSim {
     const alpha = this.world.alpha;
     const frameColour = element.color ?? [1, 1, 1];
     const frameAlpha = element.alpha ?? 1;
-    const glow = outputs.float(`${id}.glow`, element.glow ?? 0);
+    const glow = outputs.float(qualified(id, "glow"), element.glow ?? 0);
     const additive = element.additive ?? false;
-    const radius = this.assigned(id, `${id}.radius`);
-    const colour = this.assigned(id, `${id}.color`);
-    const pointAlpha = this.assigned(id, `${id}.alpha`);
+    const radius = this.assigned(id, qualified(id, "radius"));
+    const colour = this.assigned(id, qualified(id, "color"));
+    const pointAlpha = this.assigned(id, qualified(id, "alpha"));
     const styleAt = (k: number): ShapeStyle => {
       const c: Rgba = [
         colour?.[k * 3] ?? frameColour[0],
@@ -408,15 +408,15 @@ export class SceneSim {
       const id = element.id;
       const text = element.source === "literal" ? (element.text ?? "") : track[element.source];
       if (!text) continue;
-      const [x, y] = outputs.vec2(`${id}.pos`, [element.x ?? 0, element.y ?? 0]);
-      const colour = outputs.colour(`${id}.color`, element.color ?? [1, 1, 1]);
+      const [x, y] = outputs.vec2(qualified(id, "pos"), [element.x ?? 0, element.y ?? 0]);
+      const colour = outputs.colour(qualified(id, "color"), element.color ?? [1, 1, 1]);
       this.labels.push({
         text,
         x,
         y,
-        size: outputs.float(`${id}.size`, element.size ?? 0.08),
-        color: [colour[0], colour[1], colour[2], outputs.float(`${id}.alpha`, element.alpha ?? 1)],
-        rotation: outputs.float(`${id}.rotation`, element.rotation ?? 0),
+        size: outputs.float(qualified(id, "size"), element.size ?? 0.08),
+        color: [colour[0], colour[1], colour[2], outputs.float(qualified(id, "alpha"), element.alpha ?? 1)],
+        rotation: outputs.float(qualified(id, "rotation"), element.rotation ?? 0),
         ...(element.font ? { font: element.font } : {}),
         ...(element.align ? { align: element.align } : {}),
         ...(element.baseline ? { baseline: element.baseline } : {}),

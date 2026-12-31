@@ -6,7 +6,7 @@ import { normalizeSchema } from "./schema";
 import { DEFAULT_LIMITS, type Diagnostic, type Limits, type Schema } from "./types";
 
 export { Program } from "./program";
-export type { ElementColumns, ElementInfo, InputInfo, OutputInfo, ProgramOptions, ProgramStatus } from "./program";
+export type { ElementColumns, ElementInfo, InputHandle, InputInfo, OutputInfo, ProgramOptions, ProgramStatus } from "./program";
 export { SchemaError } from "./schema";
 export { DEFAULT_BUDGET, DEFAULT_LIMITS } from "./types";
 export type {

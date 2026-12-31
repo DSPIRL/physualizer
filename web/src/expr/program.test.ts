@@ -183,3 +183,26 @@ describe("diagnostics", () => {
     ]);
   });
 });
+
+describe("cached element plans", () => {
+  it("reads each call's own columns and falls back when a column is missing", () => {
+    const program = build("each seg {\n seg.y = seg.t * 10 + seg.p.x\n}", schema);
+    expect(program.runEach("seg", 2, { "seg.t": [1, 2], "seg.p": [5, 0, 6, 0] }).ok).toBe(true);
+    expect([...(program.elementOutput("seg", "seg.y") ?? [])]).toEqual([15, 26]);
+    expect(program.runEach("seg", 3, { "seg.p": [1, 0, 2, 0, 3, 0] }).ok).toBe(true);
+    expect([...(program.elementOutput("seg", "seg.y") ?? [])]).toEqual([1, 2, 3]);
+    expect(program.runEach("seg", 1).ok).toBe(true);
+    expect([...(program.elementOutput("seg", "seg.y") ?? [])]).toEqual([0]);
+    expect(program.elementOutput("seg", "seg.p2")).toHaveLength(2);
+  });
+
+  it("sets inputs through handles only for inputs the program uses", () => {
+    const program = build("frame { camera.zoom = 1 + audio.bass }", schema);
+    expect(program.inputHandle("time.dt")).toBeNull();
+    const handle = program.inputHandle("audio.bass");
+    expect(handle).not.toBeNull();
+    if (handle) expect(program.setInputAt(handle, 1.5)).toBe(true);
+    program.runFrame();
+    expect(program.output("camera.zoom")).toBe(2.5);
+  });
+});

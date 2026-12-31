@@ -1,5 +1,5 @@
 import { type AudioFeatures, BAND_COUNT, SCALAR_FEATURES } from "../analysis/features";
-import type { InputDecl, OutputDecl, Program, Schema, Value } from "../expr";
+import type { InputDecl, InputHandle, OutputDecl, Program, Schema, Value } from "../expr";
 import type { CameraState } from "../engine/camera";
 import { DEFAULT_FEEDBACK_PARAMS, type FeedbackParams } from "../engine/feedback";
 import { LIMITS } from "../engine/limits";
@@ -253,37 +253,68 @@ export function buildSchema(preset: Preset): Schema {
   return { inputs, outputs, elements };
 }
 
-export function writeInputs(program: Program, frame: FrameInputs, params: ReadonlyMap<string, Value>): void {
-  const set = (name: string, value: Value | ArrayLike<number>) => {
-    if (program.inputs.has(name)) program.setInput(name, value);
-  };
-  set("time.t", frame.timeSec);
-  set("time.dt", frame.dtSec);
-  set("time.frame", frame.frame);
-  set("screen.aspect", frame.aspect);
-  set("beat.pulse", frame.beatPulse);
-  set("beat.downbeat", frame.downbeat);
-  set("beat.source", frame.beatSource);
-  set("beat.count", frame.beatCount);
-  set("beat.tempo", frame.tempoBpm);
-  set("stream.state", STREAM_STATES[frame.streamState]);
-  set("track.duration", frame.trackDuration);
-  set("track.position", frame.trackPosition);
-  set("artwork.ready", frame.artworkReady ?? 0);
-  set("palette.primary", frame.palette.primary);
-  set("palette.secondary", frame.palette.secondary);
-  set("palette.background", frame.palette.background);
-  set("palette.foreground", frame.palette.foreground);
-  const { levels, bands } = frame.features;
-  for (const name of SCALAR_FEATURES) {
-    set(`audio.${name}`, levels[name].value);
-    set(`audio.${name}_fast`, levels[name].fast);
-    set(`audio.${name}_slow`, levels[name].slow);
+type FrameValue = (frame: FrameInputs) => Value | ArrayLike<number>;
+
+const FRAME_INPUTS: readonly (readonly [string, FrameValue])[] = [
+  ["time.t", (f) => f.timeSec],
+  ["time.dt", (f) => f.dtSec],
+  ["time.frame", (f) => f.frame],
+  ["screen.aspect", (f) => f.aspect],
+  ["beat.pulse", (f) => f.beatPulse],
+  ["beat.downbeat", (f) => f.downbeat],
+  ["beat.source", (f) => f.beatSource],
+  ["beat.count", (f) => f.beatCount],
+  ["beat.tempo", (f) => f.tempoBpm],
+  ["stream.state", (f) => STREAM_STATES[f.streamState]],
+  ["track.duration", (f) => f.trackDuration],
+  ["track.position", (f) => f.trackPosition],
+  ["artwork.ready", (f) => f.artworkReady ?? 0],
+  ["palette.primary", (f) => f.palette.primary],
+  ["palette.secondary", (f) => f.palette.secondary],
+  ["palette.background", (f) => f.palette.background],
+  ["palette.foreground", (f) => f.palette.foreground],
+  ...SCALAR_FEATURES.flatMap((name): (readonly [string, FrameValue])[] => [
+    [`audio.${name}`, (f) => f.features.levels[name].value],
+    [`audio.${name}_fast`, (f) => f.features.levels[name].fast],
+    [`audio.${name}_slow`, (f) => f.features.levels[name].slow],
+  ]),
+  ["audio.bands", (f) => f.features.bands.value],
+  ["audio.bands_fast", (f) => f.features.bands.fast],
+  ["audio.bands_slow", (f) => f.features.bands.slow],
+];
+
+interface BoundInputs {
+  readonly frame: readonly { readonly input: InputHandle; readonly read: FrameValue }[];
+  readonly params: Map<string, InputHandle | null>;
+}
+
+const boundInputs = new WeakMap<Program, BoundInputs>();
+
+function bindInputs(program: Program): BoundInputs {
+  let bound = boundInputs.get(program);
+  if (bound === undefined) {
+    const frame: { input: InputHandle; read: FrameValue }[] = [];
+    for (const [name, read] of FRAME_INPUTS) {
+      const input = program.inputHandle(name);
+      if (input) frame.push({ input, read });
+    }
+    bound = { frame, params: new Map() };
+    boundInputs.set(program, bound);
   }
-  set("audio.bands", bands.value);
-  set("audio.bands_fast", bands.fast);
-  set("audio.bands_slow", bands.slow);
-  for (const [id, value] of params) set(`params.${id}`, value);
+  return bound;
+}
+
+export function writeInputs(program: Program, frame: FrameInputs, params: ReadonlyMap<string, Value>): void {
+  const bound = bindInputs(program);
+  for (const { input, read } of bound.frame) program.setInputAt(input, read(frame));
+  for (const [id, value] of params) {
+    let input = bound.params.get(id);
+    if (input === undefined) {
+      input = program.inputHandle(`params.${id}`);
+      bound.params.set(id, input);
+    }
+    if (input) program.setInputAt(input, value);
+  }
 }
 
 export interface Outputs {
@@ -292,7 +323,18 @@ export interface Outputs {
   colour(name: string, fallback: Rgb): Rgb;
 }
 
+const outputReaders = new WeakMap<object, { readonly schema: Schema; readonly outputs: Outputs }>();
+
 export function readOutputs(program: Program | null, schema: Schema): Outputs {
+  const key = program ?? schema;
+  const cached = outputReaders.get(key);
+  if (cached && cached.schema === schema) return cached.outputs;
+  const outputs = createOutputs(program, schema);
+  outputReaders.set(key, { schema, outputs });
+  return outputs;
+}
+
+function createOutputs(program: Program | null, schema: Schema): Outputs {
   const declared = schema.outputs ?? {};
   const value = (name: string): Value | undefined => {
     const live = program?.output(name);
@@ -353,4 +395,20 @@ export function shaderQ(outputs: Outputs): Float32Array {
   const q = new Float32Array(Q_COUNT);
   for (let i = 0; i < Q_COUNT; i++) q[i] = outputs.float(`shader.q${i + 1}`, 0);
   return q;
+}
+
+const qualifiedNames = new Map<string, Map<string, string>>();
+
+export function qualified(kind: string, name: string): string {
+  let names = qualifiedNames.get(kind);
+  if (names === undefined) {
+    names = new Map();
+    qualifiedNames.set(kind, names);
+  }
+  let full = names.get(name);
+  if (full === undefined) {
+    full = `${kind}.${name}`;
+    names.set(name, full);
+  }
+  return full;
 }

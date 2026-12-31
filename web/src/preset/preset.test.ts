@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BAND_COUNT, silentFeatures, SPECTRUM_BINS, WAVEFORM_POINTS } from "../analysis/features";
-import { DEFAULT_PALETTE } from "./bindings";
+import { build } from "../expr/testing";
+import { DEFAULT_PALETTE, qualified, readOutputs, writeInputs } from "./bindings";
 import { BUNDLED } from "./bundled";
 import { type Preset, parsePresetText, presetCapabilities, validatePreset } from "./format";
 import { migrate } from "./migrate";
@@ -212,4 +213,29 @@ describe("bundled presets", () => {
       expect(BAND_COUNT).toBe(8);
     });
   }
+});
+
+describe("input and output bindings", () => {
+  it("binds inputs per program and picks up params when they first appear", () => {
+    const program = build("frame { camera.zoom = 1 + params.gain + time.t }", {
+      inputs: { "time.t": "float", "params.gain": "float" },
+      outputs: { "camera.zoom": { type: "float", default: 1 } },
+    });
+    const other = build("frame { camera.zoom = 2 + time.t }", { inputs: { "time.t": "float" }, outputs: { "camera.zoom": { type: "float", default: 1 } } });
+    const frame = { ...context(0.5), features: silentFeatures() };
+    writeInputs(program, frame, new Map());
+    writeInputs(other, frame, new Map([["gain", 9]]));
+    program.runFrame();
+    other.runFrame();
+    expect(program.output("camera.zoom")).toBe(1.5);
+    expect(other.output("camera.zoom")).toBe(2.5);
+    writeInputs(program, frame, new Map([["gain", 2]]));
+    program.runFrame();
+    expect(program.output("camera.zoom")).toBe(3.5);
+    const declared = {};
+    expect(readOutputs(program, declared)).toBe(readOutputs(program, declared));
+    expect(readOutputs(program, declared).float("camera.zoom", 0)).toBe(3.5);
+    expect(qualified("flies", "pos")).toBe("flies.pos");
+    expect(qualified("flies", "pos")).toBe(qualified("flies", "pos"));
+  });
 });

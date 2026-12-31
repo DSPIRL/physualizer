@@ -40,11 +40,27 @@ export type ElementColumns = Readonly<Record<string, ArrayLike<number>>> | Reado
 
 export type ProgramStatus = "fresh" | "ready" | "disabled";
 
+export type InputHandle = InputPlan;
+
+interface ColumnPlan<P> {
+  readonly plan: P;
+  readonly n: number;
+  readonly column: Float64Array;
+}
+
 interface ElementStore {
   readonly plan: EachPlan;
   readonly state: Float64Array[];
   readonly outputs: Map<string, Float64Array>;
   readonly fresh: Uint8Array;
+  readonly inputPlans: readonly { readonly input: InputPlan; readonly n: number }[];
+  readonly inputColumns: (ArrayLike<number> | undefined)[];
+  readonly outputPlans: readonly ColumnPlan<EachPlan["outputs"][number]>[];
+  readonly statePlans: readonly ColumnPlan<StatePlan>[];
+  readonly outputWidths: ReadonlyMap<string, number>;
+  readonly stateIndex: ReadonlyMap<string, number>;
+  readonly elementState: Value[];
+  readonly elementOutputs: Value[];
   count: number;
 }
 
@@ -160,6 +176,14 @@ export class Program {
   setInput(name: string, value: Value | ArrayLike<number>): boolean {
     const input = this.inputSlots.get(name);
     if (input === undefined) return false;
+    return this.setInputAt(input, value);
+  }
+
+  inputHandle(name: string): InputHandle | null {
+    return this.inputs.has(name) ? (this.inputSlots.get(name) ?? null) : null;
+  }
+
+  setInputAt(input: InputHandle, value: Value | ArrayLike<number>): boolean {
     const fallback = input.default;
     if (input.length > 0) {
       if (typeof value === "number") return false;
@@ -267,11 +291,24 @@ export class Program {
     if (existing !== undefined) return existing;
     const plan = this.plan.each.get(kind);
     if (plan === undefined) throw new Error(`unknown element kind '${kind}'`);
+    const state = plan.states.map((s) => new Float64Array(plan.maxCount * componentCount(s.type)));
+    const outputs = new Map(plan.outputs.map((o) => [o.name, new Float64Array(plan.maxCount * componentCount(o.type))]));
+    const inputPlans = plan.inputs
+      .filter((i) => i.slot !== plan.indexSlot && i.slot !== plan.countSlot)
+      .map((input) => ({ input, n: componentCount(input.type) }));
     const store: ElementStore = {
       plan,
-      state: plan.states.map((s) => new Float64Array(plan.maxCount * componentCount(s.type))),
-      outputs: new Map(plan.outputs.map((o) => [o.name, new Float64Array(plan.maxCount * componentCount(o.type))])),
+      state,
+      outputs,
       fresh: new Uint8Array(plan.maxCount).fill(1),
+      inputPlans,
+      inputColumns: new Array<ArrayLike<number> | undefined>(inputPlans.length).fill(undefined),
+      outputPlans: plan.outputs.map((o) => ({ plan: o, n: componentCount(o.type), column: outputs.get(o.name) as Float64Array })),
+      statePlans: plan.states.map((s, i) => ({ plan: s, n: componentCount(s.type), column: state[i] as Float64Array })),
+      outputWidths: new Map(plan.outputs.map((o) => [o.name, componentCount(o.type)])),
+      stateIndex: new Map(plan.states.map((s, i) => [s.name, i])),
+      elementState: new Array<Value>(plan.states.length).fill(0),
+      elementOutputs: new Array<Value>(plan.outputs.length).fill(0),
       count: 0,
     };
     this.stores.set(kind, store);
@@ -289,29 +326,18 @@ export class Program {
     const rt = this.rt;
     const before = this.eachLeft;
     rt.work = before;
-    const inputs = plan.inputs
-      .filter((i) => i.slot !== plan.indexSlot && i.slot !== plan.countSlot)
-      .map((input) => ({ input, n: componentCount(input.type), column: readColumn(columns, input.name) }));
-    const outputPlans = plan.outputs.map((o) => ({
-      plan: o,
-      n: componentCount(o.type),
-      column: store.outputs.get(o.name) as Float64Array,
-    }));
-    const statePlans = plan.states.map((s, i) => ({
-      plan: s,
-      n: componentCount(s.type),
-      column: store.state[i] as Float64Array,
-    }));
-    const elementState = new Array<Value>(plan.states.length).fill(0);
-    const outputs = new Array<Value>(plan.outputs.length).fill(0);
+    const { inputPlans, inputColumns, outputPlans, statePlans, elementState } = store;
+    const outputs = store.elementOutputs;
+    for (let i = 0; i < inputPlans.length; i++) inputColumns[i] = readColumn(columns, (inputPlans[i] as { input: InputPlan }).input.name);
     rt.elementState = elementState;
     rt.outputs = outputs;
     rt.inputs[plan.countSlot] = n;
     try {
       for (let index = 0; index < n; index++) {
         rt.inputs[plan.indexSlot] = index;
-        for (const { input, n: c, column } of inputs) {
-          rt.inputs[input.slot] = this.elementInput(input, column, index, c);
+        for (let i = 0; i < inputPlans.length; i++) {
+          const { input, n: c } = inputPlans[i] as { input: InputPlan; n: number };
+          rt.inputs[input.slot] = this.elementInput(input, inputColumns[i], index, c);
         }
         if (store.fresh[index] === 1) {
           this.initStates(plan.states, elementState);
@@ -325,9 +351,11 @@ export class Program {
         for (const { plan: o, n: c, column } of outputPlans) pack(column, index * c, outputs[o.slot] ?? 0);
       }
     } catch (error) {
+      inputColumns.fill(undefined);
       this.eachLeft = 0;
       return this.fail("each", error);
     }
+    inputColumns.fill(undefined);
     this.eachLeft = rt.work;
     return { ok: true, work: before - rt.work };
   }
@@ -348,8 +376,7 @@ export class Program {
     const store = this.store(kind);
     const column = store.outputs.get(name);
     if (column === undefined) return undefined;
-    const output = store.plan.outputs.find((o) => o.name === name);
-    return column.subarray(0, store.count * componentCount(output?.type ?? "float"));
+    return column.subarray(0, store.count * (store.outputWidths.get(name) ?? 1));
   }
 
   elementCount(kind: string): number {
@@ -358,7 +385,7 @@ export class Program {
 
   elementState(kind: string, name: string, index: number): Value | undefined {
     const store = this.store(kind);
-    const i = store.plan.states.findIndex((s) => s.name === name);
+    const i = store.stateIndex.get(name) ?? -1;
     const plan = store.plan.states[i];
     const column = store.state[i];
     if (plan === undefined || column === undefined || index < 0 || index >= store.count || store.fresh[index] === 1) {

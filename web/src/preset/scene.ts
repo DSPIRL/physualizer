@@ -1,19 +1,19 @@
 import type { Program } from "../expr";
 import { drawSpectrumBars, drawWave } from "../engine/lines";
 import type { Rgba, ShapeBatch, ShapeStyle } from "../engine/shapes";
-import type { Outputs } from "./bindings";
+import { type Outputs, qualified } from "./bindings";
 import type { SceneElement, ShapesElement } from "./format";
 import type { SceneSim } from "./simulation";
 
 const rgba = (rgb: readonly [number, number, number], alpha: number): Rgba => [rgb[0], rgb[1], rgb[2], alpha];
 
 function column(program: Program | null, kind: string, name: string): Float64Array | undefined {
-  return program?.elementOutput(kind, `${kind}.${name}`);
+  return program?.elementOutput(kind, qualified(kind, name));
 }
 
 function drawShapes(batch: ShapeBatch, element: ShapesElement, outputs: Outputs, program: Program | null): void {
   const id = element.id;
-  const active = Math.max(0, Math.min(element.count, Math.round(outputs.float(`${id}.active`, element.count))));
+  const active = Math.max(0, Math.min(element.count, Math.round(outputs.float(qualified(id, "active"), element.count))));
   const pos = column(program, id, "pos");
   const end = column(program, id, "end");
   const radius = column(program, id, "radius");
@@ -64,19 +64,19 @@ export function drawScene(
   for (const element of elements) {
     const id = element.id;
     const style = {
-      color: rgba(outputs.colour(`${id}.color`, element.color ?? [1, 1, 1]), outputs.float(`${id}.alpha`, element.alpha ?? 1)),
-      glow: outputs.float(`${id}.glow`, element.glow ?? 0),
+      color: rgba(outputs.colour(qualified(id, "color"), element.color ?? [1, 1, 1]), outputs.float(qualified(id, "alpha"), element.alpha ?? 1)),
+      glow: outputs.float(qualified(id, "glow"), element.glow ?? 0),
       additive: element.additive ?? false,
     };
     switch (element.type) {
       case "wave": {
-        const [x, y] = outputs.vec2(`${id}.pos`, [element.x ?? 0, element.y ?? 0]);
-        const [x0, x1] = outputs.vec2(`${id}.span`, [element.x0 ?? -1, element.x1 ?? 1]);
+        const [x, y] = outputs.vec2(qualified(id, "pos"), [element.x ?? 0, element.y ?? 0]);
+        const [x0, x1] = outputs.vec2(qualified(id, "span"), [element.x0 ?? -1, element.x1 ?? 1]);
         const common = {
           points: element.points ?? 128,
           channel: element.channel ?? 0,
-          amplitude: outputs.float(`${id}.amplitude`, element.amplitude ?? 0.2),
-          radius: outputs.float(`${id}.thickness`, element.thickness ?? 0.004),
+          amplitude: outputs.float(qualified(id, "amplitude"), element.amplitude ?? 0.2),
+          radius: outputs.float(qualified(id, "thickness"), element.thickness ?? 0.004),
           style,
         };
         if ((element.mode ?? "ring") === "ring") {
@@ -85,20 +85,20 @@ export function drawScene(
             mode: "ring",
             x,
             y,
-            ringRadius: outputs.float(`${id}.ring_radius`, element.ring_radius ?? 0.4),
-            rotation: outputs.float(`${id}.rotation`, element.rotation ?? 0),
+            ringRadius: outputs.float(qualified(id, "ring_radius"), element.ring_radius ?? 0.4),
+            rotation: outputs.float(qualified(id, "rotation"), element.rotation ?? 0),
           });
         } else drawWave(batch, waveform, { ...common, mode: "line", x0, x1, y });
         break;
       }
       case "spectrum": {
-        const [x0, x1] = outputs.vec2(`${id}.span`, [element.x0 ?? -1, element.x1 ?? 1]);
+        const [x0, x1] = outputs.vec2(qualified(id, "span"), [element.x0 ?? -1, element.x1 ?? 1]);
         drawSpectrumBars(batch, spectrum, {
           bars: element.bars ?? 32,
           x0,
           x1,
-          y: outputs.float(`${id}.y`, element.y ?? -0.95),
-          height: outputs.float(`${id}.height`, element.height ?? 0.3),
+          y: outputs.float(qualified(id, "y"), element.y ?? -0.95),
+          height: outputs.float(qualified(id, "height"), element.height ?? 0.3),
           gap: element.gap ?? 0.25,
           corner: element.corner ?? 0,
           style: (_, level) => ({ ...style, color: rgba([style.color[0], style.color[1], style.color[2]], style.color[3] * (0.35 + 0.65 * level)) }),
