@@ -11,7 +11,7 @@
   </head>
   <body>
     <h1>Flash limiter acceptance</h1>
-    <p>Development only. Runs the FlashLimiter on synthetic frame sequences at every supported canvas size and counts flashes in the limited output for each group of flashing areas. The threshold is a quarter of a 10° field, scaled from 341 × 256 px on a 1024 × 768 screen to the canvas. Single flashes at the threshold and many small flashes whose combined area in one field reaches it, in sync and inverting, must stay at or below 3 flashes per second in every one-second window; steady images must pass through unchanged. Smaller isolated flashes are recorded but not judged.</p>
+    <p>Development only. Runs each flash limiter on synthetic frame sequences at every supported canvas size and counts general and red flashes per sampled pixel of the limited output in every one-second window. Pixels with more than 3 flashes in a window are added up inside every field-sized window; the threshold is a quarter of a 10° field, scaled from 341 × 256 px on a 1024 × 768 screen to the canvas. Single flashes, many small flashes in sync, inverting or out of phase, red flashes, dropped frames and bursts at 30 and 60 fps must keep that area at or below the threshold; steady images and a 2 Hz beat pulse must pass through unchanged. Moving objects and smaller isolated flashes are recorded but not judged. Add ?limiters=v1 or ?limiters=v2 to run one limiter.</p>
     <button id="run">Run</button>
     <pre id="status">Loading…</pre>
     <pre id="summary"></pre>

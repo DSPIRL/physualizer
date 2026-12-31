@@ -31,7 +31,7 @@ try {
   });
   const send = (method, params = {}) => new Promise((resolve) => { const n = ++id; waiting.set(n, resolve); ws.send(JSON.stringify({ id: n, method, params })); });
   const read = async (expression) => (await send("Runtime.evaluate", { expression, returnByValue: true })).result?.result?.value;
-  await send("Page.navigate", { url: `http://127.0.0.1:${address.port}/bench/flash.html` });
+  await send("Page.navigate", { url: `http://127.0.0.1:${address.port}/bench/flash.html${process.env.FLASH_QUERY ? `?${process.env.FLASH_QUERY}` : ""}` });
   for (let i = 0; i < 150 && (await read("document.querySelector('#status')?.textContent")) !== "Ready."; i++) await sleep(200);
   await read("document.querySelector('#run').click()");
   let status = "";
@@ -45,7 +45,7 @@ try {
   if (process.env.FLASH_OUTPUT) writeFileSync(process.env.FLASH_OUTPUT, `${JSON.stringify(rows, null, 2)}\n`);
   for (const row of rows) {
     const verdict = row.passed === null ? "info" : row.passed ? "pass" : "FAIL";
-    process.stdout.write(`${verdict.padEnd(5)} ${row.size.padEnd(10)} ${row.scenario.padEnd(70)} x${String(row.coverage).padEnd(5)} in ${String(row.inputFlashesPerSec).padStart(2)}/s out ${String(row.outputFlashesPerSec).padStart(2)}/s diff ${row.maxDifference}\n`);
+    process.stdout.write(`${verdict.padEnd(5)} ${row.limiter.padEnd(3)} ${row.size.padEnd(10)} ${row.scenario.padEnd(80)} x${String(row.coverage).padEnd(5)} area in ${String(row.inputArea).padEnd(5)} out ${String(row.outputArea).padEnd(5)} diff ${row.maxDifference}\n`);
   }
   process.stdout.write(`${status}\n`);
   code = status.startsWith("Finished: 0 failed") ? 0 : 1;
