@@ -43,6 +43,7 @@ import { type DialogHandle, modalOpen, openDialog } from "./ui/dialog";
 import { Activity, controlsVisible, helpPanel, Hud } from "./ui/hud";
 import { type Action, actionForKey, attachSwipe, attachWake, isStageTarget, isTypingTarget } from "./ui/input";
 import { choosePlayer, playerHint, storePlayerHint } from "./ui/player";
+import { PlayerChooser } from "./ui/players";
 import { eligibleEntries, initialSafeMode, safeEligible, storedSafeMode, storeSafeMode } from "./ui/safety";
 import { feedStatus, type StatusMessage, StatusBoard, StatusView } from "./ui/status";
 import { BeatHistory, clampOffset, TapPanel } from "./ui/tapsync";
@@ -312,6 +313,8 @@ async function main(): Promise<void> {
   let streamedBefore = false;
   let serverStatus: string | null = null;
   let player: { readonly id: string; readonly name: string } | null = null;
+  let physualizer: PhysualizerFeed | null = null;
+  let syncPlayers = (): void => undefined;
   let generation = 0;
   worker.onmessage = (event: MessageEvent<AnalysisResult>) => {
     const result = event.data;
@@ -469,10 +472,18 @@ async function main(): Promise<void> {
           onPlayer: (id, name) => {
             if (feed === client) player = { id, name };
           },
+          onPlayerGone: () => {
+            if (feed !== client || !flags.enabled("player_picker") || requested.player === context.player) return;
+            player = null;
+            void client.request("player/select", { player_id: null }).catch(() => undefined);
+            board.notice({ id: "player_gone" }, performance.now(), 6_000);
+            void panel?.players?.refresh();
+          },
           onStreamReset: resetStream,
           onState: (state, detail) => {
             if (feed !== client) return;
             onState(state, detail);
+            syncPlayers();
             if (state === "connecting" || state === "stopped") synced = false;
             else if (store && !synced && (state === "streaming" || state === "waiting")) {
               synced = true;
@@ -495,6 +506,7 @@ async function main(): Promise<void> {
       store = flags.enabled("preset_store") ? new PresetApi(client) : null;
       client.report(capabilityReport(gl, environment));
       feed = client;
+      physualizer = client;
       client.start();
       return;
     }
@@ -530,13 +542,14 @@ async function main(): Promise<void> {
   const activity = new Activity();
   const presetFlash = chrome ? new PresetFlash() : null;
   if (presetFlash) document.body.append(presetFlash.element);
-  type PanelKind = "help" | "sync" | "import" | "customize" | "browser";
+  type PanelKind = "help" | "sync" | "import" | "customize" | "browser" | "players";
   let panel: {
     readonly element: HTMLElement;
     readonly kind: PanelKind;
     readonly tap?: TapPanel;
     readonly browser?: PresetBrowser;
     readonly customizer?: CustomizerPanel;
+    readonly players?: PlayerChooser;
     readonly dialog: DialogHandle;
   } | null = null;
   const desktopQuery = window.matchMedia?.("(pointer: fine) and (min-width: 1024px)") ?? null;
@@ -574,6 +587,7 @@ async function main(): Promise<void> {
     if (!current) return;
     panel = null;
     if (current.customizer) sessionParams.keep(current.customizer.entryId, current.customizer.values, current.customizer.changed);
+    current.players?.dispose();
     activity.wake(performance.now());
     current.dialog.close();
   };
@@ -581,7 +595,11 @@ async function main(): Promise<void> {
     panel?.tap?.cancel();
     releasePanel();
   };
-  const showPanel = (element: HTMLElement, kind: PanelKind, extra: { tap?: TapPanel; customizer?: CustomizerPanel; browser?: PresetBrowser } = {}) => {
+  const showPanel = (
+    element: HTMLElement,
+    kind: PanelKind,
+    extra: { tap?: TapPanel; customizer?: CustomizerPanel; browser?: PresetBrowser; players?: PlayerChooser } = {},
+  ) => {
     onboarding?.dismiss();
     const scrim = kind === "help" || kind === "import";
     panel = { element, kind, ...extra, dialog: openDialog(overlay, element, { onDismiss: closePanel, onClosed: () => flushControls(), scrim }) };
@@ -615,6 +633,38 @@ async function main(): Promise<void> {
         flushControls();
       })
       .catch(() => undefined);
+  };
+  const pickPlayer = async (next: string | null) => {
+    const client = physualizer;
+    if (!client || feed !== client) throw new Error(t.t("status.stopped"));
+    await client.selectPlayer(next);
+    if (context.player) {
+      requested = next ? { player: next, source: "url" } : { player: null, source: "auto" };
+    } else {
+      requested = choosePlayer(null, next);
+      storePlayerHint(storage, next);
+      if (store && displayLoaded) {
+        await saveDisplay({ player_id: next });
+        pinnedPlayer = next;
+      }
+    }
+    flushControls();
+  };
+  const openPlayers = () => {
+    if (panel?.kind === "players") return closePanel();
+    if (!physualizer?.supportsPlayers) return;
+    closePanel();
+    const chooser: PlayerChooser = new PlayerChooser({
+      t,
+      locked: !!context.player,
+      current: () => requested.player,
+      list: () => (physualizer ? physualizer.listPlayers() : Promise.reject(new Error(t.t("status.stopped")))),
+      onChoose: pickPlayer,
+      onClose: () => {
+        if (panel?.players === chooser) closePanel();
+      },
+    });
+    showPanel(chooser.element, "players", { players: chooser });
   };
   const openSync = () => {
     if (!store || !displayLoaded) return;
@@ -808,6 +858,17 @@ async function main(): Promise<void> {
   };
   const controlsHud = chrome ? new Hud(t, available, run, () => flushControls()) : null;
   if (controlsHud) controls.append(controlsHud.element);
+  const playersButton = controlsHud && flags.enabled("player_picker") ? controlsHud.addButton("volume", "hud.choose_player", openPlayers) : null;
+  if (playersButton) {
+    playersButton.hidden = true;
+    playersButton.setAttribute("aria-haspopup", "dialog");
+  }
+  syncPlayers = () => {
+    const offered = !!physualizer && feed === physualizer && physualizer.supportsPlayers;
+    if (playersButton) playersButton.hidden = !offered;
+    if (!offered && panel?.kind === "players") closePanel();
+  };
+  syncPlayers();
   if (controlsHud && legacyAudio) {
     controlsHud.addButton("upload", "hud.import_milkdrop", () => {
       if (panel?.kind === "import") return closePanel();

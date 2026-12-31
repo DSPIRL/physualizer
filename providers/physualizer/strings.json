@@ -237,7 +237,8 @@
       "action_retry": "Retry",
       "preset_imported": "Imported “{0}”",
       "preset_imported_hidden": "Imported “{0}”. It stays hidden while Safe Mode is on.",
-      "preset_deleted": "Deleted “{0}”"
+      "preset_deleted": "Deleted “{0}”",
+      "player_gone": "The chosen player is not available, so this display follows playback for now."
     },
     "detail": {
       "idle": "Nothing is playing",
@@ -294,7 +295,8 @@
       "tools": "Tools",
       "display": "Display",
       "browse": "Choose a preset",
-      "customized": "Changed for this session"
+      "customized": "Changed for this session",
+      "choose_player": "Choose the player"
     },
     "help": {
       "title": "Keyboard shortcuts",
@@ -686,6 +688,19 @@
       "browse": "Browse presets with ← and → or a swipe, or open the picker from the preset name.",
       "help": "Press ? to see all controls.",
       "dismiss": "Got it"
+    },
+    "players": {
+      "title": "Player",
+      "follow": "Follow playback",
+      "follow_detail": "Default: shows whichever player is playing",
+      "playing": "Playing now",
+      "missing": "Not available",
+      "loading": "Loading players…",
+      "switching": "Switching…",
+      "failed": "Could not load the players: {0}",
+      "choose_failed": "Could not switch the player: {0}",
+      "locked": "This display's address picks the player, so a choice here lasts until the page reloads.",
+      "close": "Close"
     }
   }
 }

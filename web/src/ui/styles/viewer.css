@@ -1075,6 +1075,81 @@ body:has(.onboarding) #ambient {
   color: var(--err);
 }
 
+.players-list {
+  display: grid;
+  gap: var(--sp-1);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.players-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 2.75rem;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  color: var(--ink-primary);
+  cursor: pointer;
+}
+
+.players-row:hover {
+  background: var(--surface-hover);
+}
+
+.players-row:has(input:checked) {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.players-row input {
+  flex: none;
+  margin: 0;
+}
+
+.players-body {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+
+.players-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.players-detail {
+  color: var(--ink-secondary);
+  font-size: var(--text-xs);
+}
+
+.players-detail:empty {
+  display: none;
+}
+
+.players-row.playing .players-detail {
+  color: var(--ok);
+}
+
+.players-row.missing .players-detail {
+  color: var(--warn);
+}
+
+.players-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ok);
+  box-shadow: 0 0 0 3px var(--ok-soft);
+}
+
+.panel .players-message:empty {
+  display: none;
+}
+
 @media (max-width: 760px), (max-height: 520px) {
   .preset-browser {
     overflow-y: auto;

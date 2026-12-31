@@ -48,6 +48,7 @@ export const STATUS = {
   preset_imported: { key: "status.preset_imported", level: "info" },
   preset_imported_hidden: { key: "status.preset_imported_hidden", level: "warning" },
   preset_deleted: { key: "status.preset_deleted", level: "info" },
+  player_gone: { key: "status.player_gone", level: "warning" },
 } as const satisfies Record<string, StatusEntry>;
 
 export type StatusId = keyof typeof STATUS;
