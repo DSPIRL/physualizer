@@ -22,6 +22,7 @@ export interface StageRenderer {
   resize(cssWidth: number, cssHeight: number, devicePixelRatio: number): void;
   render(input: FrameInput, destination: RenderTarget | null): void;
   setArtwork?(image: TexImageSource | null): void;
+  setFlashLimited?(enabled: boolean): void;
   dispose(): void;
 }
 
@@ -87,6 +88,8 @@ export class Stage {
   setFlashLimit(enabled: boolean): void {
     if (enabled === this.limitFlashes) return;
     this.limitFlashes = enabled;
+    this.current?.renderer.setFlashLimited?.(enabled);
+    this.incoming?.renderer.setFlashLimited?.(enabled);
     if (!enabled) {
       this.limiter?.dispose();
       this.limiter = null;
@@ -137,6 +140,7 @@ export class Stage {
       renderer.dispose();
       return false;
     }
+    renderer.setFlashLimited?.(this.limitFlashes);
     renderer.setScale(this.scale);
     renderer.resize(...this.size);
     if (this.artwork) renderer.setArtwork?.(this.artwork);

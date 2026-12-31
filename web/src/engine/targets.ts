@@ -1,4 +1,5 @@
 import { LOW_POWER } from "./limits";
+import type { LayerConfig } from "./renderer";
 
 export interface RenderTarget {
   readonly framebuffer: WebGLFramebuffer;
@@ -71,4 +72,25 @@ export function lowPowerCanvasSize(cssWidth: number, cssHeight: number): [number
   const [width, height] = canvasSize(cssWidth, cssHeight, LOW_POWER.pixelRatio, LOW_POWER.pixelRatio);
   const scale = Math.min(LOW_POWER.canvasScale, LOW_POWER.maxCanvasEdge / Math.max(width, height));
   return [Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale))];
+}
+
+export interface TargetPlan {
+  readonly frames: 0 | 1 | 2;
+  readonly background: boolean;
+}
+
+export function targetPlan(layers: Pick<LayerConfig, "background" | "feedback">, direct: boolean): TargetPlan {
+  if (layers.feedback) return { frames: 2, background: Boolean(layers.background) };
+  return { frames: direct ? 0 : 1, background: false };
+}
+
+export interface BypassConditions {
+  readonly lowPower: boolean;
+  readonly post?: string | undefined;
+  readonly scale: number;
+  readonly flashLimited: boolean;
+}
+
+export function bypassesPost(conditions: BypassConditions): boolean {
+  return conditions.lowPower && !conditions.post && conditions.scale === 1 && !conditions.flashLimited;
 }

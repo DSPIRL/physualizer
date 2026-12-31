@@ -25,6 +25,7 @@ import { pixelsPerUnit, type TextLabelSpec, TextRenderer } from "../text";
 const TEXT_TEXTURE_UNIT = 4;
 import {
   blitTarget,
+  bypassesPost,
   canvasSize,
   chooseTargetFormat,
   createTarget,
@@ -33,6 +34,8 @@ import {
   lowPowerCanvasSize,
   type RenderTarget,
   type TargetFormat,
+  type TargetPlan,
+  targetPlan,
 } from "./targets";
 
 export interface LayerConfig {
@@ -77,6 +80,8 @@ export interface RendererStats {
   readonly internal: readonly [number, number];
   readonly floatTargets: boolean;
   readonly shapes: number;
+  readonly targets?: number;
+  readonly direct?: boolean;
 }
 
 class Pass {
@@ -193,12 +198,16 @@ export class Renderer {
   private readonly spectrogramTexture: WebGLTexture;
   private readonly spectrogram = new SpectrogramClock();
   private readonly artworkTexture: WebGLTexture;
+  private readonly blankTexture: WebGLTexture;
   private artworkReady = false;
   private readonly buffers: WebGLBuffer[] = [];
   private readonly maxPixelRatio: number;
   private readonly lowPower: boolean;
-  private targets: [RenderTarget, RenderTarget] | null = null;
+  private frames: RenderTarget[] = [];
   private backgroundTarget: RenderTarget | null = null;
+  private allocated = false;
+  private plan: TargetPlan = { frames: 0, background: false };
+  private flashLimited = false;
   private current = 0;
   private canvasDims: [number, number] = [1, 1];
   private internalDims: [number, number] = [1, 1];
@@ -255,6 +264,9 @@ export class Renderer {
     this.spectrogramTexture = gl.createTexture();
     configureTexture(gl, this.spectrogramTexture, SPECTRUM_BINS, SPECTROGRAM_ROWS);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+    this.blankTexture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.blankTexture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
     this.artworkTexture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.artworkTexture);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
@@ -291,7 +303,13 @@ export class Renderer {
       internal: this.internalDims,
       floatTargets: this.format.float,
       shapes: this.lastShapes,
+      targets: this.frames.length + (this.backgroundTarget ? 1 : 0),
+      direct: this.direct,
     };
+  }
+
+  get direct(): boolean {
+    return bypassesPost({ lowPower: this.lowPower, post: this.config.post, scale: this.scale, flashLimited: this.flashLimited });
   }
 
   get canvasSize(): readonly [number, number] {
@@ -307,7 +325,16 @@ export class Renderer {
     this.disposePrograms(this.programs);
     this.programs = next;
     this.config = config;
-    this.clearTargets();
+    if (!this.allocated) return;
+    const plan = targetPlan(config, this.direct);
+    if (plan.frames !== this.plan.frames || plan.background !== this.plan.background) this.allocate();
+    else this.clearTargets();
+  }
+
+  setFlashLimited(enabled: boolean): void {
+    if (enabled === this.flashLimited) return;
+    this.flashLimited = enabled;
+    if (this.allocated) this.allocate();
   }
 
   setScale(scale: number): void {
@@ -325,7 +352,7 @@ export class Renderer {
       canvas.width = width;
       canvas.height = height;
     }
-    if (width !== this.canvasDims[0] || height !== this.canvasDims[1] || !this.targets) {
+    if (width !== this.canvasDims[0] || height !== this.canvasDims[1] || !this.allocated) {
       this.canvasDims = [width, height];
       this.allocate();
     }
@@ -333,17 +360,18 @@ export class Renderer {
 
   render(input: FrameInput, destination: RenderTarget | null = null): void {
     const { gl, programs } = this;
-    if (!this.targets) return;
+    if (!this.allocated) return;
     const [width, height] = this.internalDims;
-    const target = this.targets[this.current];
-    const previous = this.targets[1 - this.current];
-    if (!target || !previous) return;
+    const direct = this.direct;
+    const target = this.frames[this.current] ?? null;
+    const previous = this.frames.length === 2 ? (this.frames[1 - this.current] ?? null) : null;
+    if (!target && !direct) return;
 
     gl.disable(gl.BLEND);
     gl.disable(gl.DEPTH_TEST);
     this.uploadAudio(input);
 
-    if (programs.feedback) {
+    if (programs.feedback && target && previous) {
       if (programs.background && this.backgroundTarget) {
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.backgroundTarget.framebuffer);
         gl.viewport(0, 0, width, height);
@@ -352,7 +380,7 @@ export class Renderer {
       gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
       gl.viewport(0, 0, width, height);
       this.drawFeedback(programs.feedback, input, previous, width, height);
-    } else {
+    } else if (target) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
       gl.viewport(0, 0, width, height);
       if (programs.background) {
@@ -361,18 +389,35 @@ export class Renderer {
         gl.clearColor(0, 0, 0, 1);
         gl.clear(gl.COLOR_BUFFER_BIT);
       }
+    } else {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, destination?.framebuffer ?? null);
+      gl.viewport(0, 0, width, height);
+      gl.clearColor(0, 0, 0, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.colorMask(true, true, true, false);
+      if (programs.background) this.fullscreen(programs.background, input, width, height);
     }
 
     if (this.config.scene !== false) this.drawScene(input, width, height);
 
-    gl.bindFramebuffer(gl.FRAMEBUFFER, destination?.framebuffer ?? null);
-    gl.viewport(0, 0, this.canvasDims[0], this.canvasDims[1]);
-    gl.activeTexture(gl.TEXTURE0 + TEXTURE_UNITS.primary);
-    gl.bindTexture(gl.TEXTURE_2D, target.texture);
-    gl.useProgram(programs.post.program);
-    programs.post.int("u_scene", TEXTURE_UNITS.primary);
-    this.fullscreen(programs.post, input, this.canvasDims[0], this.canvasDims[1]);
-    this.current = 1 - this.current;
+    if (!target) {
+      gl.colorMask(true, true, true, true);
+    } else if (direct) {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.framebuffer);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, destination?.framebuffer ?? null);
+      gl.blitFramebuffer(0, 0, width, height, 0, 0, this.canvasDims[0], this.canvasDims[1], gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+    } else {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, destination?.framebuffer ?? null);
+      gl.viewport(0, 0, this.canvasDims[0], this.canvasDims[1]);
+      gl.activeTexture(gl.TEXTURE0 + TEXTURE_UNITS.primary);
+      gl.bindTexture(gl.TEXTURE_2D, target.texture);
+      gl.useProgram(programs.post.program);
+      programs.post.int("u_scene", TEXTURE_UNITS.primary);
+      this.fullscreen(programs.post, input, this.canvasDims[0], this.canvasDims[1]);
+    }
+    if (this.frames.length === 2) this.current = 1 - this.current;
   }
 
   dispose(): void {
@@ -389,6 +434,7 @@ export class Renderer {
     gl.deleteTexture(this.spectrumTexture);
     gl.deleteTexture(this.spectrogramTexture);
     gl.deleteTexture(this.artworkTexture);
+    gl.deleteTexture(this.blankTexture);
     this.releaseTargets();
   }
 
@@ -403,25 +449,27 @@ export class Renderer {
   private allocate(): void {
     const { gl } = this;
     const [width, height] = internalSize(this.canvasDims[0], this.canvasDims[1], this.scale);
-    if (this.targets && width === this.internalDims[0] && height === this.internalDims[1]) return;
-    const next: [RenderTarget, RenderTarget] = [
-      createTarget(gl, width, height, this.format),
-      createTarget(gl, width, height, this.format),
-    ];
-    if (this.targets) {
-      const previous = this.targets[1 - this.current];
+    const plan = targetPlan(this.config, this.direct);
+    const sameSize = this.allocated && width === this.internalDims[0] && height === this.internalDims[1];
+    if (sameSize && plan.frames === this.plan.frames && plan.background === this.plan.background) return;
+    const next = Array.from({ length: plan.frames }, () => createTarget(gl, width, height, this.format));
+    if (plan.frames === 2 && this.frames.length === 2) {
+      const previous = this.frames[1 - this.current];
       const fresh = next[1 - this.current];
       if (previous && fresh) blitTarget(gl, previous, fresh);
     }
     this.releaseTargets();
-    this.targets = next;
-    this.backgroundTarget = createTarget(gl, width, height, this.format);
+    this.frames = next;
+    this.backgroundTarget = plan.background ? createTarget(gl, width, height, this.format) : null;
+    if (plan.frames < 2) this.current = 0;
+    this.plan = plan;
     this.internalDims = [width, height];
+    this.allocated = true;
   }
 
   private clearTargets(): void {
     const { gl } = this;
-    for (const target of [...(this.targets ?? []), this.backgroundTarget]) {
+    for (const target of [...this.frames, this.backgroundTarget]) {
       if (!target) continue;
       gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
       gl.viewport(0, 0, target.width, target.height);
@@ -432,10 +480,11 @@ export class Renderer {
   }
 
   private releaseTargets(): void {
-    for (const target of this.targets ?? []) deleteTarget(this.gl, target);
+    for (const target of this.frames) deleteTarget(this.gl, target);
     deleteTarget(this.gl, this.backgroundTarget);
-    this.targets = null;
+    this.frames = [];
     this.backgroundTarget = null;
+    this.allocated = false;
   }
 
   private uploadAudio(input: FrameInput): void {
@@ -522,11 +571,9 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE0 + TEXTURE_UNITS.primary);
     gl.bindTexture(gl.TEXTURE_2D, previous.texture);
     pass.int("u_prev", TEXTURE_UNITS.primary);
-    if (this.backgroundTarget) {
-      gl.activeTexture(gl.TEXTURE0 + TEXTURE_UNITS.background);
-      gl.bindTexture(gl.TEXTURE_2D, this.backgroundTarget.texture);
-      pass.int("u_background", TEXTURE_UNITS.background);
-    }
+    gl.activeTexture(gl.TEXTURE0 + TEXTURE_UNITS.background);
+    gl.bindTexture(gl.TEXTURE_2D, this.backgroundTarget?.texture ?? this.blankTexture);
+    pass.int("u_background", TEXTURE_UNITS.background);
     gl.bindVertexArray(this.gridVao);
     if (input.feedbackOffsets && input.feedbackOffsets.length === this.gridVertexCount * 2) {
       gl.bindBuffer(gl.ARRAY_BUFFER, this.gridOffsets);
