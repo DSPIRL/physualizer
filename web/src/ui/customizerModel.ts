@@ -108,6 +108,22 @@ export class ParamModel {
     return next;
   }
 
+  modified(id: string): boolean {
+    const found = this.controls.find((c) => c.id === id);
+    return !!found && !sameValue(this.current[id], found.default);
+  }
+
+  load(values: ParamValues): void {
+    this.current = Object.fromEntries(this.controls.map((c) => [c.id, c.id in values ? sanitizeValue(c, values[c.id]) : c.default]));
+  }
+
+  resetOne(id: string): ParamValue | null {
+    const found = this.controls.find((c) => c.id === id);
+    if (!found) return null;
+    this.current = { ...this.current, [id]: found.default };
+    return found.default;
+  }
+
   reset(): void {
     this.current = defaultValues(this.controls);
   }

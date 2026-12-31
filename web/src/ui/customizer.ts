@@ -3,14 +3,23 @@ import type { ParamValues } from "../preset/bindings";
 import type { Preset, Rgb } from "../preset/format";
 import type { PresetEntry } from "../preset/runtime";
 import { copyName, type ParamControl, ParamModel, rgbToHex, savedCopy } from "./customizerModel";
+import { icon } from "./icons";
 
 export interface CustomizerOptions {
   readonly t: Translator;
   readonly entry: PresetEntry;
+  readonly initial?: ParamValues;
   readonly canSave: () => boolean;
   readonly onChange: (values: ParamValues) => void;
   readonly onSave: (preset: Preset) => Promise<void>;
   readonly onClose: () => void;
+}
+
+interface Row {
+  readonly element: HTMLElement;
+  readonly show: (value: ParamValues[string]) => void;
+  readonly reset: HTMLButtonElement;
+  readonly changed: HTMLElement;
 }
 
 let nextId = 0;
@@ -19,46 +28,53 @@ export class CustomizerPanel {
   readonly element: HTMLElement;
   readonly entryId: string;
   private readonly model: ParamModel;
-  private readonly inputs = new Map<string, (value: ParamValues[string]) => void>();
+  private readonly opening: ParamValues;
+  private readonly rows = new Map<string, Row>();
   private readonly message: HTMLElement;
+  private readonly resetAll: HTMLButtonElement;
 
   constructor(private readonly options: CustomizerOptions) {
     const { t, entry } = options;
     this.entryId = entry.id;
     this.model = new ParamModel(entry.preset);
+    this.model.load(options.initial ?? {});
+    this.opening = this.model.values;
     const panel = document.createElement("section");
-    panel.className = "panel customizer-panel";
+    panel.className = "drawer drawer-right customizer-panel";
     panel.setAttribute("role", "dialog");
     panel.setAttribute("aria-label", t.t("customizer.title", entry.preset.meta.name));
     panel.addEventListener("pointerdown", (event) => event.stopPropagation());
+    const header = document.createElement("header");
+    header.className = "drawer-header";
     const heading = document.createElement("h2");
     heading.textContent = t.t("customizer.title", entry.preset.meta.name);
-    panel.append(heading);
+    header.append(heading);
+    const body = document.createElement("div");
+    body.className = "drawer-body";
     if (this.model.controls.length === 0) {
       const empty = document.createElement("p");
       empty.textContent = t.t("customizer.no_params");
-      panel.append(empty);
+      body.append(empty);
     } else {
       const list = document.createElement("div");
       list.className = "params";
       for (const control of this.model.controls) list.append(this.row(control));
-      panel.append(list);
+      body.append(list);
     }
+    const copy = document.createElement("div");
+    copy.className = "customizer-copy";
+    const nameId = `customizer-name-${++nextId}`;
     const nameLabel = document.createElement("label");
-    nameLabel.className = "param";
-    const nameText = document.createElement("span");
-    nameText.textContent = t.t("customizer.name");
+    nameLabel.htmlFor = nameId;
+    nameLabel.textContent = t.t("customizer.name");
     const name = document.createElement("input");
     name.type = "text";
+    name.id = nameId;
     name.maxLength = 120;
     name.value = copyName(entry.preset.meta.name, (n) => t.t("customizer.copy_name", n));
-    nameLabel.append(nameText, name);
     this.message = document.createElement("p");
     this.message.className = "customizer-message";
     this.message.setAttribute("role", "status");
-    const buttons = document.createElement("div");
-    buttons.className = "row";
-    const reset = this.button(t.t("customizer.reset"), () => this.reset());
     const save = this.button(t.t("customizer.save_as"), () => {
       const chosen = name.value.trim();
       if (!chosen) {
@@ -79,20 +95,40 @@ export class CustomizerPanel {
           save.disabled = !options.canSave();
         });
     });
-    save.classList.add("primary");
-    const close = this.button(t.t("customizer.close"), () => options.onClose());
-    buttons.append(reset, save, close);
     if (!options.canSave()) {
       save.disabled = true;
       this.message.textContent = t.t("customizer.no_store");
     }
-    panel.append(nameLabel, buttons, this.message);
+    const saveRow = document.createElement("div");
+    saveRow.className = "row";
+    saveRow.append(name, save);
+    copy.append(nameLabel, saveRow, this.message);
+    body.append(copy);
+    const footer = document.createElement("footer");
+    footer.className = "drawer-footer";
+    this.resetAll = this.button(t.t("customizer.reset"), () => this.reset());
+    const cancel = this.button(t.t("customizer.cancel"), () => this.cancel());
+    const done = this.button(t.t("customizer.done"), () => options.onClose());
+    done.classList.add("primary");
+    footer.append(this.resetAll, cancel, done);
+    panel.append(header, body, footer);
     this.element = panel;
+    this.mark();
     queueMicrotask(() => (panel.querySelector("input, select") as HTMLElement | null)?.focus());
   }
 
   get values(): ParamValues {
     return this.model.values;
+  }
+
+  get changed(): boolean {
+    return this.model.changed;
+  }
+
+  cancel(): void {
+    this.model.load(this.opening);
+    this.options.onChange(this.opening);
+    this.options.onClose();
   }
 
   private button(text: string, onClick: () => void): HTMLButtonElement {
@@ -106,93 +142,129 @@ export class CustomizerPanel {
     return button;
   }
 
+  private mark(): void {
+    for (const control of this.model.controls) {
+      const row = this.rows.get(control.id);
+      if (!row) continue;
+      const modified = this.model.modified(control.id);
+      row.element.classList.toggle("modified", modified);
+      row.reset.hidden = !modified;
+      row.changed.hidden = !modified;
+    }
+    this.resetAll.disabled = !this.model.changed;
+  }
+
   private reset(): void {
     this.model.reset();
-    for (const control of this.model.controls) this.inputs.get(control.id)?.(control.default);
+    for (const control of this.model.controls) this.rows.get(control.id)?.show(control.default);
     this.options.onChange(this.model.values);
+    this.mark();
+  }
+
+  private resetOne(id: string): void {
+    const value = this.model.resetOne(id);
+    if (value === null) return;
+    this.rows.get(id)?.show(value);
+    this.options.onChange(this.model.values);
+    this.mark();
   }
 
   private update(id: string, value: unknown): void {
     const applied = this.model.set(id, value);
     if (applied === null) return;
-    this.inputs.get(id)?.(applied);
+    this.rows.get(id)?.show(applied);
     this.options.onChange(this.model.values);
+    this.mark();
   }
 
   private row(control: ParamControl): HTMLElement {
-    const row = document.createElement("label");
+    const { t } = this.options;
+    const row = document.createElement("div");
     row.className = `param param-${control.type}`;
     const id = `param-${++nextId}`;
-    row.htmlFor = id;
-    const label = document.createElement("span");
+    const label = document.createElement("label");
+    label.htmlFor = id;
+    label.className = "param-label";
     label.textContent = control.label;
-    row.append(label);
+    const changed = document.createElement("span");
+    changed.className = "visually-hidden";
+    changed.textContent = t.t("customizer.changed");
+    label.append(" ", changed);
+    const reset = document.createElement("button");
+    reset.type = "button";
+    reset.className = "icon-button param-reset";
+    reset.title = t.t("customizer.reset_one", control.label);
+    reset.setAttribute("aria-label", t.t("customizer.reset_one", control.label));
+    reset.append(icon("refresh", { size: 16 }));
+    reset.addEventListener("click", (event) => {
+      event.stopPropagation();
+      this.resetOne(control.id);
+    });
+    let input: HTMLElement;
+    let show: (value: ParamValues[string]) => void;
+    let output: HTMLOutputElement | null = null;
     switch (control.type) {
       case "number": {
-        const input = document.createElement("input");
-        input.type = "range";
-        input.id = id;
-        input.min = String(control.min);
-        input.max = String(control.max);
-        input.step = String(control.step);
-        const output = document.createElement("output");
-        output.htmlFor.add(id);
-        const show = (value: ParamValues[string]) => {
-          input.value = String(value);
-          output.textContent = String(value);
+        const range = document.createElement("input");
+        range.type = "range";
+        range.min = String(control.min);
+        range.max = String(control.max);
+        range.step = String(control.step);
+        const value = document.createElement("output");
+        value.setAttribute("for", id);
+        output = value;
+        show = (v) => {
+          range.value = String(v);
+          value.textContent = String(v);
         };
-        show(control.default);
-        input.addEventListener("input", () => this.update(control.id, Number(input.value)));
-        this.inputs.set(control.id, show);
-        row.append(input, output);
+        range.addEventListener("input", () => this.update(control.id, Number(range.value)));
+        input = range;
         break;
       }
       case "colour": {
-        const input = document.createElement("input");
-        input.type = "color";
-        input.id = id;
-        const show = (value: ParamValues[string]) => {
-          if (Array.isArray(value)) input.value = rgbToHex(value as Rgb);
+        const colour = document.createElement("input");
+        colour.type = "color";
+        show = (v) => {
+          if (Array.isArray(v)) colour.value = rgbToHex(v as Rgb);
         };
-        show(control.default);
-        input.addEventListener("input", () => this.update(control.id, input.value));
-        this.inputs.set(control.id, show);
-        row.append(input);
+        colour.addEventListener("input", () => this.update(control.id, colour.value));
+        input = colour;
         break;
       }
       case "boolean": {
-        const input = document.createElement("input");
-        input.type = "checkbox";
-        input.id = id;
-        input.setAttribute("role", "switch");
-        const show = (value: ParamValues[string]) => {
-          input.checked = value === true;
+        const toggle = document.createElement("input");
+        toggle.type = "checkbox";
+        toggle.setAttribute("role", "switch");
+        show = (v) => {
+          toggle.checked = v === true;
         };
-        show(control.default);
-        input.addEventListener("change", () => this.update(control.id, input.checked));
-        this.inputs.set(control.id, show);
-        row.append(input);
+        toggle.addEventListener("change", () => this.update(control.id, toggle.checked));
+        input = toggle;
         break;
       }
       case "choice": {
         const select = document.createElement("select");
-        select.id = id;
         for (const option of control.options) {
           const element = document.createElement("option");
           element.value = option;
           element.textContent = option;
           select.append(element);
         }
-        const show = (value: ParamValues[string]) => {
-          if (typeof value === "string") select.value = value;
+        show = (v) => {
+          if (typeof v === "string") select.value = v;
         };
-        show(control.default);
         select.addEventListener("change", () => this.update(control.id, select.value));
-        this.inputs.set(control.id, show);
-        row.append(select);
+        input = select;
         break;
       }
     }
+    input.id = id;
+    input.className = "param-input";
+    show(this.model.get(control.id) ?? control.default);
+    row.append(label, input);
+    if (output) row.append(output);
+    row.append(reset);
+    this.rows.set(control.id, { element: row, show, reset, changed });
     return row;
   }
 }

@@ -16,6 +16,7 @@ const state: HudState = {
   pinned: false,
   offsetMs: 0,
   fullscreen: false,
+  customized: false,
 };
 
 const key = (target: EventTarget, name: string, shiftKey = false) => {

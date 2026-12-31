@@ -5,6 +5,11 @@ export const MAX_TAPS = 16;
 export const MAX_OFFSET_MS = 5_000;
 export const MAX_PAIR_US = 400_000;
 export const MAX_SPREAD_MS = 80;
+export const NUDGES_MS = [-50, -10, 0, 10, 50] as const;
+
+export function tapProgress(taps: number): number {
+  return Math.max(0, Math.min(MIN_TAPS, Math.floor(taps)));
+}
 
 export type TapResult = { readonly ok: true; readonly offsetMs: number; readonly taps: number } | { readonly ok: false; readonly reason: "few_taps" | "no_beats" | "uncertain" };
 
@@ -72,6 +77,7 @@ export class TapPanel {
   private readonly original: number;
   private readonly message: HTMLElement;
   private readonly value: HTMLElement;
+  private readonly dots: HTMLElement;
 
   constructor(private readonly options: TapPanelOptions) {
     const { t } = options;
@@ -87,21 +93,31 @@ export class TapPanel {
     const hint = document.createElement("p");
     hint.textContent = t.t("sync.hint", MIN_TAPS);
     const tap = this.button(t.t("sync.tap"), () => this.tap(), "tap");
+    this.dots = document.createElement("div");
+    this.dots.className = "tap-dots";
+    this.dots.setAttribute("aria-hidden", "true");
+    for (let i = 0; i < MIN_TAPS; i++) this.dots.append(document.createElement("span"));
     this.message = document.createElement("p");
     this.message.setAttribute("aria-live", "polite");
     this.value = document.createElement("p");
     this.value.className = "sync-value";
     const nudge = document.createElement("div");
-    nudge.className = "row";
-    nudge.append(
-      this.button(t.t("sync.earlier"), () => this.preview(this.pending - 10)),
-      this.button(t.t("sync.reset"), () => this.preview(0)),
-      this.button(t.t("sync.later"), () => this.preview(this.pending + 10)),
-    );
+    nudge.className = "sync-nudges";
+    nudge.setAttribute("role", "group");
+    for (const step of NUDGES_MS) {
+      const button = this.button(step === 0 ? "0" : step < 0 ? `\u2212${-step}` : `+${step}`, () => this.preview(step === 0 ? 0 : this.pending + step));
+      const label = step === 0 ? t.t("sync.reset") : step < 0 ? t.t("sync.nudge_earlier", -step) : t.t("sync.nudge_later", step);
+      button.title = label;
+      button.setAttribute("aria-label", label);
+      nudge.append(button);
+    }
     const actions = document.createElement("div");
-    actions.className = "row";
-    actions.append(this.button(t.t("sync.save"), () => void this.save(), "primary"), this.button(t.t("sync.cancel"), () => this.cancel()));
-    panel.append(heading, hint, tap, this.message, this.value, nudge, actions);
+    actions.className = "sync-buttons";
+    actions.append(this.button(t.t("sync.cancel"), () => this.cancel()), this.button(t.t("sync.save"), () => void this.save(), "primary"));
+    const footer = document.createElement("div");
+    footer.className = "sync-actions";
+    footer.append(nudge, actions);
+    panel.append(heading, hint, tap, this.dots, this.message, this.value, footer);
     this.element = panel;
     this.render();
     queueMicrotask(() => panel.focus());
@@ -112,6 +128,7 @@ export class TapPanel {
     if (now === null) return;
     this.taps = [...this.taps.slice(-(MAX_TAPS - 1)), now];
     const result = tapOffset(this.taps, this.options.beats());
+    this.progress(result.ok);
     const { t } = this.options;
     if (result.ok) {
       this.preview(result.offsetMs);
@@ -120,6 +137,7 @@ export class TapPanel {
     else if (result.reason === "uncertain" && this.taps.length >= MIN_TAPS * 2) {
       this.message.textContent = t.t("sync.uncertain");
       this.taps = [];
+      this.progress(false);
     } else this.message.textContent = t.t("sync.taps", this.taps.length);
   }
 
@@ -146,6 +164,12 @@ export class TapPanel {
   private close(): void {
     this.element.remove();
     this.options.onClose();
+  }
+
+  private progress(done: boolean): void {
+    const filled = tapProgress(this.taps.length);
+    this.dots.classList.toggle("done", done);
+    [...this.dots.children].forEach((dot, i) => dot.classList.toggle("on", done || i < filled));
   }
 
   private render(): void {

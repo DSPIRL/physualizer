@@ -24,7 +24,7 @@ import { physualizerFeedUrl } from "./feed/url";
 import { adoptServerFlags, parseFlagParam, resolveFlags, storedServerFlags } from "./flags";
 import { createTranslator } from "./i18n";
 import { importPanel, LegacyAudio, legacyFactory } from "./legacy";
-import { DEFAULT_PALETTE, type PaletteColours, type StreamState } from "./preset/bindings";
+import { DEFAULT_PALETTE, type PaletteColours, type ParamValues, type StreamState } from "./preset/bindings";
 import { BUNDLED, DEFAULT_PRESET_ID } from "./preset/bundled";
 import { ENGINE_CAPABILITIES } from "./preset/format";
 import type { TrackText } from "./preset/simulation";
@@ -227,9 +227,10 @@ async function main(): Promise<void> {
   const eligible = () => eligibleEntries(library.entries, safe).filter((e) => legacyAudio !== null || !e.preset.milkdrop);
   const ids = () => eligible().map((e) => e.id);
   const allowed = (entry: PresetEntry | undefined): boolean => !!entry && (!safe || safeEligible(entry));
+  const sessionParams = new Map<string, ParamValues>();
   const select = (id: string | null, crossfade = true) => {
     const entry = library.find(id);
-    if (!entry || !allowed(entry) || !stage.activate(entry, undefined, crossfade)) return;
+    if (!entry || !allowed(entry) || !stage.activate(entry, sessionParams.get(entry.id), crossfade)) return;
     policy.switched();
     remember(entry.id);
   };
@@ -532,7 +533,10 @@ async function main(): Promise<void> {
     const current = panel;
     if (!current) return;
     panel = null;
-    if (current.customizer && stage.activeEntry?.id === current.customizer.entryId) stage.setParams({});
+    if (current.customizer) {
+      if (current.customizer.changed) sessionParams.set(current.customizer.entryId, current.customizer.values);
+      else sessionParams.delete(current.customizer.entryId);
+    }
     activity.wake(performance.now());
     current.dialog.close();
   };
@@ -601,6 +605,7 @@ async function main(): Promise<void> {
     const customizer: CustomizerPanel = new CustomizerPanel({
       t,
       entry,
+      initial: sessionParams.get(entry.id) ?? {},
       canSave: () => store !== null && displayLoaded,
       onChange: (values) => {
         if (stage.activeEntry?.id === entry.id) stage.setParams(values);
@@ -827,6 +832,7 @@ async function main(): Promise<void> {
       pinned: store && displayLoaded && !context.player ? pinnedPlayer !== null : null,
       offsetMs: store && displayLoaded ? syncOffsetMs : null,
       fullscreen: !!document.fullscreenElement,
+      customized: !!entry && sessionParams.has(entry.id),
     });
   };
   flushControls = () => updateControls(performance.now());

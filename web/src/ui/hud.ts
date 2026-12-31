@@ -43,6 +43,7 @@ export interface HudState {
   readonly pinned: boolean | null;
   readonly offsetMs: number | null;
   readonly fullscreen: boolean;
+  readonly customized: boolean;
 }
 
 export function sameHudState(a: HudState | null, b: HudState): boolean {
@@ -271,6 +272,12 @@ export class Hud {
     this.set("player", "pin", state.pinned ? "hud.follow_player" : "hud.pin_player", state.pinned === null, state.pinned ?? false);
     this.set("sync", "clock", "hud.sync", state.offsetMs === null);
     this.set("fullscreen", state.fullscreen ? "exitFullscreen" : "fullscreen", state.fullscreen ? "hud.exit_fullscreen" : "hud.fullscreen");
+    const customize = this.buttons.get("customize");
+    if (customize) {
+      customize.classList.toggle("has-changes", state.customized);
+      if (state.customized) customize.setAttribute("aria-description", t.t("hud.customized"));
+      else customize.removeAttribute("aria-description");
+    }
   }
 
   private engage(change: { hovered?: boolean; focused?: boolean }): void {

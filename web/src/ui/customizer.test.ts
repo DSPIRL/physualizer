@@ -167,3 +167,19 @@ describe("save as", () => {
     expect(usesOnlyBundledShaders({ ...copy, preset }, bundled)).toBe(false);
   });
 });
+
+describe("session values", () => {
+  it("loads saved values, marks modified controls and resets one at a time", () => {
+    const model = new ParamModel(preset);
+    model.load({ size: 0.8, mode: "z", unknown: 1 });
+    expect(model.get("size")).toBe(0.8);
+    expect(model.get("mode")).toBe("b");
+    expect(model.modified("size")).toBe(true);
+    expect(model.modified("mode")).toBe(false);
+    expect(model.modified("nope")).toBe(false);
+    expect(model.changed).toBe(true);
+    expect(model.resetOne("size")).toBe(0.5);
+    expect(model.resetOne("nope")).toBeNull();
+    expect(model.changed).toBe(false);
+  });
+});

@@ -256,7 +256,8 @@
       "transport": "Transport",
       "tools": "Tools",
       "display": "Display",
-      "browse": "Choose a preset"
+      "browse": "Choose a preset",
+      "customized": "Changed for this session"
     },
     "help": {
       "title": "Keyboard shortcuts",
@@ -288,9 +289,9 @@
       "save": "Save",
       "reset": "Reset to 0",
       "cancel": "Cancel",
-      "earlier": "−10 ms",
-      "later": "+10 ms",
-      "saved": "Sync offset saved: {0} ms"
+      "saved": "Sync offset saved: {0} ms",
+      "nudge_earlier": "{0} ms earlier",
+      "nudge_later": "{0} ms later"
     },
     "legacy": {
       "title": "Import a MilkDrop preset",
@@ -322,11 +323,14 @@
       "copy_name": "{0} (custom)",
       "save_as": "Save as new preset",
       "saving": "Saving…",
-      "reset": "Reset",
-      "close": "Close",
+      "reset": "Reset all",
       "no_store": "Saving needs the preset store on the Music Assistant server.",
       "name_required": "Give the copy a name.",
-      "save_failed": "Could not save: {0}. Nothing was changed."
+      "save_failed": "Could not save: {0}. Nothing was changed.",
+      "cancel": "Cancel",
+      "done": "Done",
+      "changed": "(changed)",
+      "reset_one": "Reset {0}"
     },
     "studio": {
       "title": "Physualizer Studio",
