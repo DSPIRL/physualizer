@@ -171,6 +171,18 @@ function compilePrograms(gl: WebGL2RenderingContext, config: LayerConfig): Progr
   }
 }
 
+export interface AudioSamplers {
+  readonly waveform: boolean;
+  readonly spectrum: boolean;
+  readonly spectrogram: boolean;
+}
+
+function audioSamplers(programs: Programs): AudioSamplers {
+  const passes = [programs.background, programs.feedback, programs.post].filter((pass): pass is Pass => pass !== null);
+  const uses = (name: string) => passes.some((pass) => pass.location(name) !== null);
+  return { waveform: uses("u_waveform"), spectrum: uses("u_spectrum"), spectrogram: uses("u_spectrogram") };
+}
+
 function configureTexture(gl: WebGL2RenderingContext, texture: WebGLTexture, width: number, height: number): void {
   gl.bindTexture(gl.TEXTURE_2D, texture);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, width, height, 0, gl.RED, gl.FLOAT, new Float32Array(width * height));
@@ -197,6 +209,9 @@ export class Renderer {
   private readonly spectrumTexture: WebGLTexture;
   private readonly spectrogramTexture: WebGLTexture;
   private readonly spectrogram = new SpectrogramClock();
+  private readonly spectrogramRows = new Float32Array(SPECTRUM_BINS * SPECTROGRAM_ROWS);
+  private spectrogramStale = false;
+  private samplers: AudioSamplers;
   private readonly artworkTexture: WebGLTexture;
   private readonly blankTexture: WebGLTexture;
   private artworkReady = false;
@@ -224,6 +239,7 @@ export class Renderer {
     this.lowPower = options.lowPower ?? false;
     this.format = chooseTargetFormat(gl, this.lowPower);
     this.programs = compilePrograms(gl, config);
+    this.samplers = audioSamplers(this.programs);
     this.config = config;
     try {
       this.scene = new Pass(gl, createProgram(gl, SCENE_VERTEX, SCENE_FRAGMENT));
@@ -330,6 +346,7 @@ export class Renderer {
     const next = compilePrograms(this.gl, config);
     this.disposePrograms(this.programs);
     this.programs = next;
+    this.samplers = audioSamplers(next);
     this.config = config;
     if (!this.allocated) return;
     const plan = targetPlan(config, this.presentation === "direct");
@@ -496,25 +513,47 @@ export class Renderer {
     this.allocated = false;
   }
 
+  get audioSamplers(): AudioSamplers {
+    return this.samplers;
+  }
+
   private uploadAudio(input: FrameInput): void {
-    const { gl } = this;
-    gl.activeTexture(gl.TEXTURE0 + TEXTURE_UNITS.waveform);
-    gl.bindTexture(gl.TEXTURE_2D, this.waveformTexture);
-    if (input.waveform.length >= WAVEFORM_POINTS * 2) {
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, WAVEFORM_POINTS, 2, gl.RED, gl.FLOAT, input.waveform, 0);
+    const { gl, samplers } = this;
+    if (samplers.waveform) {
+      gl.activeTexture(gl.TEXTURE0 + TEXTURE_UNITS.waveform);
+      gl.bindTexture(gl.TEXTURE_2D, this.waveformTexture);
+      if (input.waveform.length >= WAVEFORM_POINTS * 2) {
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, WAVEFORM_POINTS, 2, gl.RED, gl.FLOAT, input.waveform, 0);
+      }
     }
-    gl.activeTexture(gl.TEXTURE0 + TEXTURE_UNITS.spectrum);
-    gl.bindTexture(gl.TEXTURE_2D, this.spectrumTexture);
-    if (input.spectrum.length >= SPECTRUM_BINS) {
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, SPECTRUM_BINS, 1, gl.RED, gl.FLOAT, input.spectrum, 0);
+    if (samplers.spectrum) {
+      gl.activeTexture(gl.TEXTURE0 + TEXTURE_UNITS.spectrum);
+      gl.bindTexture(gl.TEXTURE_2D, this.spectrumTexture);
+      if (input.spectrum.length >= SPECTRUM_BINS) {
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, SPECTRUM_BINS, 1, gl.RED, gl.FLOAT, input.spectrum, 0);
+      }
+    }
+    const rows = this.spectrogram.advance(input.timeSec);
+    const spectrum = input.spectrum.length >= SPECTRUM_BINS ? input.spectrum : null;
+    if (!samplers.spectrogram) {
+      if (spectrum) {
+        for (let i = 0; i < rows; i++) this.spectrogramRows.set(spectrum.subarray(0, SPECTRUM_BINS), this.spectrogram.next() * SPECTRUM_BINS);
+        if (rows > 0) this.spectrogramStale = true;
+      }
+      return;
     }
     gl.activeTexture(gl.TEXTURE0 + TEXTURE_UNITS.spectrogram);
     gl.bindTexture(gl.TEXTURE_2D, this.spectrogramTexture);
-    const rows = this.spectrogram.advance(input.timeSec);
-    if (input.spectrum.length >= SPECTRUM_BINS) {
+    if (spectrum) {
       for (let i = 0; i < rows; i++) {
-        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, this.spectrogram.next(), SPECTRUM_BINS, 1, gl.RED, gl.FLOAT, input.spectrum, 0);
+        const row = this.spectrogram.next();
+        this.spectrogramRows.set(spectrum.subarray(0, SPECTRUM_BINS), row * SPECTRUM_BINS);
+        if (!this.spectrogramStale) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, row, SPECTRUM_BINS, 1, gl.RED, gl.FLOAT, spectrum, 0);
       }
+    }
+    if (this.spectrogramStale) {
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, SPECTRUM_BINS, SPECTROGRAM_ROWS, gl.RED, gl.FLOAT, this.spectrogramRows, 0);
+      this.spectrogramStale = false;
     }
   }
 

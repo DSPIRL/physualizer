@@ -4,6 +4,7 @@ import { IDENTITY_CAMERA } from "./camera";
 import { DEFAULT_FEEDBACK_PARAMS } from "./feedback";
 import { type FrameInput, type LayerConfig, Renderer } from "./renderer";
 import { TEXTURE_UNITS } from "./shaders";
+import { SPECTROGRAM_ROWS } from "./spectrogram";
 import { ShapeBatch } from "./shapes";
 import { presentation, targetPlan } from "./targets";
 
@@ -13,7 +14,7 @@ interface Call {
   result?: unknown;
 }
 
-function recordingGl(float = true) {
+function recordingGl(float = true, unused: Set<string> = new Set()) {
   const calls: Call[] = [];
   const throwing = new Set<string>();
   const canvas = { width: 0, height: 0 };
@@ -30,12 +31,12 @@ function recordingGl(float = true) {
         if (prop === "getExtension") return float && args[0] === "EXT_color_buffer_float" ? {} : null;
         if (prop.startsWith("create")) return (call.result = { id: ++id, kind: prop });
         if (prop === "getShaderParameter" || prop === "getProgramParameter") return true;
-        if (prop === "getUniformLocation") return { name: args[1] };
+        if (prop === "getUniformLocation") return unused.has(args[1] as string) ? null : { name: args[1] };
         return null;
       };
     },
   }) as unknown as WebGL2RenderingContext;
-  return { gl, calls, throwing };
+  return { gl, calls, throwing, unused };
 }
 
 const SHADER = "void main() { fragColor = vec4(1.0); }";
@@ -235,5 +236,76 @@ describe("Renderer targets", () => {
     const bound = calls.slice(at).find((c) => c.name === "bindTexture")?.args[1];
     expect(bound === blank).toBe(expected === "blank");
     expect(bound).toBeDefined();
+  });
+});
+
+describe("audio texture uploads", () => {
+  const AUDIO = ["u_waveform", "u_spectrum", "u_spectrogram"];
+
+  function audioRenderer(unused: string[]) {
+    const { gl, calls, unused: set } = recordingGl(true, new Set(unused));
+    const r = new Renderer(gl, layers.background, {});
+    r.resize(320, 180, 1);
+    return { r, calls, set };
+  }
+
+  function frameAt(t: number, value: number): FrameInput {
+    return { ...input(), timeSec: t, waveform: new Float32Array(WAVEFORM_POINTS * 2).fill(value), spectrum: new Float32Array(SPECTRUM_BINS).fill(value) };
+  }
+
+  const uploads = (calls: Call[]) => calls.filter((c) => c.name === "texSubImage2D");
+
+  it("skips every audio upload when no pass samples audio", () => {
+    const { r, calls } = audioRenderer(AUDIO);
+    expect(r.audioSamplers).toEqual({ waveform: false, spectrum: false, spectrogram: false });
+    calls.length = 0;
+    for (let f = 0; f < 10; f++) r.render(frameAt(f / 10, f));
+    expect(uploads(calls)).toHaveLength(0);
+  });
+
+  it("uploads only the textures a pass samples", () => {
+    const { r, calls } = audioRenderer(["u_waveform", "u_spectrogram"]);
+    calls.length = 0;
+    r.render(frameAt(0, 1));
+    expect(uploads(calls).map((c) => [c.args[4], c.args[5]])).toEqual([[SPECTRUM_BINS, 1]]);
+  });
+
+  it("keeps every upload when all audio is sampled", () => {
+    const { r, calls } = audioRenderer([]);
+    calls.length = 0;
+    r.render(frameAt(0, 1));
+    expect(uploads(calls).map((c) => [c.args[4], c.args[5]])).toEqual([[WAVEFORM_POINTS, 2], [SPECTRUM_BINS, 1], [SPECTRUM_BINS, 1]]);
+  });
+
+  it("fills in the spectrogram history when a new config starts sampling it", () => {
+    const always = audioRenderer(["u_waveform", "u_spectrum"]);
+    const later = audioRenderer(AUDIO);
+    const frames = Array.from({ length: 90 }, (_, f) => frameAt(f / 30, f + 1));
+    for (const frame of frames.slice(0, 60)) {
+      always.r.render(frame);
+      later.r.render(frame);
+    }
+    later.set.delete("u_spectrogram");
+    later.r.setConfig(layers.background);
+    expect(later.r.audioSamplers.spectrogram).toBe(true);
+    for (const frame of frames.slice(60)) {
+      always.r.render(frame);
+      later.r.render(frame);
+    }
+    const rowsOf = (calls: Call[]) => {
+      const texture = new Float32Array(SPECTRUM_BINS * SPECTROGRAM_ROWS);
+      let bound = "";
+      for (const c of calls) {
+        if (c.name === "activeTexture") bound = c.args[0] as string;
+        if (c.name !== "texSubImage2D" || bound !== `TEXTURE0${TEXTURE_UNITS.spectrogram}`) continue;
+        const y = c.args[3] as number;
+        const height = c.args[5] as number;
+        texture.set((c.args[8] as Float32Array).subarray(0, SPECTRUM_BINS * height), y * SPECTRUM_BINS);
+      }
+      return texture;
+    };
+    const expected = rowsOf(always.calls);
+    expect(expected.some((v) => v > 0)).toBe(true);
+    expect([...rowsOf(later.calls)]).toEqual([...expected]);
   });
 });
