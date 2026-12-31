@@ -195,7 +195,7 @@ export function cpuWorkloads(): Workload[] {
   return workloads;
 }
 
-export function summarize(samples: readonly number[]): { samples: number; medianMs: number; p95Ms: number } | null {
+export function summarize(samples: readonly number[]): { samples: number; medianMs: number; p95Ms: number; p99Ms: number } | null {
   if (samples.length === 0) return null;
   if (samples.some((n) => !Number.isFinite(n) || n < 0)) throw new Error("Invalid timing sample");
   const sorted = [...samples].sort((a, b) => a - b);
@@ -204,6 +204,7 @@ export function summarize(samples: readonly number[]): { samples: number; median
     samples: sorted.length,
     medianMs: sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2,
     p95Ms: sorted[Math.ceil(sorted.length * 0.95) - 1]!,
+    p99Ms: sorted[Math.ceil(sorted.length * 0.99) - 1]!,
   };
 }
 

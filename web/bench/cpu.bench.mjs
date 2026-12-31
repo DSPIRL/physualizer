@@ -27,7 +27,7 @@ test("CPU baseline", () => {
     rows,
   };
   process.stdout.write(`\n${result.host.cpu}; Node ${result.runtime}; ${warmup} warmup + ${frames} measured frames; seed ${SEED}\n`);
-  process.stdout.write(`${"Workload".padEnd(52)} median ms   p95 ms\n`);
-  for (const row of rows) process.stdout.write(`${row.name.padEnd(52)} ${row.medianMs.toFixed(4).padStart(9)} ${row.p95Ms.toFixed(4).padStart(9)}\n`);
+  process.stdout.write(`${"Workload".padEnd(52)} median ms   p95 ms   p99 ms\n`);
+  for (const row of rows) process.stdout.write(`${row.name.padEnd(52)} ${row.medianMs.toFixed(4).padStart(9)} ${row.p95Ms.toFixed(4).padStart(9)} ${row.p99Ms.toFixed(4).padStart(8)}\n`);
   if (process.env.BENCH_OUTPUT) writeFileSync(process.env.BENCH_OUTPUT, `${JSON.stringify(result, null, 2)}\n`);
 }, 120_000);

@@ -8,10 +8,11 @@ import { BUNDLED } from "../preset/bundled";
 describe("benchmark workloads", () => {
   it("computes the median and nearest-rank p95 without mutating samples", () => {
     const samples = [4, 1, 3, 2];
-    expect(summarize(samples)).toEqual({ samples: 4, medianMs: 2.5, p95Ms: 4 });
+    expect(summarize(samples)).toEqual({ samples: 4, medianMs: 2.5, p95Ms: 4, p99Ms: 4 });
     expect(samples).toEqual([4, 1, 3, 2]);
     expect(summarize([1, 2, 3])?.medianMs).toBe(2);
     expect(summarize(Array.from({ length: 100 }, (_, i) => i + 1))?.p95Ms).toBe(95);
+    expect(summarize(Array.from({ length: 200 }, (_, i) => i + 1))?.p99Ms).toBe(198);
     expect(summarize([])).toBeNull();
     expect(() => summarize([NaN])).toThrow();
     expect(() => summarize([-1])).toThrow();
