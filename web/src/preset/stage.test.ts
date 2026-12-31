@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { silentFeatures, SPECTRUM_BINS, WAVEFORM_POINTS } from "../analysis/features";
+import { AreaFlashLimiter } from "../engine/areaFlash";
 import { Compositor } from "../engine/compositor";
 import { Renderer } from "../engine/renderer";
 import { lowPowerCanvasSize, SAFE_MAX_PIXELS } from "../engine/targets";
@@ -199,4 +200,47 @@ describe("Safe Mode presentation size", () => {
     expect(safe[0]! * safe[1]!).toBeLessThanOrEqual(SAFE_MAX_PIXELS);
     expect(safe[0]! / safe[1]!).toBeCloseTo(16 / 9, 2);
   });
+});
+
+function workingGl(): WebGL2RenderingContext {
+  const answers: Record<string, unknown> = { getError: 1, checkFramebufferStatus: 1, isContextLost: false, getShaderParameter: true, getProgramParameter: true };
+  return new Proxy({} as Record<string | symbol, unknown>, {
+    get: (_target, prop) => {
+      if (prop === "canvas") return { width: 0, height: 0 };
+      if (typeof prop === "string" && /^[A-Z0-9_]+$/.test(prop)) return 1;
+      return typeof prop === "string" && prop in answers ? () => answers[prop] : () => ({});
+    },
+  }) as unknown as WebGL2RenderingContext;
+}
+
+describe("Safe Mode with a broken limiter", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const failures: [string, () => void][] = [
+    ["works", () => undefined],
+    ["cannot be set up", () => undefined],
+    ["throws when asked for a target", () => vi.spyOn(AreaFlashLimiter.prototype, "target").mockImplementation(() => { throw new Error("target"); })],
+    ["has no target", () => vi.spyOn(AreaFlashLimiter.prototype, "target").mockReturnValue(null)],
+    ["throws when presenting", () => vi.spyOn(AreaFlashLimiter.prototype, "present").mockImplementation(() => { throw new Error("present"); })],
+  ];
+  for (const [label, inject] of failures) {
+    it(`never draws a preset straight to the screen when the limiter ${label}`, () => {
+      inject();
+      const destinations: unknown[] = [];
+      vi.spyOn(Renderer.prototype, "render").mockImplementation((_input, destination) => {
+        destinations.push(destination);
+      });
+      vi.spyOn(Compositor.prototype, "blend").mockImplementation(() => {});
+      const stage = new Stage(label === "cannot be set up" ? fakeGl() : workingGl(), { fallback: named("Waterfall"), importedShaders: false, onProblem: () => {} });
+      stage.resize(320, 180, 1);
+      stage.activate(named("Waterfall"), undefined, false);
+      stage.setFlashLimit(true);
+      for (let f = 0; f < 5; f++) expect(() => stage.render(context(f))).not.toThrow();
+      stage.activate(named("Pulse Grid"));
+      for (let f = 5; f < 20; f++) stage.render(context(f));
+      expect(destinations).not.toContain(null);
+      expect(destinations.length > 0).toBe(label === "works" || label === "throws when presenting");
+      expect(stage.flashDimmed).toBe(label !== "works");
+    });
+  }
 });

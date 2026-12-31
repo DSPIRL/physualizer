@@ -1,5 +1,5 @@
 import { Compositor } from "../engine/compositor";
-import { AreaFlashLimiter } from "../engine/areaFlash";
+import { AreaFlashLimiter, clearSafe } from "../engine/areaFlash";
 import { PresetGuard } from "../engine/recovery";
 import { type FrameInput, Renderer, type RendererStats } from "../engine/renderer";
 import { cappedPixelRatio, type RenderTarget, SAFE_MAX_PIXELS } from "../engine/targets";
@@ -61,6 +61,7 @@ export class Stage {
   private readonly crossfadeSec: number;
   private limiter: AreaFlashLimiter | null = null;
   private limitFlashes = false;
+  private limiterFailed = false;
   private artwork: TexImageSource | null = null;
   private snapshot: RenderTarget | null = null;
 
@@ -100,6 +101,7 @@ export class Stage {
     if (!enabled) {
       this.limiter?.dispose();
       this.limiter = null;
+      this.limiterFailed = false;
     }
   }
 
@@ -203,9 +205,14 @@ export class Stage {
     const current = this.current;
     if (!current) return;
     const [width, height] = current.renderer.canvasSize;
-    const output = this.limitFlashes ? (this.limiter ??= new AreaFlashLimiter(this.gl, { readout: this.options.flashRiskReadout ?? false })).target(width, height) : null;
+    const output = this.limitFlashes ? this.limitedTarget(width, height) : null;
+    if (this.limitFlashes && !output) {
+      this.limiterFailed = true;
+      this.presentLimited(context.dtSec);
+      return;
+    }
     if (!this.incoming) {
-      if (this.draw(current, context, output)) this.limiter?.present(context.dtSec);
+      if (this.draw(current, context, output) && output) this.presentLimited(context.dtSec);
       return;
     }
     const incoming = this.incoming;
@@ -218,13 +225,42 @@ export class Stage {
     if (!okFrom || !okTo || this.incoming !== incoming) return;
     this.mix += context.dtSec / this.crossfadeSec;
     this.compositor.blend(this.mix, output);
-    this.limiter?.present(context.dtSec);
+    if (output) this.presentLimited(context.dtSec);
     if (this.mix >= 1) {
       this.dispose(current);
       this.current = incoming;
       this.incoming = null;
       this.snapshot = null;
       this.compositor.release();
+    }
+  }
+
+  get flashDimmed(): boolean {
+    return this.limitFlashes && (this.limiterFailed || this.limiter?.degraded === true);
+  }
+
+  private limitedTarget(width: number, height: number): RenderTarget | null {
+    try {
+      this.limiter ??= new AreaFlashLimiter(this.gl, { readout: this.options.flashRiskReadout ?? false });
+      this.limiterFailed = false;
+      return this.limiter.target(width, height);
+    } catch {
+      this.limiterFailed = true;
+      return null;
+    }
+  }
+
+  private presentLimited(dtSec: number): void {
+    try {
+      if (this.limiter) this.limiter.present(dtSec);
+      else clearSafe(this.gl);
+    } catch {
+      this.limiterFailed = true;
+      try {
+        clearSafe(this.gl);
+      } catch {
+        return;
+      }
     }
   }
 
@@ -235,6 +271,7 @@ export class Stage {
     this.current = null;
     this.incoming = null;
     this.limiter = null;
+    this.limiterFailed = false;
   }
 
   contextRestored(gl: WebGL2RenderingContext): void {
