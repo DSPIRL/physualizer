@@ -4,12 +4,14 @@ import logging
 import sys
 from collections.abc import AsyncGenerator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import aiohttp
 import numpy as np
 import pytest
 from music_assistant_models.auth import Scope, UserRole
+from music_assistant_models.enums import PlaybackState
 from orjson import dumps, loads
 from physualizer.protocol import (
     AUTH_FAILED_CODE,
@@ -60,6 +62,16 @@ async def _receive(ws: aiohttp.ClientWebSocketResponse) -> dict[str, Any]:
     assert msg.type == aiohttp.WSMsgType.TEXT, msg
     result: dict[str, Any] = loads(msg.data)
     return result
+
+
+async def _next_text(ws: aiohttp.ClientWebSocketResponse) -> dict[str, Any]:
+    """Return the next text message, skipping binary frames."""
+    while True:
+        msg = await ws.receive(timeout=5)
+        if msg.type != aiohttp.WSMsgType.BINARY:
+            assert msg.type == aiohttp.WSMsgType.TEXT, msg
+            result: dict[str, Any] = loads(msg.data)
+            return result
 
 
 async def _send(ws: aiohttp.ClientWebSocketResponse, **data: Any) -> None:
@@ -241,9 +253,9 @@ async def _viewer(
     ws = await session.ws_connect(relay_url)
     await _send(ws, type="auth", token=token)
     assert await _receive(ws) == {"type": "auth_ok"}
-    assert (await _receive(ws))["extensions"] == ["presets", "artwork"]
+    assert (await _receive(ws))["extensions"] == ["presets", "artwork", "players"]
     await _send(ws, type="client/hello", protocol=[1])
-    assert (await _receive(ws))["type"] == "status"
+    assert (await _receive(ws))["type"] in {"status", "player"}
     return ws
 
 
@@ -251,7 +263,7 @@ async def _ask(ws: aiohttp.ClientWebSocketResponse, **request: Any) -> dict[str,
     """Send a request and return its result, skipping other messages."""
     await _send(ws, **request)
     while True:
-        reply = await _receive(ws)
+        reply = await _next_text(ws)
         if reply["type"] == "result" and reply["id"] == request["id"]:
             return reply
 
@@ -378,3 +390,135 @@ async def test_page_mode_presets(mass: MusicAssistant, session: aiohttp.ClientSe
         await _receive(ws)
         created = await _ask(ws, **CLIENT["presets create"])
         assert created["data"]["owner"] == {"id": user.user_id, "name": "pageowner"}
+
+
+def _fake_player(player_id: str, name: str, **state: Any) -> SimpleNamespace:
+    """Return a stand-in player with the fields the relay reads."""
+    fields = {"enabled": True, "available": True, "hide_in_ui": False, **state}
+    return SimpleNamespace(
+        player_id=player_id, name=name, current_media=None, attached_protocols={}, **fields
+    )
+
+
+@pytest.fixture
+def players(mass: MusicAssistant, monkeypatch: pytest.MonkeyPatch) -> dict[str, SimpleNamespace]:
+    """Replace the server's players with stand-ins; the kitchen one is playing."""
+    found = {
+        player.player_id: player
+        for player in (
+            _fake_player("office", "Office"),
+            _fake_player("kitchen", "Kitchen"),
+            _fake_player("attic", "attic"),
+            _fake_player("hidden", "Hidden", hide_in_ui=True),
+            _fake_player("off", "Off", enabled=False),
+            _fake_player("gone", "Gone", available=False),
+        )
+    }
+    playing_queue = SimpleNamespace(state=PlaybackState.PLAYING)
+    monkeypatch.setattr(type(mass.players), "__iter__", lambda _self: iter(list(found.values())))
+    monkeypatch.setattr(mass.players, "get_player", lambda pid, *_args, **_kwargs: found.get(pid))
+    monkeypatch.setattr(
+        mass.player_queues,
+        "get_active_queue",
+        lambda pid: playing_queue if pid == "kitchen" else None,
+    )
+    return found
+
+
+@pytest.mark.usefixtures("players")
+async def test_players_list_follows_music_assistant_access(
+    mass: MusicAssistant, relay_url: str, session: aiohttp.ClientSession, token: str
+) -> None:
+    """The list holds the shown players a user may view, playing ones marked, by name."""
+    limited_user = await mass.webserver.auth.create_user("limited", player_filter=["office"])
+    limited = await mass.webserver.auth.create_token(limited_user, "test", is_long_lived=True)
+    viewer = await _viewer(session, relay_url, token)
+    narrow = await _viewer(session, relay_url, limited)
+    try:
+        listed = await _ask(viewer, **CLIENT["players list"])
+        assert listed["data"] == {
+            "players": [
+                {"player_id": "attic", "name": "attic", "playing": False},
+                {"player_id": "kitchen", "name": "Kitchen", "playing": True},
+                {"player_id": "office", "name": "Office", "playing": False},
+            ]
+        }
+        assert (await _ask(narrow, **CLIENT["players list"]))["data"] == {
+            "players": [{"player_id": "office", "name": "Office", "playing": False}]
+        }
+        refused = await _ask(narrow, **CLIENT["player select"])
+        assert refused["ok"] is False
+        assert refused["error"]["code"] == "no_player"
+        chosen = await _ask(viewer, **CLIENT["player select"])
+        assert chosen["data"] == {"player_id": "kitchen", "name": "Kitchen"}
+        followed = await _ask(viewer, **CLIENT["player follow"])
+        assert followed["data"] == {"player_id": None}
+    finally:
+        await viewer.close()
+        await narrow.close()
+
+
+@pytest.mark.usefixtures("players")
+async def test_hello_player_respects_access(
+    mass: MusicAssistant, relay_url: str, session: aiohttp.ClientSession
+) -> None:
+    """A user limited to some players can not open another one by naming it."""
+    user = await mass.webserver.auth.create_user("kid", player_filter=["office"])
+    token = await mass.webserver.auth.create_token(user, "test", is_long_lived=True)
+    async with session.ws_connect(relay_url) as ws:
+        await _send(ws, type="auth", token=token, player="kitchen")
+        await _receive(ws)
+        await _receive(ws)
+        await _send(ws, type="client/hello", protocol=[1])
+        assert (await _receive(ws))["code"] == "no_player"
+    async with session.ws_connect(relay_url) as ws:
+        await _send(ws, type="auth", token=token)
+        await _receive(ws)
+        await _receive(ws)
+        await _send(ws, type="client/hello", protocol=[1])
+        assert await _receive(ws) == {"type": "status", "state": "no_player"}
+
+
+@pytest.fixture
+def quick_follow(mass: MusicAssistant, relay_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Poll the playing player quickly once the relay at relay_url runs."""
+    assert relay_url
+    monkeypatch.setattr(_relay_module(mass), "AUTO_PLAYER_POLL_SECONDS", 0.05)
+
+
+@pytest.mark.usefixtures("quick_follow")
+async def test_chosen_player_that_disappears_is_reported(
+    relay_url: str,
+    session: aiohttp.ClientSession,
+    token: str,
+    players: dict[str, SimpleNamespace],
+) -> None:
+    """Once a chosen player is removed, the viewer hears no_player and can fall back."""
+    viewer = await _viewer(session, relay_url, token)
+    try:
+        chosen = await _ask(viewer, **{**CLIENT["player select"], "player_id": "office"})
+        assert chosen["ok"] is True
+        del players["office"]
+        while (reply := await _next_text(viewer))["type"] != "error":
+            pass
+        assert reply["code"] == "no_player"
+    finally:
+        await viewer.close()
+
+
+@pytest.mark.usefixtures("players")
+async def test_player_choice_can_be_turned_off(
+    mass: MusicAssistant, relay_url: str, session: aiohttp.ClientSession, token: str
+) -> None:
+    """With the flag off the server offers no players extension and refuses its requests."""
+    relay = cast("Any", mass.get_provider(DOMAIN))._relay
+    relay.flags = lambda: {"player_picker": False}
+    async with session.ws_connect(relay_url) as ws:
+        await _send(ws, type="auth", token=token)
+        await _receive(ws)
+        greeting = await _receive(ws)
+        assert greeting["extensions"] == ["presets", "artwork"]
+        await _send(ws, type="client/hello", protocol=[1])
+        await _receive(ws)
+        refused = await _ask(ws, **CLIENT["players list"])
+        assert refused["error"]["code"] == "unsupported"

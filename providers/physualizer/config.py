@@ -34,6 +34,7 @@ FLAGS = (
     "customizer",
     "preset_browser",
     "onboarding",
+    "player_picker",
     "studio",
     "studio_listen",
     "studio_guide",

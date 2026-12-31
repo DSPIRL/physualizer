@@ -8,6 +8,8 @@ from typing import Any
 import pytest
 from orjson import loads
 from physualizer.protocol import (
+    EXTENSIONS,
+    PLAYERS_EXTENSION,
     ArtworkFrame,
     BeatFrame,
     PcmFrame,
@@ -106,6 +108,8 @@ def test_hello() -> None:
     flags = {"imported_shaders": True, "debug_hud": False}
     assert loads(hello(1_000_000, "admin", "2.12.0", flags)) == SERVER["hello with flags"]
     assert loads(hello(1_000_000, "admin", "2.12.0", {})) == SERVER["hello"]
+    with_players = hello(1_000_000, "admin", "2.12.0", None, (*EXTENSIONS, PLAYERS_EXTENSION))
+    assert loads(with_players) == SERVER["hello with players"]
 
 
 def test_stream_start() -> None:

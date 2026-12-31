@@ -36,6 +36,7 @@ AUTH_FAILED_CODE = 4001
 PROTOCOL_MISMATCH_CODE = 4002
 
 EXTENSIONS = ("presets", "artwork")
+PLAYERS_EXTENSION = "players"
 REQUEST_TYPES = frozenset(
     {
         "presets/list",
@@ -47,6 +48,7 @@ REQUEST_TYPES = frozenset(
         "display/set",
     }
 )
+PLAYER_REQUEST_TYPES = frozenset({"players/list", "player/select"})
 MAX_REQUEST_ID = 64
 
 
@@ -196,7 +198,11 @@ def message(kind: str, **fields: Any) -> str:
 
 
 def hello(
-    server_us: int, user: str, server_version: str, flags: dict[str, bool] | None = None
+    server_us: int,
+    user: str,
+    server_version: str,
+    flags: dict[str, bool] | None = None,
+    extensions: tuple[str, ...] = EXTENSIONS,
 ) -> str:
     """
     Return the server's hello, sent once the connection is authenticated.
@@ -205,6 +211,7 @@ def hello(
     :param user: The connected user's name.
     :param server_version: The Music Assistant server version.
     :param flags: The feature flags the plugin settings turn on or off, if any.
+    :param extensions: The optional features this server offers.
     """
     extra: dict[str, Any] = {"flags": flags} if flags else {}
     return message(
@@ -214,7 +221,7 @@ def hello(
         server_us=server_us,
         user=user,
         server_version=server_version,
-        extensions=list(EXTENSIONS),
+        extensions=list(extensions),
         audio={"sample_rate": SAMPLE_RATE, "channels": CHANNELS, "frame_samples": FRAME_SAMPLES},
         **extra,
     )

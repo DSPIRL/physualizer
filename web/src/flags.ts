@@ -74,6 +74,11 @@ export const FLAG_DEFINITIONS = {
     dependsOn: ["hud"],
     description: "Show first-run hints once per device: player following, browsing presets and the shortcut list.",
   },
+  player_picker: {
+    default: true,
+    dependsOn: ["hud"],
+    description: "Offer a chooser for the player to show, with Follow playback as the default.",
+  },
   studio: {
     default: true,
     description: "Offer the authoring Studio (desktop browsers only): code and shader editors, test audio and input sliders.",

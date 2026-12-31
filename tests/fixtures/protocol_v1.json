@@ -192,6 +192,29 @@
       }
     },
     {
+      "name": "hello with players",
+      "message": {
+        "type": "hello",
+        "protocol": 1,
+        "supported": [
+          1
+        ],
+        "server_us": 1000000,
+        "user": "admin",
+        "server_version": "2.12.0",
+        "extensions": [
+          "presets",
+          "artwork",
+          "players"
+        ],
+        "audio": {
+          "sample_rate": 22050,
+          "channels": 2,
+          "frame_samples": 1024
+        }
+      }
+    },
+    {
       "name": "server time",
       "message": {
         "type": "server/time",
@@ -460,6 +483,51 @@
       }
     },
     {
+      "name": "result players",
+      "message": {
+        "type": "result",
+        "id": "r9",
+        "ok": true,
+        "data": {
+          "players": [
+            {
+              "player_id": "kitchen",
+              "name": "Kitchen",
+              "playing": true
+            },
+            {
+              "player_id": "office",
+              "name": "Office",
+              "playing": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "result player select",
+      "message": {
+        "type": "result",
+        "id": "r10",
+        "ok": true,
+        "data": {
+          "player_id": "kitchen",
+          "name": "Kitchen"
+        }
+      }
+    },
+    {
+      "name": "result player follow",
+      "message": {
+        "type": "result",
+        "id": "r11",
+        "ok": true,
+        "data": {
+          "player_id": null
+        }
+      }
+    },
+    {
       "name": "result error",
       "message": {
         "type": "result",
@@ -666,6 +734,29 @@
           "last_preset_id": "bundled:demo",
           "player_id": "kitchen"
         }
+      }
+    },
+    {
+      "name": "players list",
+      "message": {
+        "type": "players/list",
+        "id": "r9"
+      }
+    },
+    {
+      "name": "player select",
+      "message": {
+        "type": "player/select",
+        "id": "r10",
+        "player_id": "kitchen"
+      }
+    },
+    {
+      "name": "player follow",
+      "message": {
+        "type": "player/select",
+        "id": "r11",
+        "player_id": null
       }
     }
   ],

@@ -6,7 +6,9 @@ provider page or Home Assistant Ingress connection is already authenticated and 
 The server then sends ``hello``; the client answers ``client/hello`` with the protocol
 versions it speaks and, optionally, the player to show. Audio follows as binary frames.
 Preset requests (``presets/*``, ``favourites/set``, ``display/*``) carry an ``id`` and are
-answered with a ``result`` of the same id.
+answered with a ``result`` of the same id. With the ``players`` extension, ``players/list``
+returns the players the user may view and ``player/select`` moves the viewer onto one of them,
+or back to following playback.
 
 The provider page also serves the same session over a streamed response and posts, for the
 app's frame, which can not open a WebSocket (see transport.py).
@@ -28,12 +30,16 @@ from orjson import JSONDecodeError, loads
 
 from music_assistant.controllers.webserver.helpers.auth_middleware import (
     get_authenticated_user,
+    has_player_access,
     has_scope,
     is_request_from_ingress,
 )
 
 from .protocol import (
     AUTH_FAILED_CODE,
+    EXTENSIONS,
+    PLAYER_REQUEST_TYPES,
+    PLAYERS_EXTENSION,
     PROTOCOL_MISMATCH_CODE,
     REQUEST_TYPES,
     SUPPORTED_PROTOCOLS,
@@ -165,7 +171,13 @@ class Relay:
         self._sessions.add(session)
         try:
             await ws.send_str(
-                hello(server_now_us(), session.username, self.mass.version, self.flags())
+                hello(
+                    server_now_us(),
+                    session.username,
+                    self.mass.version,
+                    self.flags(),
+                    self.extensions(),
+                )
             )
             await session.run()
         finally:
@@ -199,7 +211,13 @@ class Relay:
         try:
             await channel.send_open(stream_id)
             await channel.send_text(
-                hello(server_now_us(), session.username, self.mass.version, self.flags())
+                hello(
+                    server_now_us(),
+                    session.username,
+                    self.mass.version,
+                    self.flags(),
+                    self.extensions(),
+                )
             )
             await session.run()
         except ConnectionError:
@@ -332,18 +350,64 @@ class Relay:
         await ws.send_str(message("auth_ok"))
         return user, data
 
-    def resolve_player(self, query: str | None) -> str | None:
+    def players_enabled(self) -> bool:
+        """Return whether viewers may list and choose players."""
+        return self.flags().get("player_picker", True)
+
+    def extensions(self) -> tuple[str, ...]:
+        """Return the optional features offered to viewers."""
+        return (*EXTENSIONS, PLAYERS_EXTENSION) if self.players_enabled() else EXTENSIONS
+
+    def may_view(self, user: User, player: Any) -> bool:
         """
-        Return the id of the player to show.
+        Return whether a user may view a player, as Music Assistant itself decides.
+
+        :param user: The connected user.
+        :param player: The player.
+        """
+        return has_scope(user, Scope.PLAYERS_READ) and has_player_access(
+            user, str(player.player_id), player
+        )
+
+    def is_playing(self, player_id: str) -> bool:
+        """Return whether a player's active queue is playing."""
+        queue = self.mass.player_queues.get_active_queue(player_id)
+        return queue is not None and queue.state == PlaybackState.PLAYING
+
+    def viewable_players(self, user: User) -> list[dict[str, Any]]:
+        """
+        Return the enabled, available and shown players a user may view, by name.
+
+        :param user: The connected user.
+        """
+        found = [
+            {
+                "player_id": str(player.player_id),
+                "name": str(player.name),
+                "playing": self.is_playing(str(player.player_id)),
+            }
+            for player in self.mass.players
+            if getattr(player, "enabled", True)
+            and getattr(player, "available", True)
+            and not getattr(player, "hide_in_ui", False)
+            and self.may_view(user, player)
+        ]
+        return sorted(found, key=lambda entry: (entry["name"].casefold(), entry["player_id"]))
+
+    def resolve_player(self, query: str | None, user: User) -> str | None:
+        """
+        Return the id of the player to show, among those the user may view.
 
         :param query: The player the viewer asked for; without one, whichever player is playing.
+        :param user: The connected user.
         """
         if query:
             player = self.mass.players.get_player(query)
-            return player.player_id if player is not None else None
+            if player is None or not self.may_view(user, player):
+                return None
+            return str(player.player_id)
         for player in self.mass.players:
-            queue = self.mass.player_queues.get_active_queue(player.player_id)
-            if queue is not None and queue.state == PlaybackState.PLAYING:
+            if self.is_playing(str(player.player_id)) and self.may_view(user, player):
                 return str(player.player_id)
         return None
 
@@ -393,6 +457,7 @@ class Session:
         self.channel = channel
         self.request = request
         self.auth = auth
+        self.user = user
         self.username = str(user.username)
         self.user_id = str(user.user_id)
         self.requests: set[asyncio.Task[None]] = set()
@@ -439,7 +504,7 @@ class Session:
             await self._greet(data)
         elif kind == "client/report":
             self._report(data.get("report"))
-        elif kind in REQUEST_TYPES:
+        elif kind in REQUEST_TYPES or kind in PLAYER_REQUEST_TYPES:
             self._start_request(kind, data)
 
     def _start_request(self, kind: str, data: dict[str, Any]) -> None:
@@ -458,8 +523,11 @@ class Session:
     async def _request(self, rid: str | int, kind: str, data: dict[str, Any]) -> None:
         """Run one preset request and queue its result."""
         try:
-            actor = await self.relay.actor(self.user_id)
-            payload = await asyncio.shield(self.relay.answer(actor, kind, data))
+            if kind in PLAYER_REQUEST_TYPES:
+                payload = await self._player_request(kind, data)
+            else:
+                actor = await self.relay.actor(self.user_id)
+                payload = await asyncio.shield(self.relay.answer(actor, kind, data))
         except StoreError as err:
             self.queue.push(result_error(rid, err.code, err.message))
         except asyncio.CancelledError:
@@ -469,6 +537,39 @@ class Session:
             self.queue.push(result_error(rid, "internal", "The server failed to answer"))
         else:
             self.queue.push(result_ok(rid, payload))
+
+    async def _player_request(self, kind: str, data: dict[str, Any]) -> Any:
+        """
+        List the players the user may view, or move the viewer onto one of them.
+
+        :param kind: ``players/list`` or ``player/select``.
+        :param data: The request; ``player/select`` names a ``player_id``, or none to follow.
+        :raises StoreError: If players can not be chosen or the player can not be viewed.
+        """
+        if not self.relay.players_enabled():
+            raise StoreError("unsupported", "Choosing a player is turned off")
+        if not self.greeted:
+            raise StoreError("bad_request", "Say hello first")
+        user = await self.relay.mass.webserver.auth.get_user(self.user_id)
+        if user is None:
+            raise StoreError("forbidden", "Your Music Assistant account is disabled or removed")
+        self.user = user
+        if kind == "players/list":
+            return {"players": self.relay.viewable_players(user)}
+        query = data.get("player_id")
+        if query is None or query == "":
+            self.auto = True
+            player_id = self.relay.resolve_player(None, user)
+            if player_id is not None and (self.tap is None or self.tap.player_id != player_id):
+                await self._attach(player_id)
+            return {"player_id": None}
+        player_id = self.relay.resolve_player(query, user) if isinstance(query, str) else None
+        if player_id is None:
+            raise StoreError("no_player", "No such player")
+        self.auto = False
+        if self.tap is None or self.tap.player_id != player_id:
+            await self._attach(player_id)
+        return {"player_id": player_id, "name": self.relay.player_name(player_id)}
 
     async def _expect_hello(self) -> None:
         """Close a connection that does not say hello in time."""
@@ -501,7 +602,7 @@ class Session:
         query = self.request.query.get("player") or data.get("player") or self.auth.get("player")
         query = query if isinstance(query, str) and query else None
         self.auto = query is None
-        player_id = self.relay.resolve_player(query)
+        player_id = self.relay.resolve_player(query, self.user)
         if player_id is None and not self.auto:
             self.queue.push(message("error", code="no_player", message="No such player"))
             return
@@ -509,8 +610,7 @@ class Session:
             await self._attach(player_id)
         else:
             self.queue.push(message("status", state="no_player"))
-        if self.auto:
-            self._tasks.append(asyncio.create_task(self._follow_playing()))
+        self._tasks.append(asyncio.create_task(self._follow_playing()))
 
     async def _attach(self, player_id: str) -> None:
         """Move the viewer onto a player's tap."""
@@ -536,14 +636,29 @@ class Session:
         self.relay.taps.schedule_release(tap.player_id)
 
     async def _follow_playing(self) -> None:
-        """Without a named player, switch to whichever player plays once the current one stops."""
+        """
+        Without a named player, switch to whichever player plays once the current one stops.
+
+        With one, tell the viewer when that player is gone or no longer visible to the user.
+        """
         while True:
             await asyncio.sleep(AUTO_PLAYER_POLL_SECONDS)
+            if not self.auto:
+                await self._check_chosen()
+                continue
             if self.tap is not None and self.tap.state == "playing":
                 continue
-            player_id = self.relay.resolve_player(None)
+            player_id = self.relay.resolve_player(None, self.user)
             if player_id is not None and (self.tap is None or player_id != self.tap.player_id):
                 await self._attach(player_id)
+
+    async def _check_chosen(self) -> None:
+        """Detach from a chosen player that was removed or that the user may no longer view."""
+        tap = self.tap
+        if tap is None or self.relay.resolve_player(tap.player_id, self.user) is not None:
+            return
+        await self._detach()
+        self.queue.push(message("error", code="no_player", message="No such player"))
 
     def _report(self, report: Any) -> None:
         """Log a client report, a bounded number of times per connection."""

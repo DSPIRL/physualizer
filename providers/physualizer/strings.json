@@ -130,6 +130,15 @@
         "off": "Off"
       }
     },
+    "flag_player_picker": {
+      "label": "Player chooser",
+      "description": "Offer a chooser for the player to show, with Follow playback as the default. A display's flags address parameter still wins.",
+      "options": {
+        "default": "Default",
+        "on": "On",
+        "off": "Off"
+      }
+    },
     "flag_studio": {
       "label": "Studio",
       "description": "Offer the authoring Studio on desktop browsers. A display's flags address parameter still wins.",
