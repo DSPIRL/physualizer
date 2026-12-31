@@ -9,6 +9,17 @@ export const SLOT_SEC = 0.25;
 export const SLOTS = 5;
 export const RISK_GATE = 0.5;
 export const RISK_TILES_PER_FIELD = 8;
+export const LUMA_STEP = 0.099;
+export const DARK_LIMIT = 0.802;
+export const SATURATED = 0.799;
+export const FALLBACK_LUMINANCE = 0.09;
+
+export function limiterBytes(width: number, height: number): number {
+  const grid = riskGrid(width, height);
+  const pixels = width * height;
+  const chain = reductionSizes(width, height).slice(0, grid.reductions).reduce((sum, [w, h]) => sum + w * h, 0);
+  return pixels * (4 + 2 * 4 + 2 * 8 + 1) + chain + grid.columns * grid.rows * (4 + 3);
+}
 
 export function slotClears(previousBucket: number, bucket: number): number {
   if (bucket - previousBucket >= SLOTS) return (1 << SLOTS) - 1;
@@ -56,18 +67,15 @@ uniform sampler2D u_frame;
 uniform sampler2D u_previous;
 uniform usampler2D u_state;
 uniform sampler2D u_gate;
+uniform sampler2D u_linear;
 uniform int u_tile;
 uniform uint u_slot;
 uniform uint u_clear;
 uniform float u_reset;
-const uint UP = 1u;
-const uint DOWN = 2u;
-const float LUMA_STEP = 0.0995;
-const float DARK = 0.801;
-const float RED_STEP = 0.059;
-struct Track { float high; float low; uint dir; };
-struct Detector { Track luminance; Track red; uint slots; };
-uniform sampler2D u_linear;
+const float LUMA_STEP = ${LUMA_STEP};
+const float DARK = ${DARK_LIMIT};
+const float SATURATED = ${SATURATED};
+struct Detector { float extreme; bool up; bool red; uint slots; };
 vec3 toLinear(vec3 c) {
   ivec3 code = ivec3(c * 255.0 + 0.5);
   return vec3(texelFetch(u_linear, ivec2(code.r, 0), 0).r, texelFetch(u_linear, ivec2(code.g, 0), 0).r, texelFetch(u_linear, ivec2(code.b, 0), 0).r);
@@ -78,56 +86,52 @@ vec3 toSrgb(vec3 c) {
 float luma(vec3 linear) {
   return dot(linear, vec3(0.2126, 0.7152, 0.0722));
 }
-float redness(vec3 linear) {
-  return linear.r - linear.g - linear.b;
+bool saturated(vec3 linear) {
+  float sum = linear.r + linear.g + linear.b;
+  return sum > 0.0 && linear.r >= SATURATED * sum;
 }
-bool crosses(Track s, float v, float threshold, float dark) {
-  return (s.dir != UP && v - s.low >= threshold && s.low < dark) || (s.dir != DOWN && s.high - v >= threshold && v < dark);
-}
-bool flashes(Detector d, vec3 linear) {
-  return crosses(d.luminance, luma(linear), LUMA_STEP, DARK) || crosses(d.red, max(redness(linear), 0.0), RED_STEP, 2.0);
-}
-Track advance(Track s, float v, float threshold, float dark) {
-  if (s.dir != UP && v - s.low >= threshold && s.low < dark) {
-    s.dir = UP;
-    s.high = v;
-  } else if (s.dir != DOWN && s.high - v >= threshold && v < dark) {
-    s.dir = DOWN;
-    s.low = v;
-  }
-  s.high = s.dir == DOWN ? v : max(s.high, v);
-  s.low = s.dir == UP ? v : min(s.low, v);
-  return s;
-}
-float field(uint v, uint shift, uint bits) {
-  return float((v >> shift) & ((1u << bits) - 1u)) / float((1u << bits) - 1u);
-}
-uint quantize(float v, uint shift, uint bits) {
-  return uint(clamp(v, 0.0, 1.0) * float((1u << bits) - 1u) + 0.5) << shift;
-}
-uint total(uint s) {
+uint total(uint slots) {
   uint sum = 0u;
-  for (uint i = 0u; i < ${SLOTS}u; i++) sum += (s >> (3u * i)) & 7u;
+  for (uint i = 0u; i < ${SLOTS}u; i++) sum += (slots >> (3u * i)) & 7u;
   return sum;
 }
-Detector decode(uint a, uint b) {
+Detector decode(uint v) {
   uint kept = 0u;
   for (uint i = 0u; i < ${SLOTS}u; i++) {
-    if ((u_clear & (1u << i)) == 0u) kept |= ((b >> (16u + 3u * i)) & 7u) << (3u * i);
+    if ((u_clear & (1u << i)) == 0u) kept |= ((v >> (13u + 3u * i)) & 7u) << (3u * i);
   }
-  return Detector(Track(field(a, 0u, 12u), field(a, 12u, 12u), (a >> 24u) & 3u), Track(field(b, 0u, 8u), field(b, 8u, 8u), (a >> 26u) & 3u), kept);
+  return Detector(float(v & 2047u) / 2047.0, (v & 2048u) != 0u, (v & 4096u) != 0u, kept);
 }
-uvec2 encode(Detector d) {
-  return uvec2(
-    quantize(d.luminance.high, 0u, 12u) | quantize(d.luminance.low, 12u, 12u) | (d.luminance.dir << 24u) | (d.red.dir << 26u),
-    quantize(d.red.high, 0u, 8u) | quantize(d.red.low, 8u, 8u) | (d.slots << 16u));
+uint encode(Detector d) {
+  return uint(clamp(d.extreme, 0.0, 1.0) * 2047.0 + 0.5) | (d.up ? 2048u : 0u) | (d.red ? 4096u : 0u) | (d.slots << 13u);
+}
+Detector fresh(vec3 linear) {
+  return Detector(luma(linear), true, saturated(linear), 0u);
+}
+bool flashes(Detector d, vec3 linear) {
+  float l = luma(linear);
+  bool general = d.up ? d.extreme - l >= LUMA_STEP && l < DARK : l - d.extreme >= LUMA_STEP && d.extreme < DARK;
+  return general || saturated(linear) != d.red;
 }
 Detector advance(Detector d, vec3 linear) {
-  Track luminance = advance(d.luminance, luma(linear), LUMA_STEP, DARK);
-  Track red = advance(d.red, max(redness(linear), 0.0), RED_STEP, 2.0);
-  bool moved = luminance.dir != d.luminance.dir || red.dir != d.red.dir;
-  d.luminance = luminance;
-  d.red = red;
+  float l = luma(linear);
+  bool moved = false;
+  if (d.up && d.extreme - l >= LUMA_STEP && l < DARK) {
+    d.up = false;
+    d.extreme = l;
+    moved = true;
+  } else if (!d.up && l - d.extreme >= LUMA_STEP && d.extreme < DARK) {
+    d.up = true;
+    d.extreme = l;
+    moved = true;
+  } else {
+    d.extreme = d.up ? max(d.extreme, l) : min(d.extreme, l);
+  }
+  bool red = saturated(linear);
+  if (red != d.red) {
+    d.red = red;
+    moved = true;
+  }
   if (moved) {
     uint shift = 3u * u_slot;
     d.slots = (d.slots & ~(7u << shift)) | (min(((d.slots >> shift) & 7u) + 1u, 7u) << shift);
@@ -139,43 +143,51 @@ void main() {
   vec3 current = texelFetch(u_frame, p, 0).rgb;
   vec3 linear = toLinear(current);
   if (u_reset > 0.5) {
-    float l = luma(linear);
-    float q = max(redness(linear), 0.0);
-    uvec2 fresh = encode(Detector(Track(l, l, 0u), Track(q, q, 0u), 0u));
+    uint start = encode(fresh(linear));
     colorOut = vec4(current, 1.0);
-    stateOut = uvec4(fresh, fresh);
+    stateOut = uvec4(start, start, 0u, 0u);
     maskOut = vec4(0.0);
     return;
   }
   uvec4 state = texelFetch(u_state, p, 0);
-  Detector seen = advance(decode(state.x, state.z), linear);
-  Detector shown = decode(state.y, state.w);
+  Detector shown = decode(state.x);
+  Detector seen = advance(decode(state.y), linear);
   vec3 color = current;
   ivec2 tile = min(p / u_tile, textureSize(u_gate, 0) - 1);
   if (total(shown.slots) >= ${FLASH_BUDGET}u && texelFetch(u_gate, tile, 0).r * 4.0 > ${RISK_GATE - 2 / 255} && flashes(shown, linear)) {
     vec3 previous = texelFetch(u_previous, p, 0).rgb;
     vec3 before = toLinear(previous);
-    float lp = luma(before);
-    float li = luma(linear);
-    float qp = redness(before);
-    float qi = redness(linear);
-    Track lt = shown.luminance;
-    Track rt = shown.red;
-    float a = 1.0;
-    if (lt.dir != UP && lt.low < DARK && li > lp) a = min(a, (lt.low + LUMA_STEP - 0.01 - lp) / (li - lp));
-    if (lt.dir != DOWN && li < lp) a = min(a, (lp - lt.high + LUMA_STEP - 0.01) / (lp - li));
-    if (rt.dir != UP && qi > qp) a = min(a, (rt.low + RED_STEP - 0.015 - qp) / (qi - qp));
-    float floorRed = rt.high - RED_STEP + 0.015;
-    if (rt.dir != DOWN && floorRed > 0.0 && qi < qp) a = min(a, (qp - floorRed) / (qp - qi));
-    vec3 held = floor(toSrgb(mix(before, linear, clamp(a, 0.0, 1.0))) * 255.0 + 0.5) / 255.0;
-    color = flashes(shown, toLinear(held)) ? previous : held;
+    float low = 0.0;
+    float high = 1.0;
+    color = previous;
+    for (int i = 0; i < 8; i++) {
+      float a = 0.5 * (low + high);
+      vec3 candidate = floor(toSrgb(mix(before, linear, a)) * 255.0 + 0.5) / 255.0;
+      if (flashes(shown, toLinear(candidate))) {
+        high = a;
+      } else {
+        low = a;
+        color = candidate;
+      }
+    }
   }
   shown = advance(shown, color == current ? linear : toLinear(color));
-  uvec2 seenBits = encode(seen);
-  uvec2 shownBits = encode(shown);
   colorOut = vec4(color, 1.0);
-  stateOut = uvec4(seenBits.x, shownBits.x, seenBits.y, shownBits.y);
+  stateOut = uvec4(encode(shown), encode(seen), 0u, 0u);
   maskOut = vec4(total(seen.slots) >= ${FLAG_TRANSITIONS}u ? 1.0 : 0.0, 0.0, 0.0, 1.0);
+}
+`;
+
+const DIM_FRAGMENT = `#version 300 es
+precision highp float;
+out vec4 fragColor;
+uniform sampler2D u_frame;
+void main() {
+  vec3 c = texelFetch(u_frame, ivec2(gl_FragCoord.xy), 0).rgb;
+  vec3 linear = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
+  float y = ${FALLBACK_LUMINANCE} * clamp(dot(linear, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+  float shade = y <= 0.0031308 ? y * 12.92 : 1.055 * pow(y, 1.0 / 2.4) - 0.055;
+  fragColor = vec4(vec3(shade), 1.0);
 }
 `;
 
@@ -272,6 +284,8 @@ export class AreaFlashLimiter {
   private readonly linear: WebGLTexture;
   private readonly locations = new Map<WebGLProgram, Map<string, WebGLUniformLocation | null>>();
   private targets: Targets | null = null;
+  private fallback: RenderTarget | null = null;
+  private dim: WebGLProgram | null = null;
   private current = 0;
   private fresh = true;
   private clock = 0;
@@ -322,14 +336,19 @@ export class AreaFlashLimiter {
     return { ...this.surface([texture]), texture, width, height };
   }
 
+  get degraded(): boolean {
+    return this.fallback !== null;
+  }
+
   target(width: number, height: number): RenderTarget {
-    const existing = this.targets?.input;
+    const existing = this.targets?.input ?? this.fallback;
     if (existing && existing.width === width && existing.height === height) return existing;
     this.release();
     const { gl } = this;
+    for (let i = 0; i < 16 && gl.getError() !== gl.NO_ERROR; i++);
     const grid = riskGrid(width, height);
     const mask = this.texture(width, height, gl.R8, gl.LINEAR);
-    const layer = () => this.surface([this.texture(width, height, gl.RGBA8, gl.NEAREST), this.texture(width, height, gl.RGBA32UI, gl.NEAREST), mask]);
+    const layer = () => this.surface([this.texture(width, height, gl.RGBA8, gl.NEAREST), this.texture(width, height, gl.RG32UI, gl.NEAREST), mask]);
     this.targets = {
       input: createTarget(gl, width, height, { internalFormat: gl.RGBA8, type: gl.UNSIGNED_BYTE, float: false }),
       mask,
@@ -348,7 +367,18 @@ export class AreaFlashLimiter {
       ].map((source) => createProgram(gl, FULLSCREEN_VERTEX, source)),
     };
     this.fresh = true;
-    return this.targets.input;
+    const surfaces = [...this.targets.history, ...this.targets.chain, this.targets.sums, this.targets.anchors, this.targets.spread, this.targets.gate];
+    const complete = surfaces.every((surface) => {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, surface.framebuffer);
+      return gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    });
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    if (complete && gl.getError() !== gl.OUT_OF_MEMORY && !gl.isContextLost()) return this.targets.input;
+    const input = this.targets.input;
+    this.release(false);
+    this.fallback = input;
+    this.dim ??= createProgram(gl, FULLSCREEN_VERTEX, DIM_FRAGMENT);
+    return input;
   }
 
   reset(): void {
@@ -367,6 +397,16 @@ export class AreaFlashLimiter {
 
   present(dtSec: number): void {
     const { gl, targets } = this;
+    if (this.fallback && this.dim) {
+      gl.disable(gl.BLEND);
+      gl.bindVertexArray(this.vao);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, this.fallback.width, this.fallback.height);
+      this.bind(this.dim, [["u_frame", this.fallback.texture]]);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.bindVertexArray(null);
+      return;
+    }
     if (!targets) return;
     const { input, grid, history } = targets;
     const next = 1 - this.current;
@@ -450,10 +490,14 @@ export class AreaFlashLimiter {
     readout.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
   }
 
-  release(): void {
+  release(input = true): void {
     const { gl, targets } = this;
+    if (input) {
+      deleteTarget(gl, this.fallback);
+      this.fallback = null;
+    }
     if (!targets) return;
-    deleteTarget(gl, targets.input);
+    if (input) deleteTarget(gl, targets.input);
     const textures = new Set<WebGLTexture>();
     for (const surface of [...targets.history, ...targets.chain, targets.sums, targets.anchors, targets.spread, targets.gate]) {
       gl.deleteFramebuffer(surface.framebuffer);
@@ -469,7 +513,7 @@ export class AreaFlashLimiter {
 
   dispose(): void {
     this.release();
-    for (const program of [this.limit, this.reduce]) this.gl.deleteProgram(program);
+    for (const program of [this.limit, this.reduce, this.dim]) if (program) this.gl.deleteProgram(program);
     this.gl.deleteTexture(this.linear);
     if (this.readout) {
       if (this.readout.sync) this.gl.deleteSync(this.readout.sync);

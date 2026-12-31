@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { AreaFlashLimiter, riskGrid, SLOT_SEC, SLOTS, slotClears } from "./areaFlash";
+import { AreaFlashLimiter, limiterBytes, riskGrid, SLOT_SEC, SLOTS, slotClears } from "./areaFlash";
+import { lowPowerCanvasSize, SAFE_MAX_PIXELS } from "./targets";
 import { reductionSizes } from "./flash";
 
-function recordingGl() {
+function recordingGl(error: string | null = null) {
   const calls: { name: string; args: unknown[] }[] = [];
   let id = 0;
   const gl = new Proxy({} as Record<string | symbol, unknown>, {
@@ -14,6 +15,9 @@ function recordingGl() {
         if (prop.startsWith("create")) return { id: ++id, kind: prop };
         if (prop === "getShaderParameter" || prop === "getProgramParameter") return true;
         if (prop === "getUniformLocation") return { name: args[1] };
+        if (prop === "checkFramebufferStatus") return "FRAMEBUFFER_COMPLETE";
+        if (prop === "getError") return error;
+        if (prop === "isContextLost") return false;
         return null;
       };
     },
@@ -73,5 +77,30 @@ describe("area flash limiter", () => {
     expect(fences).toBeGreaterThan(0);
     expect(watched.calls.filter((c) => c.name === "readPixels")).toHaveLength(fences);
     expect(limiter.risk).toBeNull();
+  });
+
+  it("fits the memory targets at the Safe Mode cap and the low power size", () => {
+    expect(1920 * 1080).toBeLessThanOrEqual(SAFE_MAX_PIXELS);
+    expect(limiterBytes(1920, 1080)).toBeLessThanOrEqual(64 * 2 ** 20);
+    const [w, h] = lowPowerCanvasSize(3840, 2160);
+    expect(Math.max(w, h)).toBeLessThanOrEqual(1280);
+    expect(limiterBytes(w, h)).toBeLessThanOrEqual(30 * 2 ** 20);
+    expect(limiterBytes(1280, 720)).toBeLessThanOrEqual(30 * 2 ** 20);
+  });
+
+  it("dims to a safe grey when its state cannot be allocated", () => {
+    const { gl, calls } = recordingGl("OUT_OF_MEMORY");
+    const limiter = new AreaFlashLimiter(gl);
+    const input = limiter.target(1920, 1080);
+    expect(limiter.degraded).toBe(true);
+    expect(limiter.target(1920, 1080)).toBe(input);
+    const before = calls.length;
+    limiter.present(1 / 60);
+    const frame = calls.slice(before);
+    expect(frame.filter((c) => c.name === "drawArrays")).toHaveLength(1);
+    expect(frame.some((c) => c.name === "bindFramebuffer" && c.args[1] === null)).toBe(true);
+    expect(frame.some((c) => c.name === "blitFramebuffer")).toBe(false);
+    expect(calls.filter((c) => c.name === "deleteTexture").length).toBeGreaterThan(5);
+    limiter.dispose();
   });
 });
