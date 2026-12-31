@@ -1,4 +1,5 @@
 import type { MessageKey, Translator } from "../i18n";
+import type { ParamValues } from "../preset/bindings";
 import type { Preset, Rgb } from "../preset/format";
 import { type ParamControl, type ParamValue, paramControls, rgbToHex, sanitizeValue } from "../ui/customizerModel";
 
@@ -20,6 +21,27 @@ export function draftControls(valid: Preset | null, value: Json | null): ParamCo
   });
 }
 
+export function draftValues(controls: readonly ParamControl[], params: Json | null): ParamValues {
+  const out: Record<string, ParamValue> = {};
+  for (const control of controls) {
+    const decl = params?.[control.id];
+    out[control.id] = sanitizeValue(control, isObject(decl) ? decl["default"] : undefined, false);
+  }
+  return out;
+}
+
+export function paramDefaults(preset: Preset): ParamValues {
+  return Object.fromEntries(Object.entries(preset.params ?? {}).map(([id, decl]) => [id, decl.default]));
+}
+
+export function sameExceptDefaults(a: Preset, b: Preset): boolean {
+  const strip = (preset: Preset) => ({
+    ...preset,
+    params: Object.fromEntries(Object.entries(preset.params ?? {}).map(([id, decl]) => [id, { ...decl, default: null }])),
+  });
+  return JSON.stringify(strip(a)) === JSON.stringify(strip(b));
+}
+
 export type ParamsState =
   | { readonly kind: "controls"; readonly controls: readonly ParamControl[]; readonly values: Json; readonly disabled: boolean }
   | { readonly kind: "message"; readonly message: MessageKey };
@@ -29,10 +51,12 @@ interface Row {
   readonly show: (value: ParamValue) => void;
 }
 
-const decimals = (step: number) => {
-  const text = String(step);
-  const dot = text.indexOf(".");
-  return dot < 0 ? 0 : Math.min(6, text.length - dot - 1);
+export const decimals = (step: number): number => {
+  if (!Number.isFinite(step) || step <= 0) return 0;
+  const [mantissa = "", exponent = "0"] = String(step).toLowerCase().split("e");
+  const dot = mantissa.indexOf(".");
+  const places = (dot < 0 ? 0 : mantissa.length - dot - 1) - Number(exponent);
+  return Math.max(0, Math.min(10, places));
 };
 
 export class ParamsView {

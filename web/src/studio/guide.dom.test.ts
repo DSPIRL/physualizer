@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createTranslator } from "../i18n";
-import { checkDraft, isParamPath, WORKSPACE_TABS, type WorkspaceTab } from "./diagnostics";
+import { checkDraft, isParamPath, type StudioDiagnostic, WORKSPACE_TABS, workspaceCounts, type WorkspaceTab } from "./diagnostics";
 import { chooseTemplate, confirmDialog } from "./dialogs";
 import { Draft, draftText } from "./draft";
 import { bindFileDrop, readImport } from "./importer";
@@ -11,9 +11,9 @@ import { BUILTINS, CONSTANTS } from "../expr/builtins";
 import { BUNDLED } from "../preset/bundled";
 import type { Preset } from "../preset/format";
 import { CodeEditor } from "./editor";
-import { draftControls, ParamsView } from "./params";
-import { FUNCTION_ARGS, ReferencePanel, referenceEntries } from "./reference";
-import { leaveIsSafe } from "./session";
+import { decimals, draftControls, draftValues, paramDefaults, ParamsView, sameExceptDefaults } from "./params";
+import { canInsert, FUNCTION_ARGS, ReferencePanel, referenceEntries } from "./reference";
+import { leaveIsSafe, StudioDocument } from "./session";
 import { TEMPLATES } from "./templates";
 import { presetAddress, UnloadGuard, untitledAtRisk } from "./untitled";
 
@@ -43,7 +43,7 @@ describe("templates", () => {
       const name = t.t(template.name);
       expect(name).not.toBe(template.name);
       expect(t.t(template.description)).not.toBe(template.description);
-      const preset = template.build(name, t.t(template.description));
+      const preset = template.build(name, t.t(template.description), (key) => t.t(key));
       const result = checkDraft(draftText(preset));
       expect(result.diagnostics).toEqual([]);
       expect(result.ok).toBe(true);
@@ -165,13 +165,13 @@ describe("quick reference", () => {
   });
 
   it("describes every input, output and element field of the bundled presets and templates", () => {
-    const presets = [...BUNDLED.entries.map((e) => e.preset), ...TEMPLATES.map((tpl) => tpl.build("x", "y") as unknown as Preset)];
+    const presets = [...BUNDLED.entries.map((e) => e.preset), ...TEMPLATES.map((tpl) => tpl.build("x", "y", (key) => t.t(key)) as unknown as Preset)];
     for (const preset of presets) {
       for (const entry of referenceEntries(t, preset)) {
         expect(entry.description, `${preset.meta.name} ${entry.name}`).not.toMatch(/studio\.|^Field of/);
       }
     }
-    const bars = referenceEntries(t, (TEMPLATES[0]?.build("x", "y") ?? null) as Preset | null);
+    const bars = referenceEntries(t, (TEMPLATES[0]?.build("x", "y", (key) => t.t(key)) ?? null) as Preset | null);
     expect(bars.some((e) => e.section === "elements" && e.name === "bars.height")).toBe(true);
     expect(bars.some((e) => e.section === "inputs" && e.name === "params.hue")).toBe(true);
     expect(bars.find((e) => e.name === "audio.bands")?.type).toMatch(/^float\[\d+\]$/);
@@ -230,7 +230,7 @@ describe("quick reference", () => {
 });
 
 describe("params view", () => {
-  const preset = () => TEMPLATES.find((tpl) => tpl.id === "feedback_trails")?.build("x", "y") as unknown as Preset & Record<string, unknown>;
+  const preset = () => TEMPLATES.find((tpl) => tpl.id === "feedback_trails")?.build("x", "y", (key) => t.t(key)) as unknown as Preset & Record<string, unknown>;
 
   it("sets a param default through the draft", () => {
     const draft = new Draft(preset());
@@ -292,7 +292,7 @@ describe("params view", () => {
 
 describe("import", () => {
   const file = (text: string, name = "x.physualizer.json") => new File([text], name, { type: "application/json" });
-  const valid = () => draftText(TEMPLATES[0]?.build("Imported", "A test"));
+  const valid = () => draftText(TEMPLATES[0]?.build("Imported", "A test", (key) => t.t(key)));
 
   it("accepts a valid preset", async () => {
     const result = await readImport(file(valid()));
@@ -380,5 +380,69 @@ describe("untitled presets", () => {
     guard.sync(false);
     expect(guard.armed).toBe(false);
     expect(unload()).toBe(false);
+  });
+});
+
+describe("review fixes", () => {
+  const trails = () => TEMPLATES.find((tpl) => tpl.id === "feedback_trails")?.build("x", "y", (key) => t.t(key)) as unknown as Preset;
+
+  it("inserts from the reference only on an editable Code tab", () => {
+    expect(canInsert("code", false)).toBe(true);
+    expect(canInsert("code", true)).toBe(false);
+    for (const view of ["params", "json", "background", "feedback", "post"]) expect(canInsert(view, false)).toBe(false);
+  });
+
+  it("marks an imported untitled document as needing a warning, but not an untouched template", () => {
+    const imported = new StudioDocument(trails());
+    imported.open(null, trails());
+    imported.touch();
+    expect(untitledAtRisk(imported)).toBe(true);
+    expect(leaveIsSafe("skipped", imported)).toBe(false);
+    const template = new StudioDocument(trails());
+    template.open(null, trails());
+    expect(untitledAtRisk(template)).toBe(false);
+    expect(leaveIsSafe("skipped", template)).toBe(true);
+  });
+
+  it("drives live params and skips a rebuild when only defaults changed", () => {
+    const before = trails();
+    const after = structuredClone(before) as Preset & { params: Record<string, { default: unknown }> };
+    after.params["spin"] = { ...after.params["spin"], default: 0.8 } as never;
+    expect(sameExceptDefaults(before, after)).toBe(true);
+    expect(paramDefaults(after)).toEqual({ spin: 0.8, trails: true });
+    const moved = structuredClone(after) as Preset & { code: string };
+    moved.code += "\n";
+    expect(sameExceptDefaults(before, moved)).toBe(false);
+    const ranged = structuredClone(before) as Preset & { params: Record<string, Record<string, unknown>> };
+    (ranged.params["spin"] as Record<string, unknown>)["max"] = 2;
+    expect(sameExceptDefaults(before, ranged)).toBe(false);
+    const controls = draftControls(before, before as unknown as Record<string, unknown>);
+    expect(draftValues(controls, { spin: { type: "number", default: 5 }, trails: { type: "boolean", default: false } })).toEqual({ spin: 1, trails: false });
+  });
+
+  it("counts params problems on the Params tab only", () => {
+    const d = (where: string): StudioDiagnostic => ({ tab: "json", line: 3, column: 1, length: 1, where, message: "x" });
+    const list = [d("params.spin.default"), d("meta.name"), { ...d("code"), tab: "code" as const }];
+    const counts = workspaceCounts(list, true);
+    expect(counts.params).toBe(1);
+    expect(counts.json).toBe(1);
+    expect(counts.code).toBe(1);
+    expect(Object.values(counts).reduce((a, b) => a + b, 0)).toBe(list.length);
+    expect(workspaceCounts(list, false)).toMatchObject({ params: 0, json: 2 });
+  });
+
+  it("counts decimals of plain and scientific steps", () => {
+    expect(decimals(1)).toBe(0);
+    expect(decimals(0.05)).toBe(2);
+    expect(decimals(1e-5)).toBe(5);
+    expect(decimals(2.5e-7)).toBe(8);
+    expect(decimals(1e21)).toBe(0);
+  });
+
+  it("translates template param labels", () => {
+    const labels = TEMPLATES.flatMap((tpl) => Object.values((tpl.build("x", "y", (key) => t.t(key)) as { params: Record<string, { label: string }> }).params).map((p) => p.label));
+    expect(labels).toEqual(["Hue", "Colour", "Size", "Spin", "Long trails"]);
+    const keys = TEMPLATES.flatMap((tpl) => Object.values((tpl.build("x", "y", (key) => key) as { params: Record<string, { label: string }> }).params).map((p) => p.label));
+    expect(keys.every((k) => k.startsWith("studio.template_label_"))).toBe(true);
   });
 });

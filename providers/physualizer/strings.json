@@ -443,6 +443,11 @@
       "template_pulse_description": "One glowing circle that grows on every beat.",
       "template_trails": "Feedback trails",
       "template_trails_description": "A waveform ring leaving spinning trails through feedback.",
+      "template_label_hue": "Hue",
+      "template_label_colour": "Colour",
+      "template_label_size": "Size",
+      "template_label_spin": "Spin",
+      "template_label_trails": "Long trails",
       "meters": "Audio meters",
       "meter_bass": "Bass",
       "meter_mid": "Mid",
@@ -454,7 +459,7 @@
       "reference_search": "Search the reference",
       "reference_empty": "Nothing matches.",
       "reference_insert": "Insert {0}",
-      "reference_readonly": "Open an editable tab to insert names.",
+      "reference_readonly": "Open the Code tab of an editable preset to insert names.",
       "reference_count": "{0} shown",
       "ref": {
         "section": {

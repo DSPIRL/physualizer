@@ -202,6 +202,8 @@ const SECTION_KEYS: Readonly<Record<ReferenceSection, MessageKey>> = {
   elements: "studio.ref.section.elements",
 };
 
+export const canInsert = (view: string, readOnly: boolean): boolean => view === "code" && !readOnly;
+
 export interface ReferenceTarget {
   readonly editable: () => boolean;
   readonly insert: (text: string, caret: number) => void;

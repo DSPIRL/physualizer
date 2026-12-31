@@ -32,15 +32,14 @@ import { askForToken, forgetToken, rememberedToken } from "../ui/token";
 import { viewerContext, withIngress } from "../viewer";
 import {
   checkDraft,
-  countByTab,
   EDITOR_TABS,
   type EditorTab,
-  isParamPath,
   problemDiagnostic,
   SHADER_TABS,
   shaderDiagnostics,
   type StudioDiagnostic,
   WORKSPACE_TABS,
+  workspaceCounts,
   type WorkspaceTab,
 } from "./diagnostics";
 import { DRAFT_KEY_PREFIX, DraftStore, recoveryFor, type StoredDraft } from "./draft";
@@ -50,8 +49,8 @@ import { Banner, isShaderTab, PreviewFrame, TabStrip, tabState, waitingBanner } 
 import { chooseTemplate, confirmDialog } from "./dialogs";
 import { AudioMeters } from "./meters";
 import { bindFileDrop, readImport } from "./importer";
-import { draftControls, draftParams, ParamsView } from "./params";
-import { ReferencePanel } from "./reference";
+import { draftControls, draftParams, draftValues, paramDefaults, ParamsView, sameExceptDefaults } from "./params";
+import { canInsert, ReferencePanel } from "./reference";
 import { TEMPLATES } from "./templates";
 import { presetAddress, UnloadGuard, untitledAtRisk } from "./untitled";
 import { DraftKeeper, ExternalDrafts, feedOutcome, leaveIsSafe, type PersistResult, StudioDocument } from "./session";
@@ -311,6 +310,7 @@ function start(
   let tab: EditorTab = "code";
   let view: WorkspaceTab = "code";
   let lastGood: Preset | null = null;
+  let activePreset: Preset | null = null;
   const drafts = new DraftStore(storage);
   drafts.sweep();
   let draftsWarned = false;
@@ -350,6 +350,10 @@ function start(
           return;
         }
         if (tab === "json") editor.value = doc.draft.json;
+        if (activePreset && stage.activeEntry?.id === entryId()) {
+          const value = doc.draft.value;
+          stage.setParams(draftValues(draftControls(lastGood, value), draftParams(value)));
+        }
         markDirty();
         updateTabs();
         scheduleCheck();
@@ -368,7 +372,7 @@ function start(
     }
     paramsView.render({ kind: "controls", controls: draftControls(lastGood, value), values: draftParams(value) ?? {}, disabled: doc.locked });
   };
-  const reference = guide ? new ReferencePanel(t, { editable: () => !editor.readOnly, insert: (text, caret) => editor.insert(text, caret) }) : null;
+  const reference = guide ? new ReferencePanel(t, { editable: () => canInsert(view, editor.readOnly), insert: (text, caret) => editor.insert(text, caret) }) : null;
   if (reference) editors.append(reference.element);
 
   const unloadGuard = guide ? new UnloadGuard(window) : null;
@@ -380,6 +384,7 @@ function start(
   const syncLocks = () => {
     editor.readOnly = doc.locked || (tab !== "json" && !doc.draft.editable);
     nameInput.readOnly = !doc.editable;
+    importButton.disabled = doc.locked;
     reference?.syncEditable();
     renderParams();
   };
@@ -399,8 +404,8 @@ function start(
   const all = () => [...checkProblems, ...runtimeProblems];
   const updateTabs = () => {
     const diagnostics = all();
-    const counts = { ...countByTab(diagnostics), params: diagnostics.filter((d) => isParamPath(d.where)).length };
-    for (const key of tabList) tabs.render(key, t.t(TAB_KEYS[key]), tabState(key, (layer) => doc.draft.hasLayer(layer), counts), t);
+    const tabCounts = workspaceCounts(diagnostics, guide);
+    for (const key of tabList) tabs.render(key, t.t(TAB_KEYS[key]), tabState(key, (layer) => doc.draft.hasLayer(layer), tabCounts), t);
     layerHint.hidden = !(isShaderTab(view) && doc.draft.editable && !doc.draft.hasLayer(view));
     layerHint.textContent = t.t("studio.no_layer", t.t(TAB_KEYS[tab]));
   };
@@ -493,7 +498,11 @@ function start(
       reference?.setPreset(result.preset);
       if (shadersAllowed(result.preset)) {
         runtimeProblems = [];
-        stage.activate(draftEntry(result.preset), undefined, false);
+        if (guide && activePreset && stage.activeEntry?.id === entryId() && sameExceptDefaults(activePreset, result.preset)) {
+          stage.setParams(paramDefaults(result.preset));
+        } else {
+          activePreset = stage.activate(draftEntry(result.preset), undefined, false) ? result.preset : null;
+        }
       }
     }
     showDiagnostics();
@@ -647,7 +656,7 @@ function start(
   newButton.addEventListener("click", () => {
     void chooseTemplate(overlay, t, TEMPLATES).then((template) => {
       if (!template) return;
-      void switchTo(() => load(null, template.build(t.t(template.name), t.t(template.description)), { flush: false }));
+      void switchTo(() => load(null, template.build(t.t(template.name), t.t(template.description), (key) => t.t(key)), { flush: false }));
     });
   });
   nameInput.addEventListener("input", () => {
@@ -666,6 +675,7 @@ function start(
     const canStore = store !== null && storeReady;
     const baseId = doc.baseId;
     saveAsButton.disabled = !canStore || doc.locked;
+    importButton.disabled = doc.locked;
     saveButton.disabled = !canStore || doc.locked || !baseId || !editable.has(baseId);
     saveButton.title = baseId?.startsWith("bundled:") ? t.t("studio.read_only") : "";
     connection.textContent = canStore ? t.t("studio.connected_short") : t.t("studio.offline");
@@ -697,6 +707,7 @@ function start(
       fillPicker();
       if (settled !== "stale") {
         banner.hide("recovery");
+        banner.hide("import");
         markDirty(false);
         presetSelect.value = saved.id;
         if (settled === "edited") persistDraft();
@@ -733,6 +744,7 @@ function start(
   saveButton.addEventListener("click", () => void saveWith("current"));
   saveAsButton.addEventListener("click", () => void saveWith("new"));
   const importFile = async (file: File) => {
+    if (doc.locked) return;
     let result;
     try {
       result = await readImport(file, { capabilities, id: "studio:import" });
@@ -751,8 +763,10 @@ function start(
       return;
     }
     const preset = result.preset;
+    if (doc.locked) return;
     await switchTo(() => {
       load(null, preset, { flush: false });
+      markDirty();
       banner.show({ topic: "import", tone: "info", text: t.t("studio.import_done", preset.meta.name || file.name) });
     });
   };
@@ -763,7 +777,7 @@ function start(
       importInput.value = "";
       if (file) void importFile(file);
     });
-    bindFileDrop(root, (file) => void importFile(file), () => !modalOpen(overlay) && !switching);
+    bindFileDrop(root, (file) => void importFile(file), () => !modalOpen(overlay) && !switching && !doc.locked);
   }
   exportButton.addEventListener("click", () => {
     const body = doc.draft.value;
@@ -1074,7 +1088,7 @@ function start(
     beat.advance(dt);
     const beats = applyBeatOverrides(beat, overrides);
     const current = applyFeatureOverrides(features, overrides);
-    meters?.update(
+    if (root.hidden === false) meters?.update(
       { bass: current.levels.bass.fast, mid: current.levels.mid.fast, treb: current.levels.treb.fast, rms: current.levels.rms.fast },
       beats.pulse,
       beat.count,

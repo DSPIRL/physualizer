@@ -164,6 +164,12 @@ export function checkDraft(jsonText: string, options: CheckOptions = {}): DraftC
   return { ok: true, preset, diagnostics: [] };
 }
 
+export function workspaceCounts(diagnostics: readonly StudioDiagnostic[], withParams: boolean): Record<WorkspaceTab, number> {
+  const counts = countByTab(diagnostics);
+  const params = withParams ? diagnostics.filter((d) => d.tab === "json" && isParamPath(d.where)).length : 0;
+  return { ...counts, json: counts.json - params, params };
+}
+
 export function countByTab(diagnostics: readonly StudioDiagnostic[]): Record<EditorTab, number> {
   const counts = Object.fromEntries(EDITOR_TABS.map((tab) => [tab, 0])) as Record<EditorTab, number>;
   for (const d of diagnostics) counts[d.tab]++;
