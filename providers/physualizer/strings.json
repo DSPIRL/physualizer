@@ -391,7 +391,8 @@
       "unsaved": "Unsaved changes",
       "runtime": "While running: {0}",
       "disabled": "The Studio is turned off.",
-      "connect": "Connect to Music Assistant",
+      "connect": "Connect",
+      "connect_title": "Connect to Music Assistant",
       "connected": "Connected to the preset store",
       "discard": "Discard your unsaved changes?",
       "group_bundled": "Bundled",
@@ -410,7 +411,12 @@
       "recovered_broken": "Recovered an unsaved draft that has problems",
       "revert": "Revert",
       "discard_draft": "Discard draft",
-      "dismiss": "Dismiss"
+      "dismiss": "Dismiss",
+      "external_draft": "Another tab saved a newer unsaved draft of this preset",
+      "load_external": "Load it",
+      "keep_mine": "Keep mine",
+      "waiting_preset": "Waiting for the preset store to open the requested preset. This one is read-only until then.",
+      "drafts_off": "Draft recovery is off because this browser does not let the Studio store data."
     },
     "browser": {
       "title": "Presets",

@@ -106,53 +106,109 @@ export interface StoredDraft {
   readonly base: string;
   readonly json: string;
   readonly savedAt: number;
+  readonly writer: string;
 }
 
 export type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+export type PutResult = "ok" | "conflict" | "failed";
+
+const randomWriter = (): string => {
+  try {
+    return crypto.randomUUID();
+  } catch {
+    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  }
+};
+
+function parseRecord(base: string, raw: string): StoredDraft | null {
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (!isObject(value) || value["base"] !== base || typeof value["json"] !== "string") return null;
+    const savedAt = typeof value["savedAt"] === "number" && Number.isFinite(value["savedAt"]) ? value["savedAt"] : 0;
+    const writer = typeof value["writer"] === "string" ? value["writer"] : "";
+    return { base, json: value["json"], savedAt, writer };
+  } catch {
+    return null;
+  }
+}
 
 export class DraftStore {
+  private readonly seen = new Map<string, number>();
+
   constructor(
     private readonly storage: DraftStorage | null,
     private readonly now: () => number = () => Date.now(),
+    readonly writer: string = randomWriter(),
   ) {}
 
-  get(base: string): StoredDraft | null {
+  get available(): boolean {
+    return this.storage !== null;
+  }
+
+  private read(base: string): StoredDraft | null | undefined {
     let raw: string | null = null;
     try {
       raw = this.storage?.getItem(DRAFT_KEY_PREFIX + base) ?? null;
     } catch {
-      return null;
+      return undefined;
     }
     if (raw === null) return null;
-    try {
-      const value: unknown = JSON.parse(raw);
-      if (isObject(value) && value["base"] === base && typeof value["json"] === "string") {
-        const savedAt = typeof value["savedAt"] === "number" && Number.isFinite(value["savedAt"]) ? value["savedAt"] : 0;
-        return { base, json: value["json"], savedAt };
-      }
-    } catch {
-      this.clear(base);
-      return null;
-    }
-    this.clear(base);
-    return null;
+    const record = parseRecord(base, raw);
+    if (!record) this.remove(base);
+    return record;
   }
 
-  put(base: string, json: string): boolean {
-    try {
-      this.storage?.setItem(DRAFT_KEY_PREFIX + base, JSON.stringify({ base, json, savedAt: this.now() }));
-      return this.storage !== null;
-    } catch {
-      return false;
-    }
-  }
-
-  clear(base: string): void {
+  private remove(base: string): void {
     try {
       this.storage?.removeItem(DRAFT_KEY_PREFIX + base);
     } catch {
       return;
     }
+  }
+
+  private owns(record: StoredDraft): boolean {
+    return record.writer === this.writer || record.savedAt <= (this.seen.get(record.base) ?? Number.NEGATIVE_INFINITY);
+  }
+
+  get(base: string): StoredDraft | null {
+    const record = this.read(base) ?? null;
+    this.seen.set(base, record?.savedAt ?? 0);
+    return record;
+  }
+
+  acknowledge(record: StoredDraft): void {
+    this.seen.set(record.base, Math.max(record.savedAt, this.seen.get(record.base) ?? 0));
+  }
+
+  put(base: string, json: string): PutResult {
+    if (!this.storage) return "failed";
+    const existing = this.read(base);
+    if (existing === undefined) return "failed";
+    if (existing && !this.owns(existing)) return "conflict";
+    if (existing?.json === json && existing.writer === this.writer) return "ok";
+    const savedAt = Math.max(this.now(), (existing?.savedAt ?? 0) + 1, (this.seen.get(base) ?? 0) + 1);
+    try {
+      this.storage.setItem(DRAFT_KEY_PREFIX + base, JSON.stringify({ base, json, savedAt, writer: this.writer }));
+    } catch {
+      return "failed";
+    }
+    this.seen.set(base, savedAt);
+    return "ok";
+  }
+
+  clear(base: string, onlyJson?: string): boolean {
+    const existing = this.read(base);
+    if (!existing) return existing === null;
+    if (!this.owns(existing) || (onlyJson !== undefined && existing.json !== onlyJson)) return false;
+    this.remove(base);
+    return true;
+  }
+
+  foreign(key: string | null, value: string | null): StoredDraft | null {
+    if (!key?.startsWith(DRAFT_KEY_PREFIX) || value === null) return null;
+    const record = parseRecord(key.slice(DRAFT_KEY_PREFIX.length), value);
+    if (!record || record.writer === this.writer) return null;
+    return record.savedAt > (this.seen.get(record.base) ?? Number.NEGATIVE_INFINITY) ? record : null;
   }
 }
 

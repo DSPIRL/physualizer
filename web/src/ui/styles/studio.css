@@ -185,7 +185,7 @@ button, select, input[type="text"] {
   flex: none;
 }
 
-.studio-banner[data-kind="broken"] {
+.studio-banner[data-tone="warn"] {
   background: var(--warn-soft);
   border-bottom-color: rgb(251 191 36 / 0.45);
 }
@@ -194,8 +194,20 @@ button, select, input[type="text"] {
   flex: 0 1 auto;
 }
 
-.studio-banner .icon-button {
+.banner-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.studio-banner .banner-dismiss {
   margin-left: auto;
+}
+
+.studio-notice {
+  margin: 0;
+  color: var(--warn);
+  font-size: var(--text-sm);
 }
 
 .studio-main {
@@ -267,7 +279,7 @@ button, select, input[type="text"] {
 }
 
 .tab:focus-visible {
-  box-shadow: inset 0 0 0 2px #8ab4ff;
+  box-shadow: inset 0 0 0 2px var(--focus-color);
 }
 
 .tab.has-errors .tab-label {
@@ -405,7 +417,7 @@ button, select, input[type="text"] {
 }
 
 .editor-input:focus-visible {
-  box-shadow: inset 0 0 0 2px #8ab4ff;
+  box-shadow: inset 0 0 0 2px var(--focus-color);
 }
 
 .editor-input:read-only {

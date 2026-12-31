@@ -41,7 +41,11 @@ export class CodeEditor {
   private marks: readonly EditorMark[] = [];
   private escapeArmed = false;
 
-  constructor(label: string, onInput: (text: string) => void) {
+  constructor(
+    label: string,
+    onInput: (text: string) => void,
+    private readonly onEscapeChange: (armed: boolean) => void = () => undefined,
+  ) {
     const root = document.createElement("div");
     root.className = "editor";
     this.gutter = document.createElement("div");
@@ -68,6 +72,7 @@ export class CodeEditor {
     });
     this.textarea.addEventListener("scroll", () => this.syncScroll());
     this.textarea.addEventListener("blur", () => this.setEscaped(false));
+    this.textarea.addEventListener("pointerdown", () => this.setEscaped(false));
     this.textarea.addEventListener("keydown", (event) => {
       if (event.key === "Escape" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
         this.setEscaped(true);
@@ -127,8 +132,10 @@ export class CodeEditor {
   }
 
   private setEscaped(value: boolean): void {
+    if (this.escapeArmed === value) return;
     this.escapeArmed = value;
     this.element.classList.toggle("escaped", value);
+    this.onEscapeChange(value);
   }
 
   private render(): void {

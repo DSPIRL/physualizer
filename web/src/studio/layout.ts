@@ -63,48 +63,152 @@ export class PreviewFrame {
   }
 }
 
-export type BannerKind = "recovered" | "broken";
+export interface BannerAction {
+  readonly label: string;
+  readonly run: () => void;
+}
 
-export class RecoveryBanner {
+export interface BannerContent {
+  readonly topic: string;
+  readonly tone: "info" | "warn";
+  readonly text: string;
+  readonly actions?: readonly BannerAction[];
+  readonly onDismiss?: () => void;
+}
+
+export class Banner {
   readonly element: HTMLElement;
   private readonly text: HTMLElement;
-  private readonly action: HTMLButtonElement;
-  private readonly dismiss: HTMLButtonElement;
-  private onAction: () => void = () => undefined;
+  private readonly actions: HTMLElement;
+  private current: BannerContent | null = null;
 
-  constructor(private readonly t: Translator) {
+  constructor(t: Translator) {
     this.element = document.createElement("div");
     this.element.className = "studio-banner";
     this.element.setAttribute("role", "status");
     this.element.hidden = true;
     this.text = span("banner-text");
-    this.action = document.createElement("button");
-    this.action.type = "button";
-    this.action.addEventListener("click", () => this.onAction());
-    this.dismiss = document.createElement("button");
-    this.dismiss.type = "button";
-    this.dismiss.className = "icon-button";
-    this.dismiss.setAttribute("aria-label", t.t("studio.dismiss"));
-    this.dismiss.title = t.t("studio.dismiss");
-    this.dismiss.append(icon("close", { size: 16 }));
-    this.dismiss.addEventListener("click", () => this.hide());
-    this.element.append(icon("info", { size: 16 }), this.text, this.action, this.dismiss);
+    this.actions = span("banner-actions");
+    const dismiss = document.createElement("button");
+    dismiss.type = "button";
+    dismiss.className = "icon-button banner-dismiss";
+    dismiss.setAttribute("aria-label", t.t("studio.dismiss"));
+    dismiss.title = t.t("studio.dismiss");
+    dismiss.append(icon("close", { size: 16 }));
+    dismiss.addEventListener("click", () => {
+      const content = this.current;
+      this.hide();
+      content?.onDismiss?.();
+    });
+    this.element.append(icon("info", { size: 16 }), this.text, this.actions, dismiss);
   }
 
-  get kind(): BannerKind | null {
-    return this.element.hidden ? null : (this.element.dataset["kind"] as BannerKind);
+  get topic(): string | null {
+    return this.current?.topic ?? null;
   }
 
-  show(kind: BannerKind, onAction: () => void): void {
-    this.onAction = onAction;
-    this.element.dataset["kind"] = kind;
-    this.text.textContent = this.t.t(kind === "broken" ? "studio.recovered_broken" : "studio.recovered");
-    this.action.textContent = this.t.t(kind === "broken" ? "studio.discard_draft" : "studio.revert");
+  show(content: BannerContent): void {
+    this.current = content;
+    this.element.dataset["tone"] = content.tone;
+    this.text.textContent = content.text;
+    this.actions.replaceChildren(
+      ...(content.actions ?? []).map((action) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = action.label;
+        button.addEventListener("click", () => {
+          if (this.current === content) action.run();
+        });
+        return button;
+      }),
+    );
     this.element.hidden = false;
   }
 
-  hide(): void {
+  hide(topic?: string): void {
+    if (topic !== undefined && this.current?.topic !== topic) return;
+    this.current = null;
     this.element.hidden = true;
-    this.onAction = () => undefined;
+    this.actions.replaceChildren();
+  }
+}
+
+export function stepTab(count: number, index: number, key: string): number | null {
+  if (count === 0) return null;
+  if (key === "ArrowRight") return (index + 1) % count;
+  if (key === "ArrowLeft") return (index - 1 + count) % count;
+  if (key === "Home") return 0;
+  if (key === "End") return count - 1;
+  return null;
+}
+
+export class TabStrip<T extends string> {
+  readonly element: HTMLElement;
+  private readonly buttons = new Map<T, HTMLButtonElement>();
+  private readonly rendered = new Map<T, string>();
+  private selectedTab: T | null = null;
+
+  constructor(
+    tabs: readonly T[],
+    private readonly idPrefix: string,
+    onSelect: (tab: T) => void,
+  ) {
+    this.element = document.createElement("div");
+    this.element.className = "tabs";
+    this.element.setAttribute("role", "tablist");
+    for (const tab of tabs) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "tab";
+      button.id = this.id(tab);
+      button.tabIndex = -1;
+      button.setAttribute("role", "tab");
+      button.setAttribute("aria-selected", "false");
+      button.addEventListener("click", () => onSelect(tab));
+      this.buttons.set(tab, button);
+      this.element.append(button);
+    }
+    this.element.addEventListener("keydown", (event) => {
+      const order = [...this.buttons.keys()];
+      const index = order.findIndex((tab) => this.buttons.get(tab) === event.target);
+      if (index < 0 || event.altKey || event.ctrlKey || event.metaKey) return;
+      const next = stepTab(order.length, index, event.key);
+      if (next === null) return;
+      event.preventDefault();
+      const tab = order[next];
+      if (tab === undefined) return;
+      onSelect(tab);
+      this.buttons.get(tab)?.focus();
+    });
+  }
+
+  id(tab: T): string {
+    return `${this.idPrefix}-${tab}`;
+  }
+
+  button(tab: T): HTMLButtonElement | undefined {
+    return this.buttons.get(tab);
+  }
+
+  get selected(): T | null {
+    return this.selectedTab;
+  }
+
+  select(tab: T): void {
+    this.selectedTab = tab;
+    for (const [key, button] of this.buttons) {
+      const on = key === tab;
+      button.setAttribute("aria-selected", String(on));
+      button.tabIndex = on ? 0 : -1;
+    }
+  }
+
+  render(tab: T, label: string, state: TabState, t: Translator): boolean {
+    const button = this.buttons.get(tab);
+    const key = `${label}|${state.layer}|${state.errors}`;
+    if (!button || this.rendered.get(tab) === key) return false;
+    this.rendered.set(tab, key);
+    renderTab(button, label, state, t);
+    return true;
   }
 }

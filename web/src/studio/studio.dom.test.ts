@@ -5,7 +5,8 @@ import { checkDraft, countByTab } from "./diagnostics";
 import { Draft, DRAFT_KEY_PREFIX, DraftStore, draftText, recoveryFor } from "./draft";
 import { CodeEditor } from "./editor";
 import { bindSaveShortcut, isSaveShortcut, type SaveAction, saveAction } from "./keys";
-import { PreviewFrame, RecoveryBanner, renderTab, tabState } from "./layout";
+import { Banner, PreviewFrame, renderTab, stepTab, TabStrip, tabState } from "./layout";
+import { StudioDocument } from "./session";
 
 const t = createTranslator({ url: "en", storage: null, languages: [] });
 
@@ -31,10 +32,10 @@ const press = (target: EventTarget, key: string, init: KeyboardEventInit = {}) =
 describe("draft store", () => {
   it("keeps drafts per base preset and clears them", () => {
     const storage = new MemoryStorage();
-    const store = new DraftStore(storage, () => 42);
-    expect(store.put("bundled:orbit", "{}")).toBe(true);
+    const store = new DraftStore(storage, () => 42, "me");
+    expect(store.put("bundled:orbit", "{}")).toBe("ok");
     store.put("user:a", '{"a":1}');
-    expect(store.get("bundled:orbit")).toEqual({ base: "bundled:orbit", json: "{}", savedAt: 42 });
+    expect(store.get("bundled:orbit")).toEqual({ base: "bundled:orbit", json: "{}", savedAt: 42, writer: "me" });
     expect(store.get("user:a")?.json).toBe('{"a":1}');
     expect(store.get("user:b")).toBeNull();
     store.clear("bundled:orbit");
@@ -65,17 +66,18 @@ describe("draft store", () => {
       },
     };
     const store = new DraftStore(failing);
-    expect(store.put("a", "{}")).toBe(false);
+    expect(store.put("a", "{}")).toBe("failed");
     expect(store.get("a")).toBeNull();
     expect(() => store.clear("a")).not.toThrow();
-    expect(new DraftStore(null).put("a", "{}")).toBe(false);
+    expect(new DraftStore(null).put("a", "{}")).toBe("failed");
+    expect(new DraftStore(null).available).toBe(false);
   });
 });
 
 describe("draft recovery", () => {
   const base = draftText(orbit);
   const valid = (json: string) => checkDraft(json).ok;
-  const stored = (json: string) => ({ base: "bundled:orbit", json, savedAt: 1 });
+  const stored = (json: string) => ({ base: "bundled:orbit", json, savedAt: 1, writer: "w" });
 
   it("ignores missing drafts and drafts equal to the stored preset", () => {
     expect(recoveryFor(null, base, valid)).toEqual({ kind: "none" });
@@ -107,25 +109,157 @@ describe("draft recovery", () => {
   });
 });
 
-describe("recovery banner", () => {
-  it("offers Revert for a healthy draft and Discard for a broken one", () => {
-    const banner = new RecoveryBanner(t);
+describe("drafts across tabs", () => {
+  const twoTabs = () => {
+    const storage = new MemoryStorage();
+    let clock = 100;
+    const now = () => clock++;
+    return { storage, first: new DraftStore(storage, now, "first"), second: new DraftStore(storage, now, "second") };
+  };
+
+  it("does not overwrite or clear a newer draft written by another tab", () => {
+    const { first, second } = twoTabs();
+    first.get("user:a");
+    second.get("user:a");
+    expect(first.put("user:a", "one")).toBe("ok");
+    expect(second.put("user:a", "two")).toBe("conflict");
+    expect(second.clear("user:a")).toBe(false);
+    expect(first.get("user:a")?.json).toBe("one");
+  });
+
+  it("lets a tab take over once it has seen the other draft", () => {
+    const { first, second } = twoTabs();
+    first.get("user:a");
+    first.put("user:a", "one");
+    const record = second.get("user:a");
+    expect(record?.writer).toBe("first");
+    expect(second.put("user:a", "two")).toBe("ok");
+    expect(first.put("user:a", "three")).toBe("conflict");
+    expect(first.clear("user:a")).toBe(false);
+    expect(second.clear("user:a")).toBe(true);
+  });
+
+  it("reports newer foreign writes from storage events and ignores its own", () => {
+    const { storage, first, second } = twoTabs();
+    first.get("user:a");
+    second.get("user:a");
+    first.put("user:a", "one");
+    const key = `${DRAFT_KEY_PREFIX}user:a`;
+    const value = storage.getItem(key);
+    expect(second.foreign(key, value)?.json).toBe("one");
+    expect(first.foreign(key, value)).toBeNull();
+    expect(second.foreign("other", value)).toBeNull();
+    expect(second.foreign(key, null)).toBeNull();
+    const record = second.foreign(key, value);
+    if (record) second.acknowledge(record);
+    expect(second.foreign(key, value)).toBeNull();
+    expect(second.put("user:a", "two")).toBe("ok");
+  });
+
+  it("clears only a draft that still matches when asked to", () => {
+    const { first } = twoTabs();
+    first.put("a", "one");
+    expect(first.clear("a", "other")).toBe(false);
+    expect(first.clear("a", "one")).toBe(true);
+    expect(first.get("a")).toBeNull();
+  });
+});
+
+describe("save settlement", () => {
+  const preset = (name: string) => ({ ...structuredClone(orbit), meta: { ...orbit.meta, name } });
+
+  it("does not mark another document clean when an earlier save finishes", () => {
+    const store = new DraftStore(new MemoryStorage(), () => 1, "me");
+    const doc = new StudioDocument(preset("A"));
+    doc.open("user:a", preset("A"));
+    doc.draft.setName("A edited");
+    doc.touch();
+    store.put("user:a", doc.draft.json);
+    const body = structuredClone(doc.draft.value);
+    const stamp = doc.stamp();
+    doc.open("user:b", preset("B"));
+    doc.draft.setName("B edited");
+    doc.touch();
+    store.put("user:b", doc.draft.json);
+    expect(doc.settleSave(stamp, "user:a", body, store)).toBe("stale");
+    expect(doc.baseId).toBe("user:b");
+    expect(doc.dirty).toBe(true);
+    expect(doc.draft.name).toBe("B edited");
+    expect(store.get("user:b")?.json).toBe(doc.draft.json);
+    expect(store.get("user:a")).toBeNull();
+  });
+
+  it("keeps the document dirty when it changed while saving", () => {
+    const store = new DraftStore(new MemoryStorage(), () => 1, "me");
+    const doc = new StudioDocument(preset("A"));
+    doc.open("bundled:orbit", preset("A"));
+    doc.touch();
+    store.put("bundled:orbit", doc.draft.json);
+    const body = structuredClone(doc.draft.value);
+    const stamp = doc.stamp();
+    doc.draft.setName("later");
+    doc.touch();
+    expect(doc.settleSave(stamp, "user:new", body, store)).toBe("edited");
+    expect(doc.baseId).toBe("user:new");
+    expect(doc.dirty).toBe(true);
+    expect(store.get("bundled:orbit")).toBeNull();
+    expect(doc.base).not.toBe(body);
+  });
+
+  it("never persists over an existing draft while waiting for a requested preset", () => {
+    const store = new DraftStore(new MemoryStorage(), () => 1, "me");
+    store.put("bundled:orbit", "earlier draft");
+    const doc = new StudioDocument(preset("A"));
+    doc.locked = true;
+    doc.open("bundled:orbit", preset("A"));
+    expect(doc.editable).toBe(false);
+    doc.touch();
+    expect(doc.persistTo(store)).toBe("skipped");
+    expect(store.get("bundled:orbit")?.json).toBe("earlier draft");
+    doc.locked = false;
+    expect(doc.editable).toBe(true);
+    expect(doc.persistTo(store)).toBe("ok");
+    expect(new StudioDocument(preset("A")).persistTo(store)).toBe("skipped");
+  });
+
+  it("marks the same unchanged document clean and copies the base", () => {
+    const store = new DraftStore(new MemoryStorage(), () => 1, "me");
+    const doc = new StudioDocument(preset("A"));
+    doc.open("user:a", preset("A"));
+    doc.touch();
+    store.put("user:a", doc.draft.json);
+    const body = structuredClone(doc.draft.value);
+    expect(doc.settleSave(doc.stamp(), "user:a", body, store)).toBe("current");
+    expect(doc.dirty).toBe(false);
+    expect(store.get("user:a")).toBeNull();
+    doc.draft.setName("mutated");
+    expect((doc.base["meta"] as { name: string }).name).toBe("A");
+  });
+});
+
+describe("banner", () => {
+  it("shows actions for the current content and hides by topic", () => {
+    const banner = new Banner(t);
     document.body.append(banner.element);
-    expect(banner.kind).toBeNull();
+    expect(banner.topic).toBeNull();
     const revert = vi.fn();
-    banner.show("recovered", revert);
+    const dismissed = vi.fn();
+    banner.show({ topic: "recovery", tone: "info", text: "Recovered unsaved draft", actions: [{ label: "Revert", run: revert }], onDismiss: dismissed });
     expect(banner.element.textContent).toContain("Recovered unsaved draft");
-    const [action] = [...banner.element.querySelectorAll("button")];
-    expect(action?.textContent).toBe("Revert");
-    action?.click();
+    const action = banner.element.querySelector(".banner-actions button") as HTMLButtonElement;
+    expect(action.textContent).toBe("Revert");
+    action.click();
     expect(revert).toHaveBeenCalledOnce();
-    banner.show("broken", revert);
-    expect(banner.kind).toBe("broken");
-    expect(action?.textContent).toBe("Discard draft");
+    banner.hide("waiting");
+    expect(banner.topic).toBe("recovery");
     (banner.element.querySelector("button[aria-label='Dismiss']") as HTMLButtonElement).click();
-    expect(banner.kind).toBeNull();
-    action?.click();
+    expect(banner.topic).toBeNull();
+    expect(dismissed).toHaveBeenCalledOnce();
+    action.click();
     expect(revert).toHaveBeenCalledOnce();
+    banner.show({ topic: "external", tone: "warn", text: "x" });
+    expect(banner.element.dataset["tone"]).toBe("warn");
+    expect(banner.element.querySelectorAll(".banner-actions button")).toHaveLength(0);
     banner.element.remove();
   });
 });
@@ -159,6 +293,11 @@ describe("save shortcut", () => {
     expect(press(target, "s", { metaKey: true, repeat: true }).defaultPrevented).toBe(true);
     expect(press(target, "s").defaultPrevented).toBe(false);
     expect(runs).toEqual(["save_as", "save", "unavailable"]);
+    state = { connected: true, editable: true, modal: true } as typeof state;
+    expect(press(target, "s", { metaKey: true }).defaultPrevented).toBe(true);
+    state = { connected: true, editable: true, gated: true } as typeof state;
+    expect(press(target, "s", { metaKey: true }).defaultPrevented).toBe(false);
+    expect(runs).toHaveLength(3);
     unbind();
     expect(press(target, "s", { metaKey: true }).defaultPrevented).toBe(false);
     target.remove();
@@ -197,6 +336,42 @@ describe("tab indicators", () => {
   });
 });
 
+describe("tab strip", () => {
+  it("steps with arrows, Home and End", () => {
+    expect(stepTab(5, 0, "ArrowLeft")).toBe(4);
+    expect(stepTab(5, 4, "ArrowRight")).toBe(0);
+    expect(stepTab(5, 2, "Home")).toBe(0);
+    expect(stepTab(5, 2, "End")).toBe(4);
+    expect(stepTab(5, 2, "a")).toBeNull();
+    expect(stepTab(0, 0, "Home")).toBeNull();
+  });
+
+  it("is a single tab stop with roving focus and skips unchanged renders", () => {
+    const selected: string[] = [];
+    const strip: TabStrip<"code" | "post" | "json"> = new TabStrip(["code", "post", "json"], "t", (tab) => {
+      selected.push(tab);
+      strip.select(tab);
+    });
+    document.body.append(strip.element);
+    strip.select("code");
+    const buttons = [...strip.element.querySelectorAll("button")];
+    expect(buttons.map((b) => b.tabIndex)).toEqual([0, -1, -1]);
+    buttons[0]?.focus();
+    press(buttons[0] as HTMLElement, "ArrowRight");
+    expect(selected).toEqual(["post"]);
+    expect(document.activeElement).toBe(buttons[1]);
+    expect(buttons.map((b) => b.tabIndex)).toEqual([-1, 0, -1]);
+    press(buttons[1] as HTMLElement, "End");
+    expect(strip.selected).toBe("json");
+    expect(buttons[2]?.getAttribute("aria-selected")).toBe("true");
+    expect(strip.id("post")).toBe("t-post");
+    expect(strip.render("post", "Post", { layer: true, errors: 0 }, t)).toBe(true);
+    expect(strip.render("post", "Post", { layer: true, errors: 0 }, t)).toBe(false);
+    expect(strip.render("post", "Post", { layer: true, errors: 1 }, t)).toBe(true);
+    strip.element.remove();
+  });
+});
+
 describe("preview frame", () => {
   it("labels the preview while it shows the last valid version", () => {
     const frame = new PreviewFrame(document.createElement("canvas"), t);
@@ -212,9 +387,12 @@ describe("preview frame", () => {
 });
 
 describe("editor keyboard escape", () => {
+  let escapeChanges: boolean[] = [];
   const setup = () => {
     const input = vi.fn();
-    const editor = new CodeEditor("Code editor", input);
+    const changes: boolean[] = [];
+    const editor = new CodeEditor("Code editor", input, (armed) => changes.push(armed));
+    escapeChanges = changes;
     document.body.append(editor.element);
     editor.value = "a";
     editor.textarea.focus();
@@ -253,6 +431,10 @@ describe("editor keyboard escape", () => {
     editor.textarea.dispatchEvent(new FocusEvent("blur"));
     expect(editor.escaped).toBe(false);
     expect(press(editor.textarea, "Tab").defaultPrevented).toBe(true);
+    press(editor.textarea, "Escape");
+    editor.textarea.dispatchEvent(new Event("pointerdown"));
+    expect(editor.escaped).toBe(false);
+    expect(escapeChanges).toEqual([true, false, true, false, true, false]);
     editor.element.remove();
   });
 });
