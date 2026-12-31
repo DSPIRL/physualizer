@@ -121,6 +121,15 @@
         "off": "Off"
       }
     },
+    "flag_onboarding": {
+      "label": "First-run hints",
+      "description": "Show a short card of tips the first time a device opens the visualizer, never in kiosk or embedded displays. Needs the controls. A display's flags address parameter still wins.",
+      "options": {
+        "default": "Default",
+        "on": "On",
+        "off": "Off"
+      }
+    },
     "flag_studio": {
       "label": "Studio",
       "description": "Offer the authoring Studio on desktop browsers. A display's flags address parameter still wins.",
@@ -414,6 +423,13 @@
       "favourites_only": "Favourites only",
       "low_power": "Low power on this display",
       "low_power_hint": "Lower frame rate and resolution. The page reloads to apply it."
+    },
+    "onboarding": {
+      "title": "Welcome to Physualizer",
+      "follow": "It follows whichever player is playing. Pin one from the control bar to stay on it.",
+      "browse": "Browse presets with ← and → or a swipe, or open the picker from the preset name.",
+      "help": "Press ? to see all controls.",
+      "dismiss": "Got it"
     }
   }
 }

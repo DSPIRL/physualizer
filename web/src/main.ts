@@ -47,6 +47,7 @@ import { eligibleEntries, initialSafeMode, safeEligible, storedSafeMode, storeSa
 import { detailText, feedStatus, STATUS, type StatusAction, type StatusMessage, StatusBoard, statusAction, statusText } from "./ui/status";
 import { BeatHistory, clampOffset, TapPanel } from "./ui/tapsync";
 import { icon } from "./ui/icons";
+import { markOnboardingSeen, OnboardingCard, onboardingSeen, PresetFlash } from "./ui/onboarding";
 import { askForToken, forgetToken, rememberedToken } from "./ui/token";
 import { viewerContext, withIngress } from "./viewer";
 
@@ -555,6 +556,10 @@ async function main(): Promise<void> {
   if (source === "physualizer" || (source === "milkdrop" && context.mode === "route")) void startFeed();
 
   const activity = new Activity();
+  const onboarding = chrome && flags.enabled("onboarding") && !onboardingSeen(storage) ? new OnboardingCard(t, () => markOnboardingSeen(storage)) : null;
+  if (onboarding) document.body.append(onboarding.element);
+  const presetFlash = embed ? null : new PresetFlash();
+  if (presetFlash) document.body.append(presetFlash.element);
   type PanelKind = "help" | "sync" | "import" | "customize" | "browser";
   let panel: {
     readonly element: HTMLElement;
@@ -607,6 +612,7 @@ async function main(): Promise<void> {
     releasePanel();
   };
   const showPanel = (element: HTMLElement, kind: PanelKind, extra: { tap?: TapPanel; customizer?: CustomizerPanel; browser?: PresetBrowser } = {}) => {
+    onboarding?.dismiss();
     const scrim = kind === "help" || kind === "import";
     panel = { element, kind, ...extra, dialog: openDialog(overlay, element, { onDismiss: closePanel, onClosed: () => flushControls(), scrim }) };
     flushControls();
@@ -768,6 +774,7 @@ async function main(): Promise<void> {
     switch (action) {
       case "next":
       case "previous":
+        onboarding?.dismiss();
         select(step(ids(), stage.activeEntry?.id ?? null, action === "next" ? 1 : -1));
         break;
       case "pause":
@@ -852,6 +859,11 @@ async function main(): Promise<void> {
       showPanel(element, "import");
     });
   }
+  const browse = (action: "next" | "previous") => {
+    const hidden = !controlsShown;
+    run(action);
+    if (hidden) presetFlash?.show(stage.activeEntry?.preset.meta.name ?? "");
+  };
   const wake = () => {
     if (!chrome) return;
     const now = performance.now();
@@ -860,7 +872,13 @@ async function main(): Promise<void> {
     if (!shown) flushControls();
   };
   window.addEventListener("pointermove", wake, { passive: true });
-  window.addEventListener("pointerdown", wake, { passive: true });
+  window.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (event.pointerType === "mouse" || event.target !== canvas) wake();
+    },
+    { passive: true },
+  );
   window.addEventListener("keydown", (event) => {
     if (isTypingTarget(event.target) || overlay.querySelector(".token-form")) return;
     if (panel?.tap && (event.key === " " || event.key.toLowerCase() === "t")) {
@@ -868,16 +886,23 @@ async function main(): Promise<void> {
       if (!event.repeat) panel.tap.tap();
       return;
     }
+    if (event.key === "Escape" && onboarding?.shown && !modalOpen(overlay)) {
+      event.preventDefault();
+      onboarding.dismiss();
+      return;
+    }
     const action = actionForKey(event);
-    if (action !== "hud") wake();
+    const browsing = (action === "next" || action === "previous") && !controlsShown;
+    if (action !== "hud" && !browsing) wake();
     if (!action || !available(action)) return;
     if (action !== "close" && modalOpen(overlay)) return;
     if (action === "pause" && event.target instanceof HTMLButtonElement) return;
     if ((action === "next" || action === "previous") && !isStageTarget(event.target, [document.body, document.documentElement, canvas])) return;
     event.preventDefault();
-    run(action);
+    if (action === "next" || action === "previous") browse(action);
+    else run(action);
   });
-  if (flags.enabled("hud") && !embed) attachSwipe(canvas, run);
+  if (flags.enabled("hud") && !embed) attachSwipe(canvas, browse, wake);
 
   const resize = () => stage.resize(canvas.clientWidth, canvas.clientHeight, window.devicePixelRatio || 1);
   window.addEventListener("resize", resize);

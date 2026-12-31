@@ -33,6 +33,7 @@ FLAGS = (
     "tap_sync",
     "customizer",
     "preset_browser",
+    "onboarding",
     "studio",
     "studio_listen",
     "ingress",

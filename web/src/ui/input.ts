@@ -60,7 +60,7 @@ export function swipeAction(dx: number, dy: number, durationMs: number): "next" 
   return dx < 0 ? "next" : "previous";
 }
 
-export function attachSwipe(element: HTMLElement, onSwipe: (action: "next" | "previous") => void): void {
+export function attachSwipe(element: HTMLElement, onSwipe: (action: "next" | "previous") => void, onTap?: () => void): void {
   let start: { x: number; y: number; t: number; id: number } | null = null;
   element.addEventListener("pointerdown", (event) => {
     if (event.pointerType === "mouse") return;
@@ -71,6 +71,7 @@ export function attachSwipe(element: HTMLElement, onSwipe: (action: "next" | "pr
     const action = swipeAction(event.clientX - start.x, event.clientY - start.y, event.timeStamp - start.t);
     start = null;
     if (action) onSwipe(action);
+    else onTap?.();
   });
   element.addEventListener("pointercancel", () => {
     start = null;
