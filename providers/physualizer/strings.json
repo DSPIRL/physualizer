@@ -87,7 +87,7 @@
     },
     "flag_safe_mode": {
       "label": "Safe Mode",
-      "description": "Offer Safe Mode: bundled presets only, fewer large-area flashes and no camera shake; on when the device asks for reduced motion. It reduces flashes and motion but cannot guarantee protection against all flashing patterns. A display's flags address parameter still wins.",
+      "description": "Offer Safe Mode: bundled presets only, fewer flashes and no camera shake; on when the device asks for reduced motion. It reduces flashes and motion but cannot guarantee protection against all flashing patterns. A display's flags address parameter still wins.",
       "options": {
         "default": "Default",
         "on": "On",
