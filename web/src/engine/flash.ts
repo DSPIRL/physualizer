@@ -46,14 +46,42 @@ export function countFlashes(luminance: readonly number[], threshold = FLASH_THR
   return Math.floor(transitions / 2);
 }
 
+export function reductionSizes(width: number, height: number): [number, number][] {
+  const sizes: [number, number][] = [];
+  let w = Math.max(1, Math.floor(width));
+  let h = Math.max(1, Math.floor(height));
+  while (w > 1 || h > 1) {
+    w = Math.ceil(w / 2);
+    h = Math.ceil(h / 2);
+    sizes.push([w, h]);
+  }
+  return sizes;
+}
+
+export function tileLevel(width: number, height: number): number {
+  return Math.max(0, Math.floor(Math.log2(Math.max(width, height))) - TILE_LEVELS);
+}
+
+const REDUCE_FRAGMENT = `#version 300 es
+precision highp float;
+out vec4 fragColor;
+uniform sampler2D u_source;
+void main() {
+  fragColor = vec4(texture(u_source, (floor(gl_FragCoord.xy) * 2.0 + 1.0) / vec2(textureSize(u_source, 0))).rgb, 1.0);
+}
+`;
+
 const LIMIT_FRAGMENT = `#version 300 es
 precision highp float;
 in vec2 v_uv;
 out vec4 fragColor;
 uniform sampler2D u_frame;
 uniform sampler2D u_previous;
-uniform float u_tile_level;
-uniform float u_global_level;
+uniform sampler2D u_frame_tiles;
+uniform sampler2D u_previous_tiles;
+uniform sampler2D u_frame_global;
+uniform sampler2D u_previous_global;
+uniform vec2 u_tile_scale;
 uniform float u_max_step;
 uniform float u_reset;
 vec3 toLinear(vec3 c) {
@@ -73,47 +101,58 @@ void main() {
     return;
   }
   vec3 previous = texture(u_previous, v_uv).rgb;
-  float tile = gain(luma(textureLod(u_frame, v_uv, u_tile_level).rgb), luma(textureLod(u_previous, v_uv, u_tile_level).rgb));
-  float whole = gain(luma(textureLod(u_frame, vec2(0.5), u_global_level).rgb), luma(textureLod(u_previous, vec2(0.5), u_global_level).rgb));
+  vec2 tileUv = v_uv * u_tile_scale;
+  float tile = gain(luma(texture(u_frame_tiles, tileUv).rgb), luma(texture(u_previous_tiles, tileUv).rgb));
+  float whole = gain(luma(texelFetch(u_frame_global, ivec2(0), 0).rgb), luma(texelFetch(u_previous_global, ivec2(0), 0).rgb));
   fragColor = vec4(mix(previous, current, min(tile, whole)), 1.0);
 }
 `;
 
+type LimitUniform = "frame" | "previous" | "frameTiles" | "previousTiles" | "frameGlobal" | "previousGlobal" | "tileScale" | "step" | "reset";
+
 export class FlashLimiter {
   private readonly program: WebGLProgram;
+  private readonly reduce: WebGLProgram;
   private readonly vao: WebGLVertexArrayObject;
-  private readonly uniforms: Record<"frame" | "previous" | "tile" | "global" | "step" | "reset", WebGLUniformLocation | null>;
+  private readonly uniforms: Record<LimitUniform, WebGLUniformLocation | null>;
+  private readonly sourceUniform: WebGLUniformLocation | null;
   private input: RenderTarget | null = null;
   private history: [RenderTarget, RenderTarget] | null = null;
+  private chains: [RenderTarget[], RenderTarget[]] | null = null;
+  private level = 0;
   private current = 0;
   private fresh = true;
 
   constructor(private readonly gl: WebGL2RenderingContext) {
     this.program = createProgram(gl, FULLSCREEN_VERTEX, LIMIT_FRAGMENT);
+    this.reduce = createProgram(gl, FULLSCREEN_VERTEX, REDUCE_FRAGMENT);
     this.vao = gl.createVertexArray();
     const at = (name: string) => gl.getUniformLocation(this.program, name);
     this.uniforms = {
       frame: at("u_frame"),
       previous: at("u_previous"),
-      tile: at("u_tile_level"),
-      global: at("u_global_level"),
+      frameTiles: at("u_frame_tiles"),
+      previousTiles: at("u_previous_tiles"),
+      frameGlobal: at("u_frame_global"),
+      previousGlobal: at("u_previous_global"),
+      tileScale: at("u_tile_scale"),
       step: at("u_max_step"),
       reset: at("u_reset"),
     };
+    this.sourceUniform = gl.getUniformLocation(this.reduce, "u_source");
   }
 
   target(width: number, height: number): RenderTarget {
-    if (this.input && this.input.width === width && this.input.height === height && this.history) return this.input;
+    if (this.input && this.input.width === width && this.input.height === height && this.history && this.chains) return this.input;
     this.release();
-    const make = () => {
-      const target = createTarget(this.gl, width, height, { internalFormat: this.gl.RGBA8, type: this.gl.UNSIGNED_BYTE, float: false });
-      this.gl.bindTexture(this.gl.TEXTURE_2D, target.texture);
-      this.gl.texParameteri(this.gl.TEXTURE_2D, this.gl.TEXTURE_MIN_FILTER, this.gl.LINEAR_MIPMAP_LINEAR);
-      this.gl.generateMipmap(this.gl.TEXTURE_2D);
-      return target;
-    };
-    this.input = make();
-    this.history = [make(), make()];
+    const make = (w: number, h: number) =>
+      createTarget(this.gl, w, h, { internalFormat: this.gl.RGBA8, type: this.gl.UNSIGNED_BYTE, float: false });
+    const sizes = reductionSizes(width, height);
+    const chain = () => (sizes.length > 0 ? sizes : [[1, 1] as [number, number]]).map(([w, h]) => make(w, h));
+    this.input = make(width, height);
+    this.history = [make(width, height), make(width, height)];
+    this.chains = [chain(), chain()];
+    this.level = Math.min(tileLevel(width, height), this.chains[0].length) - 1;
     this.fresh = true;
     return this.input;
   }
@@ -122,33 +161,60 @@ export class FlashLimiter {
     this.fresh = true;
   }
 
+  private reduceInto(source: RenderTarget, chain: readonly RenderTarget[]): void {
+    const { gl } = this;
+    gl.useProgram(this.reduce);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.uniform1i(this.sourceUniform, 0);
+    let from = source;
+    for (const level of chain) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, level.framebuffer);
+      gl.viewport(0, 0, level.width, level.height);
+      gl.bindTexture(gl.TEXTURE_2D, from.texture);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      from = level;
+    }
+  }
+
+  private tiles(chain: readonly RenderTarget[], source: RenderTarget): RenderTarget {
+    return this.level >= 0 ? (chain[this.level] as RenderTarget) : source;
+  }
+
   present(dtSec: number): void {
-    const { gl, input, history } = this;
-    if (!input || !history) return;
+    const { gl, input, history, chains } = this;
+    if (!input || !history || !chains) return;
     const previous = history[this.current];
     const output = history[1 - this.current];
     if (!previous || !output) return;
-    gl.bindTexture(gl.TEXTURE_2D, input.texture);
-    gl.generateMipmap(gl.TEXTURE_2D);
-    const top = Math.floor(Math.log2(Math.max(input.width, input.height)));
+    const [frameChain, previousChain] = chains;
+    gl.disable(gl.BLEND);
+    gl.bindVertexArray(this.vao);
+    if (!this.fresh) this.reduceInto(input, frameChain);
+    const frameTiles = this.tiles(frameChain, input);
+    const previousTiles = this.tiles(previousChain, previous);
     gl.bindFramebuffer(gl.FRAMEBUFFER, output.framebuffer);
     gl.viewport(0, 0, output.width, output.height);
-    gl.disable(gl.BLEND);
     gl.useProgram(this.program);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, input.texture);
-    gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, previous.texture);
-    gl.uniform1i(this.uniforms.frame, 0);
-    gl.uniform1i(this.uniforms.previous, 1);
-    gl.uniform1f(this.uniforms.tile, Math.max(0, top - TILE_LEVELS));
-    gl.uniform1f(this.uniforms.global, top);
+    const textures: [WebGLUniformLocation | null, WebGLTexture][] = [
+      [this.uniforms.frame, input.texture],
+      [this.uniforms.previous, previous.texture],
+      [this.uniforms.frameTiles, frameTiles.texture],
+      [this.uniforms.previousTiles, previousTiles.texture],
+      [this.uniforms.frameGlobal, (frameChain[frameChain.length - 1] as RenderTarget).texture],
+      [this.uniforms.previousGlobal, (previousChain[previousChain.length - 1] as RenderTarget).texture],
+    ];
+    textures.forEach(([location, texture], unit) => {
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.uniform1i(location, unit);
+    });
+    const scale = 2 ** (this.level + 1);
+    gl.uniform2f(this.uniforms.tileScale, output.width / (frameTiles.width * scale), output.height / (frameTiles.height * scale));
     gl.uniform1f(this.uniforms.step, maxLuminanceStep(dtSec));
     gl.uniform1f(this.uniforms.reset, this.fresh ? 1 : 0);
-    gl.bindVertexArray(this.vao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    gl.bindTexture(gl.TEXTURE_2D, output.texture);
-    gl.generateMipmap(gl.TEXTURE_2D);
+    this.reduceInto(output, previousChain);
+    gl.bindVertexArray(null);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, output.framebuffer);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
     gl.blitFramebuffer(0, 0, output.width, output.height, 0, 0, output.width, output.height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
@@ -160,13 +226,16 @@ export class FlashLimiter {
   release(): void {
     deleteTarget(this.gl, this.input);
     for (const target of this.history ?? []) deleteTarget(this.gl, target);
+    for (const chain of this.chains ?? []) for (const target of chain) deleteTarget(this.gl, target);
     this.input = null;
     this.history = null;
+    this.chains = null;
   }
 
   dispose(): void {
     this.release();
     this.gl.deleteProgram(this.program);
+    this.gl.deleteProgram(this.reduce);
     this.gl.deleteVertexArray(this.vao);
   }
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countFlashes, flashGain, maxLuminanceStep, MAX_FLASHES_PER_SEC, relativeLuminance } from "./flash";
+import { countFlashes, FlashLimiter, flashGain, maxLuminanceStep, MAX_FLASHES_PER_SEC, reductionSizes, relativeLuminance, tileLevel } from "./flash";
 
 const limit = (series: readonly number[], dtSec: number): number[] => {
   const out: number[] = [];
@@ -64,5 +64,58 @@ describe("flash limiting", () => {
     expect(maxLuminanceStep(Number.NaN)).toBe(0);
     expect(maxLuminanceStep(5)).toBe(maxLuminanceStep(0.1));
     expect(flashGain(1, 0, 0)).toBe(0);
+  });
+});
+
+describe("flash reduction", () => {
+  function recordingGl() {
+    const calls: { name: string; args: unknown[] }[] = [];
+    let id = 0;
+    const gl = new Proxy({} as Record<string | symbol, unknown>, {
+      get: (_target, prop) => {
+        if (typeof prop !== "string") return undefined;
+        if (/^[A-Z0-9_]+$/.test(prop)) return prop;
+        return (...args: unknown[]) => {
+          calls.push({ name: prop, args });
+          if (prop.startsWith("create")) return { id: ++id, kind: prop };
+          if (prop === "getShaderParameter" || prop === "getProgramParameter") return true;
+          if (prop === "getUniformLocation") return { name: args[1] };
+          return null;
+        };
+      },
+    }) as unknown as WebGL2RenderingContext;
+    return { gl, calls };
+  }
+
+  it("keeps the remainder of odd sizes at every level", () => {
+    expect(reductionSizes(1248, 702).slice(0, 6)).toEqual([[624, 351], [312, 176], [156, 88], [78, 44], [39, 22], [20, 11]]);
+    expect(reductionSizes(624, 351).at(-1)).toEqual([1, 1]);
+    expect(reductionSizes(1, 1)).toEqual([]);
+    for (const [w, h] of [[960, 540], [1920, 1080], [1248, 702], [624, 351], [2880, 1620]] as const) {
+      let pw: number = w;
+      let ph: number = h;
+      for (const [lw, lh] of reductionSizes(w, h)) {
+        expect(lw * 2).toBeGreaterThanOrEqual(pw);
+        expect(lh * 2).toBeGreaterThanOrEqual(ph);
+        pw = lw;
+        ph = lh;
+      }
+      expect([pw, ph]).toEqual([1, 1]);
+    }
+  });
+
+  it("reduces the frame and the output without mipmaps", () => {
+    const { gl, calls } = recordingGl();
+    const limiter = new FlashLimiter(gl);
+    limiter.target(1248, 702);
+    limiter.present(1 / 60);
+    limiter.present(1 / 60);
+    expect(calls.some((c) => c.name === "generateMipmap")).toBe(false);
+    const levels = reductionSizes(1248, 702).length;
+    expect(calls.filter((c) => c.name === "drawArrays")).toHaveLength(1 + levels + 1 + 2 * levels);
+    const viewports = calls.filter((c) => c.name === "viewport").map((c) => `${c.args[2]}x${c.args[3]}`);
+    expect(viewports).toContain("39x22");
+    expect(viewports).toContain("1x1");
+    expect(tileLevel(1248, 702)).toBe(6);
   });
 });
