@@ -43,10 +43,6 @@ export class Rt {
 export type Fn = (r: Rt) => Value;
 export type Exec = (r: Rt) => void;
 
-export function tick(r: Rt): void {
-  if (--r.work < 0) throw BUDGET_EXCEEDED;
-}
-
 export function spend(r: Rt, cost: number): void {
   r.work -= cost;
   if (r.work < 0) throw BUDGET_EXCEEDED;

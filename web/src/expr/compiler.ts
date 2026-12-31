@@ -1,7 +1,7 @@
 import { BUILTINS, CONSTANTS } from "./builtins";
 import { ExprError, lineColumn } from "./lexer";
 import { KEYWORDS, pathSegments, type Ast, type BinaryOp, type Block, type Expr, type StateDecl, type Stmt } from "./parser";
-import { clampOutput, keepFinite, spend, tick, truthy, type Exec, type Fn, type Rt } from "./runtime";
+import { clampOutput, keepFinite, spend, truthy, type Exec, type Fn, type Rt } from "./runtime";
 import type { NormalElement, NormalInput, NormalOutput, NormalSchema } from "./schema";
 import { componentCount, type Diagnostic, type Limits, type Value, type ValueType } from "./types";
 
@@ -10,101 +10,64 @@ type CType = ValueType | "invalid";
 interface C {
   readonly type: CType;
   readonly fn: Fn;
+  readonly cost: number;
   readonly constant?: number;
 }
 
-function constantFloat(value: number): C {
-  return {
-    type: "float",
-    constant: value,
-    fn: (r) => {
-      tick(r);
-      return value;
-    },
+function charged(cost: number, fn: Fn): Fn {
+  if (cost === 0) return fn;
+  return (r) => {
+    spend(r, cost);
+    return fn(r);
   };
+}
+
+function constantFloat(value: number): C {
+  return { type: "float", constant: value, cost: 1, fn: () => value };
 }
 
 function floatOp(op: BinaryOp, a: Fn, b: Fn, left: number | undefined, right: number | undefined): Fn {
   if (right !== undefined) {
     switch (op) {
       case "+":
-        return (r) => {
-          tick(r);
-          return (a(r) as number) + right;
-        };
+        return (r) => (a(r) as number) + right;
       case "-":
-        return (r) => {
-          tick(r);
-          return (a(r) as number) - right;
-        };
+        return (r) => (a(r) as number) - right;
       case "*":
-        return (r) => {
-          tick(r);
-          return (a(r) as number) * right;
-        };
+        return (r) => (a(r) as number) * right;
       case "/":
-        return (r) => {
-          tick(r);
-          return (a(r) as number) / right;
-        };
+        return (r) => (a(r) as number) / right;
     }
   }
   if (left !== undefined) {
     switch (op) {
       case "+":
-        return (r) => {
-          tick(r);
-          return left + (b(r) as number);
-        };
+        return (r) => left + (b(r) as number);
       case "-":
-        return (r) => {
-          tick(r);
-          return left - (b(r) as number);
-        };
+        return (r) => left - (b(r) as number);
       case "*":
-        return (r) => {
-          tick(r);
-          return left * (b(r) as number);
-        };
+        return (r) => left * (b(r) as number);
       case "/":
-        return (r) => {
-          tick(r);
-          return left / (b(r) as number);
-        };
+        return (r) => left / (b(r) as number);
     }
   }
   switch (op) {
     case "+":
-      return (r) => {
-        tick(r);
-        return (a(r) as number) + (b(r) as number);
-      };
+      return (r) => (a(r) as number) + (b(r) as number);
     case "-":
-      return (r) => {
-        tick(r);
-        return (a(r) as number) - (b(r) as number);
-      };
+      return (r) => (a(r) as number) - (b(r) as number);
     case "*":
-      return (r) => {
-        tick(r);
-        return (a(r) as number) * (b(r) as number);
-      };
+      return (r) => (a(r) as number) * (b(r) as number);
     case "/":
-      return (r) => {
-        tick(r);
-        return (a(r) as number) / (b(r) as number);
-      };
+      return (r) => (a(r) as number) / (b(r) as number);
     default: {
       const f = ARITHMETIC[op] as (x: number, y: number) => number;
-      return (r) => {
-        tick(r);
-        return f(a(r) as number, b(r) as number);
-      };
+      return (r) => f(a(r) as number, b(r) as number);
     }
   }
 }
 
-const INVALID: C = { type: "invalid", fn: () => 0 };
+const INVALID: C = { type: "invalid", cost: 0, fn: () => 0 };
 
 interface InputBinding {
   readonly kind: "input";
@@ -452,7 +415,7 @@ export class Compiler {
     if (value.type === "invalid") return null;
     const slot = this.stateSlots++;
     const binding: StateBinding = { kind, name: decl.name, type: value.type, slot, writable: true };
-    return { binding, plan: { name: decl.name, type: value.type, slot, init: value.fn } };
+    return { binding, plan: { name: decl.name, type: value.type, slot, init: charged(value.cost, value.fn) } };
   }
 
   private checkNewName(name: string, node: { start: number; end: number }, scope: Scope): boolean {
@@ -489,7 +452,9 @@ export class Compiler {
       this.maxLocals = Math.max(this.maxLocals, this.localSlots);
       scope.set({ kind: "local", name: stmt.name, type: value.type, slot });
       const fn = value.fn;
+      const cost = value.cost;
       return (r) => {
+        spend(r, cost);
         r.locals[slot] = fn(r);
       };
     }
@@ -498,7 +463,7 @@ export class Compiler {
     if (target === null || value.type === "invalid") return null;
     if (stmt.op !== "=") {
       const op = stmt.op.slice(0, 1) as BinaryOp;
-      value = this.arithmetic(op, { type: target.type, fn: this.read(target) }, value, stmt.value);
+      value = this.arithmetic(op, { type: target.type, cost: 1, fn: this.read(target) }, value, stmt.value);
       if (value.type === "invalid") return null;
     }
     if (value.type !== target.type) {
@@ -510,25 +475,30 @@ export class Compiler {
       return null;
     }
     const fn = value.fn;
+    const cost = value.cost;
     const slot = target.slot;
     const name = target.name;
     switch (target.kind) {
       case "local":
         return (r) => {
+          spend(r, cost);
           r.locals[slot] = fn(r);
         };
       case "state":
         return (r) => {
+          spend(r, cost);
           r.state[slot] = keepFinite(fn(r), r.state[slot] ?? 0, r, name);
         };
       case "elementState":
         return (r) => {
+          spend(r, cost);
           r.elementState[slot] = keepFinite(fn(r), r.elementState[slot] ?? 0, r, name);
         };
       case "output": {
         const { default: fallback, min, max } = target.decl;
         this.assigned.add(name);
         return (r) => {
+          spend(r, cost);
           r.outputs[slot] = clampOutput(fn(r), fallback, min, max, r, name);
         };
       }
@@ -568,30 +538,15 @@ export class Compiler {
     const slot = binding.slot;
     switch (binding.kind) {
       case "input":
-        return (r) => {
-          tick(r);
-          return r.inputs[slot] as Value;
-        };
+        return (r) => r.inputs[slot] as Value;
       case "state":
-        return (r) => {
-          tick(r);
-          return r.state[slot] as Value;
-        };
+        return (r) => r.state[slot] as Value;
       case "elementState":
-        return (r) => {
-          tick(r);
-          return r.elementState[slot] as Value;
-        };
+        return (r) => r.elementState[slot] as Value;
       case "local":
-        return (r) => {
-          tick(r);
-          return r.locals[slot] as Value;
-        };
+        return (r) => r.locals[slot] as Value;
       case "output":
-        return (r) => {
-          tick(r);
-          return r.outputs[slot] as Value;
-        };
+        return (r) => r.outputs[slot] as Value;
     }
   }
 
@@ -639,7 +594,7 @@ export class Compiler {
           return this.invalid(`'${binding.name}' is an array; read it with ${binding.name}[index]`, expr);
         }
       }
-      const base: C = { type: binding.type, fn: this.read(binding) };
+      const base: C = { type: binding.type, cost: 1, fn: this.read(binding) };
       const rest = segments.slice(k);
       if (rest.length === 0) return base;
       if (rest.length === 1) return this.swizzle(base, rest[0] ?? "", expr);
@@ -667,21 +622,16 @@ export class Compiler {
     }
     if (letters.length > 3) return this.invalid(`swizzle '.${letters}' has more than 3 components`, node);
     const fn = base.fn;
+    const cost = 1 + base.cost;
     if (indices.length === 1) {
       const i = indices[0] ?? 0;
-      return {
-        type: "float",
-        fn: (r) => {
-          tick(r);
-          return (fn(r) as readonly number[])[i] ?? 0;
-        },
-      };
+      return { type: "float", cost, fn: (r) => (fn(r) as readonly number[])[i] ?? 0 };
     }
     const type: ValueType = indices.length === 2 ? "vec2" : base.type === "colour" ? "colour" : "vec3";
     return {
       type,
+      cost,
       fn: (r) => {
-        tick(r);
         const v = fn(r) as readonly number[];
         return indices.map((i) => v[i] ?? 0);
       },
@@ -704,8 +654,8 @@ export class Compiler {
     const fn = index.fn;
     return {
       type: "float",
+      cost: 1 + index.cost,
       fn: (r) => {
-        tick(r);
         const raw = fn(r) as number;
         const i = raw >= 0 ? (raw <= last ? Math.floor(raw) : last) : 0;
         return (r.inputs[slot] as readonly number[])[i] ?? 0;
@@ -729,7 +679,9 @@ export class Compiler {
     }
     const resolved = resolver(types);
     if (typeof resolved === "string") return this.invalid(`${expr.callee}() ${resolved}`, expr);
-    const { impl, cost } = resolved;
+    const { impl } = resolved;
+    let cost = resolved.cost;
+    for (const a of args) cost += a.cost;
     const fns = args.map((a) => a.fn);
     const n = fns.length;
     const values = new Array<Value>(n).fill(0);
@@ -737,8 +689,8 @@ export class Compiler {
       const f0 = fns[0] as Fn;
       return {
         type: resolved.type,
+        cost,
         fn: (r) => {
-          spend(r, cost);
           values[0] = f0(r);
           return impl(values, r);
         },
@@ -749,8 +701,8 @@ export class Compiler {
       const f1 = fns[1] as Fn;
       return {
         type: resolved.type,
+        cost,
         fn: (r) => {
-          spend(r, cost);
           const x = f0(r);
           values[1] = f1(r);
           values[0] = x;
@@ -764,8 +716,8 @@ export class Compiler {
       const f2 = fns[2] as Fn;
       return {
         type: resolved.type,
+        cost,
         fn: (r) => {
-          spend(r, cost);
           const x = f0(r);
           const y = f1(r);
           values[2] = f2(r);
@@ -777,8 +729,8 @@ export class Compiler {
     }
     return {
       type: resolved.type,
+      cost,
       fn: (r) => {
-        spend(r, cost);
         const local = new Array<Value>(n);
         for (let i = 0; i < n; i++) local[i] = (fns[i] as Fn)(r);
         return impl(local, r);
@@ -797,15 +749,9 @@ export class Compiler {
       return this.invalid(`if() branches have different types (${then.type} and ${otherwise.type})`, expr);
     }
     const c = condition.fn;
-    const a = then.fn;
-    const b = otherwise.fn;
-    return {
-      type: then.type,
-      fn: (r) => {
-        tick(r);
-        return truthy(c(r) as number) ? a(r) : b(r);
-      },
-    };
+    const a = charged(then.cost, then.fn);
+    const b = charged(otherwise.cost, otherwise.fn);
+    return { type: then.type, cost: 1 + condition.cost, fn: (r) => (truthy(c(r) as number) ? a(r) : b(r)) };
   }
 
   private unary(expr: Expr & { k: "unary" }, scope: Scope): C {
@@ -815,30 +761,12 @@ export class Compiler {
     if (expr.op === "+") return arg;
     if (expr.op === "!") {
       if (arg.type !== "float") return this.invalid(`'!' needs a float, not ${article(arg.type)}`, expr);
-      return {
-        type: "float",
-        fn: (r) => {
-          tick(r);
-          return truthy(fn(r) as number) ? 0 : 1;
-        },
-      };
+      return { type: "float", cost: 1 + arg.cost, fn: (r) => (truthy(fn(r) as number) ? 0 : 1) };
     }
     if (arg.type === "float") {
-      return {
-        type: "float",
-        fn: (r) => {
-          tick(r);
-          return -(fn(r) as number);
-        },
-      };
+      return { type: "float", cost: 1 + arg.cost, fn: (r) => -(fn(r) as number) };
     }
-    return {
-      type: arg.type,
-      fn: (r) => {
-        tick(r);
-        return (fn(r) as readonly number[]).map((x) => -x);
-      },
-    };
+    return { type: arg.type, cost: 1 + arg.cost, fn: (r) => (fn(r) as readonly number[]).map((x) => -x) };
   }
 
   private binary(expr: Expr & { k: "binary" }, scope: Scope): C {
@@ -850,12 +778,12 @@ export class Compiler {
         return this.invalid(`'${expr.op}' needs float operands, got ${left.type} and ${right.type}`, expr);
       }
       const a = left.fn;
-      const b = right.fn;
+      const b = charged(right.cost, right.fn);
       const and = expr.op === "&&";
       return {
         type: "float",
+        cost: 1 + left.cost,
         fn: (r) => {
-          tick(r);
           const first = truthy(a(r) as number);
           if (and ? !first : first) return and ? 0 : 1;
           return truthy(b(r) as number) ? 1 : 0;
@@ -869,13 +797,7 @@ export class Compiler {
       }
       const a = left.fn;
       const b = right.fn;
-      return {
-        type: "float",
-        fn: (r) => {
-          tick(r);
-          return compare(a(r) as number, b(r) as number) ? 1 : 0;
-        },
-      };
+      return { type: "float", cost: 1 + left.cost + right.cost, fn: (r) => (compare(a(r) as number, b(r) as number) ? 1 : 0) };
     }
     return this.arithmetic(expr.op, left, right, expr);
   }
@@ -887,7 +809,10 @@ export class Compiler {
     const b = right.fn;
     if (left.type === "float" && right.type === "float") {
       if (left.constant !== undefined && right.constant !== undefined) return constantFloat(f(left.constant, right.constant));
-      return { type: "float", fn: floatOp(op, a, b, left.constant, right.constant) };
+      const folds = op === "+" || op === "-" || op === "*" || op === "/";
+      const skipped = folds ? (right.constant !== undefined ? right.cost : left.constant !== undefined ? left.cost : 0) : 0;
+      const cost = 1 + left.cost + right.cost - skipped;
+      return { type: "float", cost, fn: floatOp(op, a, b, left.constant, right.constant) };
     }
     if (left.type !== "float" && right.type !== "float" && left.type !== right.type) {
       return this.invalid(`cannot combine ${article(left.type)} and ${article(right.type)} with '${op}'`, node);
@@ -896,8 +821,8 @@ export class Compiler {
     const n = componentCount(type);
     return {
       type,
+      cost: 1 + left.cost + right.cost,
       fn: (r) => {
-        tick(r);
         const x = a(r);
         const y = b(r);
         const out = new Array<number>(n);

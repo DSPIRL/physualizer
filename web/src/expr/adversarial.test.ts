@@ -151,6 +151,56 @@ describe("work budget", () => {
   });
 });
 
+describe("work budget charging", () => {
+  const nested =
+    "frame { out = if(audio.bass > 0.5, if(audio.bass > 0.8, sin(audio.bass) * 2, noise(vec2(audio.bass, 1))), if(audio.bass < 0.2 && audio.bass > 0.1 || audio.bass == 0.3, 1 + audio.bass, -audio.bass)) }";
+  const each = "each p { let t = p.x * 2\np.y = if(t > 1, if(t > 1.5, sin(t) + noise(t), cos(t) * 3), if(t < 0.2 || t > 0.9, t % 0.3, 1)) }";
+  const xs = new Map([["p.x", Float64Array.from({ length: 30 }, (_, k) => (k * 0.37) % 2)]]);
+  const failed = (pass: string) => ({ ok: false, reason: "budget", pass });
+
+  it("charges nested if() and short-circuits for the branches taken", () => {
+    const frame = (bass: number, budget?: number) => {
+      const program = build(nested, schema, budget === undefined ? {} : { budget: { frame: budget } });
+      program.setInput("audio.bass", bass);
+      return program.runFrame();
+    };
+    for (const [bass, work] of [[0, 18], [0.15, 15], [0.3, 15], [0.6, 19], [0.9, 11]] as const) {
+      expect(frame(bass)).toEqual({ ok: true, work });
+      expect(frame(bass, work)).toEqual({ ok: true, work });
+      expect(frame(bass, work - 1)).toEqual(failed("frame"));
+    }
+  });
+
+  it("runs out at the same total cost across elements and each passes", () => {
+    const passes = (budget: number, count: number) => {
+      const program = build(each, schema, { budget: { each: budget } });
+      program.runFrame();
+      return Array.from({ length: count }, () => program.runEach("p", 30, xs));
+    };
+    expect(passes(489, 1)).toEqual([{ ok: true, work: 489 }]);
+    expect(passes(488, 1)).toEqual([failed("each")]);
+    expect(passes(978, 3)).toEqual([{ ok: true, work: 489 }, { ok: true, work: 489 }, failed("each")]);
+    expect(passes(977, 2)).toEqual([{ ok: true, work: 489 }, failed("each")]);
+  });
+
+  it("stops before the statement that crosses the limit", () => {
+    const source = "state a = 0\nstate b = 0\nframe { a += 1\nb = sin(a) + cos(a) + noise(vec2(a, 2))\nout = a }";
+    const after = (budget: number) => {
+      const program = build(source, schema, { budget: { frame: budget } });
+      const result = program.runFrame();
+      return { result, a: program.getState("a"), b: program.getState("b") };
+    };
+    expect(after(20).result).toEqual({ ok: true, work: 20 });
+    const full = after(19);
+    expect(full.result).toEqual(failed("frame"));
+    expect(full.a).toBe(1);
+    expect(full.b).not.toBe(0);
+    expect(after(18)).toEqual({ result: failed("frame"), a: 1, b: 0 });
+    expect(after(2)).toEqual({ result: failed("frame"), a: 1, b: 0 });
+    expect(after(1)).toEqual({ result: failed("frame"), a: 0, b: 0 });
+  });
+});
+
 describe("non-finite values", () => {
   it("propagates NaN through locals and stops it at sinks", () => {
     const program = build("frame { let a = 0 / 0\n let b = a * 2 + 1\n out = b\n pos = vec2(b, 0.1) }", schema);
