@@ -34,7 +34,6 @@ canvas {
   border-radius: var(--r-pill);
   border: 1px solid var(--border-subtle);
   background: var(--surface-1);
-  backdrop-filter: var(--blur-glass);
   box-shadow: var(--shadow-float);
   font-size: var(--text-sm);
   transition: bottom var(--dur-base) var(--ease-out);
@@ -68,7 +67,6 @@ body.embed #status {
   white-space: pre;
   color: var(--ink-primary);
   background: var(--surface-1);
-  backdrop-filter: var(--blur-glass);
   border: 1px solid var(--border-subtle);
   padding: var(--sp-2) var(--sp-3);
   border-radius: var(--r-md);
@@ -121,7 +119,6 @@ body.controls-visible .controls {
   border-radius: 50%;
   border: 1px solid var(--border-default);
   background: var(--surface-1);
-  backdrop-filter: var(--blur-glass);
   font-size: 1.05rem;
   display: inline-grid;
   place-items: center;
@@ -129,7 +126,7 @@ body.controls-visible .controls {
 
 .controls-bar button:hover:not(:disabled),
 .controls-bar button:focus-visible {
-  background: var(--accent);
+  background: var(--accent-fill);
   border-color: var(--accent-border);
   color: #fff;
 }
@@ -156,7 +153,6 @@ body.controls-visible .controls {
   overflow: auto;
   padding: var(--sp-6);
   background: var(--surface-2);
-  backdrop-filter: var(--blur-glass);
   border: 1px solid var(--border-default);
   border-radius: var(--r-lg);
   box-shadow: var(--shadow-panel);
@@ -210,7 +206,7 @@ body.controls-visible .controls {
 }
 
 .panel button.tap:active {
-  background: var(--accent);
+  background: var(--accent-fill);
   border-color: var(--accent);
   color: #fff;
 }

@@ -283,7 +283,7 @@ button, select, input[type="text"] {
 }
 
 .listen button[aria-pressed="true"] {
-  background: var(--accent);
+  background: var(--accent-fill);
   border-color: transparent;
   color: #fff;
 }

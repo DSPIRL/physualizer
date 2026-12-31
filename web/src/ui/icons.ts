@@ -261,6 +261,8 @@ export function icon(name: IconName, options: IconOptions = {}): SVGSVGElement {
   if (options.size !== undefined) {
     svg.setAttribute("width", String(options.size));
     svg.setAttribute("height", String(options.size));
+    svg.style.width = `${options.size}px`;
+    svg.style.height = `${options.size}px`;
   }
   if (def.filled) {
     svg.setAttribute("fill", "currentColor");
