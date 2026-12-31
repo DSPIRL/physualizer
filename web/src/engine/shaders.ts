@@ -175,6 +175,7 @@ flat out vec4 v_a;
 flat out vec4 v_b;
 flat out vec4 v_c;
 flat out vec4 v_color;
+flat out vec2 v_rotation;
 void main() {
   vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
   float kind = mod(i_a.x, 4.0);
@@ -182,7 +183,7 @@ void main() {
   vec2 b = vec2(i_a.w, i_b.x);
   float radius = i_b.y;
   vec2 halfSize = i_b.zw;
-  float angle = i_c.x;
+  vec2 rotation = vec2(cos(i_c.x), sin(i_c.x));
   float pad = i_c.y + 3.0 * i_c.z + 2.0 * u_pixel;
   vec2 lo;
   vec2 hi;
@@ -193,8 +194,8 @@ void main() {
     lo = min(a, b) - vec2(radius + pad);
     hi = max(a, b) + vec2(radius + pad);
   } else {
-    float c = abs(cos(angle));
-    float s = abs(sin(angle));
+    float c = abs(rotation.x);
+    float s = abs(rotation.y);
     vec2 extent = vec2(c * halfSize.x + s * halfSize.y, s * halfSize.x + c * halfSize.y) + vec2(pad);
     lo = a - extent;
     hi = a + extent;
@@ -205,6 +206,7 @@ void main() {
   v_b = i_b;
   v_c = i_c;
   v_color = i_color;
+  v_rotation = rotation;
   gl_Position = vec4((u_view * vec3(world, 1.0)).xy, 0.0, 1.0);
 }
 `;
@@ -216,6 +218,7 @@ flat in vec4 v_a;
 flat in vec4 v_b;
 flat in vec4 v_c;
 flat in vec4 v_color;
+flat in vec2 v_rotation;
 uniform float u_pixel;
 uniform sampler2D u_artwork;
 uniform float u_artwork_ready;
@@ -236,9 +239,7 @@ void main() {
   vec2 a = v_a.yz;
   vec2 b = vec2(v_a.w, v_b.x);
   float radius = v_b.y;
-  float c = cos(v_c.x);
-  float s = sin(v_c.x);
-  vec2 p = mat2(c, -s, s, c) * (v_world - a);
+  vec2 p = mat2(v_rotation.x, -v_rotation.y, v_rotation.y, v_rotation.x) * (v_world - a);
   vec2 uv = vec2(0.5);
   float d;
   if (kind < 0.5) {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { SCENE_FRAGMENT, SCENE_VERTEX } from "./shaders";
 import { drawSpectrumBars, drawWave, spectrumLevels, waveformPoints } from "./lines";
 import { ARTWORK_KIND_OFFSET, SHAPE_FLOATS, ShapeBatch, ShapeKind } from "./shapes";
 
@@ -101,5 +102,16 @@ describe("waveform and spectrum lines", () => {
     expect(added).toBe(8);
     expect(batch.data[2]).toBeCloseTo(-0.75);
     expect(batch.data[7]).toBeCloseTo(0.25);
+  });
+});
+
+describe("scene shaders", () => {
+  it("rotates shapes with a per-shape rotation from the vertex shader", () => {
+    expect(SCENE_FRAGMENT).not.toMatch(/\b(sin|cos)\(/);
+    const outs = [...SCENE_VERTEX.matchAll(/^(flat )?out (\w+) (\w+);/gm)].map((m) => `${m[1] ?? ""}${m[2]} ${m[3]}`);
+    const ins = [...SCENE_FRAGMENT.matchAll(/^(flat )?in (\w+) (\w+);/gm)].map((m) => `${m[1] ?? ""}${m[2]} ${m[3]}`);
+    expect(ins).toEqual(outs);
+    expect(outs).toContain("flat vec2 v_rotation");
+    expect(SCENE_VERTEX.match(/\b(sin|cos)\(/g)).toHaveLength(2);
   });
 });
