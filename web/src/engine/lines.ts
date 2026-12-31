@@ -36,11 +36,17 @@ function resample(source: Float32Array, offset: number, length: number, index: n
   return Number.isFinite(value) ? value : 0;
 }
 
-export function waveformPoints(waveform: Float32Array, shape: WaveShape): Float32Array {
+const MAX_WAVE_POINTS = 512;
+const MAX_BARS = 256;
+const wavePoints = new Float32Array(MAX_WAVE_POINTS * 2);
+const barLevels = new Float32Array(MAX_BARS);
+
+const waveCount = (shape: WaveShape): number => Math.max(2, Math.min(MAX_WAVE_POINTS, shape.points ?? 128));
+
+export function waveformPoints(waveform: Float32Array, shape: WaveShape, out: Float32Array = new Float32Array(waveCount(shape) * 2)): Float32Array {
   const perChannel = Math.floor(waveform.length / 2);
-  const count = Math.max(2, Math.min(512, shape.points ?? 128));
+  const count = waveCount(shape);
   const offset = (shape.channel ?? 0) * perChannel;
-  const out = new Float32Array(count * 2);
   for (let i = 0; i < count; i++) {
     const sample = resample(waveform, offset, perChannel, i, count) * shape.amplitude;
     if (shape.mode === "line") {
@@ -57,7 +63,7 @@ export function waveformPoints(waveform: Float32Array, shape: WaveShape): Float3
 }
 
 export function drawWave(batch: ShapeBatch, waveform: Float32Array, shape: WaveShape): number {
-  return batch.polyline(waveformPoints(waveform, shape), shape.radius, shape.style, shape.mode === "ring");
+  return batch.polyline(waveformPoints(waveform, shape, wavePoints), shape.radius, shape.style, shape.mode === "ring", waveCount(shape));
 }
 
 export interface SpectrumBars {
@@ -71,9 +77,10 @@ export interface SpectrumBars {
   readonly style: (index: number, level: number) => ShapeStyle;
 }
 
-export function spectrumLevels(spectrum: Float32Array, bars: number): Float32Array {
-  const count = Math.max(1, Math.min(256, Math.floor(bars)));
-  const out = new Float32Array(count);
+const barCount = (bars: number): number => Math.max(1, Math.min(MAX_BARS, Math.floor(bars)));
+
+export function spectrumLevels(spectrum: Float32Array, bars: number, out: Float32Array = new Float32Array(barCount(bars))): Float32Array {
+  const count = barCount(bars);
   const per = spectrum.length / count;
   for (let i = 0; i < count; i++) {
     let peak = 0;
@@ -89,14 +96,16 @@ export function spectrumLevels(spectrum: Float32Array, bars: number): Float32Arr
 }
 
 export function drawSpectrumBars(batch: ShapeBatch, spectrum: Float32Array, options: SpectrumBars): number {
-  const levels = spectrumLevels(spectrum, options.bars);
-  const width = (options.x1 - options.x0) / levels.length;
+  const count = barCount(options.bars);
+  const levels = spectrumLevels(spectrum, options.bars, barLevels);
+  const width = (options.x1 - options.x0) / count;
   const halfWidth = Math.max(0, (width * (1 - (options.gap ?? 0.25))) / 2);
   let added = 0;
-  levels.forEach((level, i) => {
+  for (let i = 0; i < count; i++) {
+    const level = levels[i] as number;
     const halfHeight = Math.max(halfWidth * 0.5, (level * options.height) / 2);
     const x = options.x0 + width * (i + 0.5);
     if (batch.box(x, options.y + halfHeight, halfWidth, halfHeight, 0, options.corner ?? 0, options.style(i, level))) added++;
-  });
+  }
   return added;
 }

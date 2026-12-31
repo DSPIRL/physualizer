@@ -67,6 +67,8 @@ const finite = (value: unknown, fallback: number): number =>
 const clamp = (value: unknown, min: number, max: number, fallback: number): number =>
   Math.max(min, Math.min(max, finite(value, fallback)));
 
+const particleStyle = { color: [0, 0, 0, 0] as [number, number, number, number], additive: false, glow: 0 };
+
 function range(value: Range | undefined, min: number, max: number, fallback: Range): Range {
   const lo = clamp(value?.[0], min, max, fallback[0]);
   const hi = clamp(value?.[1], min, max, fallback[1]);
@@ -433,15 +435,16 @@ export class ParticleSystem {
       const u = Math.min(1, Math.max(0, (this.age[i] ?? 0) / life));
       const flags = this.overrides[i] ?? 0;
       const o = i * 4;
-      const color: [number, number, number, number] =
-        (flags & Override.color) !== 0
-          ? [this.color[o] ?? 1, this.color[o + 1] ?? 1, this.color[o + 2] ?? 1, 0]
-          : [
-              c.colorStart[0] + (c.colorEnd[0] - c.colorStart[0]) * u,
-              c.colorStart[1] + (c.colorEnd[1] - c.colorStart[1]) * u,
-              c.colorStart[2] + (c.colorEnd[2] - c.colorStart[2]) * u,
-              0,
-            ];
+      const color = particleStyle.color;
+      if ((flags & Override.color) !== 0) {
+        color[0] = this.color[o] ?? 1;
+        color[1] = this.color[o + 1] ?? 1;
+        color[2] = this.color[o + 2] ?? 1;
+      } else {
+        color[0] = c.colorStart[0] + (c.colorEnd[0] - c.colorStart[0]) * u;
+        color[1] = c.colorStart[1] + (c.colorEnd[1] - c.colorStart[1]) * u;
+        color[2] = c.colorStart[2] + (c.colorEnd[2] - c.colorStart[2]) * u;
+      }
       color[3] =
         (flags & Override.alpha) !== 0 ? (this.color[o + 3] ?? 1) : c.colorStart[3] + (c.colorEnd[3] - c.colorStart[3]) * u;
       const size = (flags & Override.size) !== 0 ? (this.size[i] ?? 0) : c.sizeStart + (c.sizeEnd - c.sizeStart) * u;
@@ -449,7 +452,9 @@ export class ParticleSystem {
       const oy = this.oy[i] ?? 0;
       const x = ox + ((this.x[i] ?? 0) - ox) * t;
       const y = oy + ((this.y[i] ?? 0) - oy) * t;
-      if (batch.circle(x, y, size, { color, additive: c.additive, glow: c.glow })) drawn++;
+      particleStyle.additive = c.additive;
+      particleStyle.glow = c.glow;
+      if (batch.circle(x, y, size, particleStyle)) drawn++;
     }
     return drawn;
   }

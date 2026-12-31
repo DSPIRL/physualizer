@@ -1,11 +1,14 @@
 import type { Program } from "../expr";
 import { drawSpectrumBars, drawWave } from "../engine/lines";
-import type { Rgba, ShapeBatch, ShapeStyle } from "../engine/shapes";
+import type { Rgba, ShapeBatch } from "../engine/shapes";
 import { type Outputs, qualified } from "./bindings";
 import type { SceneElement, ShapesElement } from "./format";
 import type { SceneSim } from "./simulation";
 
 const rgba = (rgb: readonly [number, number, number], alpha: number): Rgba => [rgb[0], rgb[1], rgb[2], alpha];
+
+const shapeStyle = { color: [0, 0, 0, 0] as [number, number, number, number], glow: 0, stroke: 0, additive: false, artwork: false };
+const barStyle = { color: [0, 0, 0, 0] as [number, number, number, number], glow: 0, additive: false };
 
 function column(program: Program | null, element: ShapesElement, name: string): Float64Array | undefined {
   return program?.elementOutput(element.id, qualified(element, name));
@@ -27,18 +30,15 @@ function drawShapes(batch: ShapeBatch, element: ShapesElement, outputs: Outputs,
   for (let i = 0; i < active; i++) {
     const a = alpha?.[i] ?? element.alpha ?? 1;
     if (!(a > 0)) continue;
-    const style: ShapeStyle = {
-      color: [
-        color?.[i * 3] ?? baseColor[0],
-        color?.[i * 3 + 1] ?? baseColor[1],
-        color?.[i * 3 + 2] ?? baseColor[2],
-        a,
-      ],
-      glow: glow?.[i] ?? element.glow ?? 0,
-      stroke: stroke?.[i] ?? element.stroke ?? 0,
-      additive: element.additive ?? false,
-      artwork: element.fill === "artwork",
-    };
+    const style = shapeStyle;
+    style.color[0] = color?.[i * 3] ?? baseColor[0];
+    style.color[1] = color?.[i * 3 + 1] ?? baseColor[1];
+    style.color[2] = color?.[i * 3 + 2] ?? baseColor[2];
+    style.color[3] = a;
+    style.glow = glow?.[i] ?? element.glow ?? 0;
+    style.stroke = stroke?.[i] ?? element.stroke ?? 0;
+    style.additive = element.additive ?? false;
+    style.artwork = element.fill === "artwork";
     const x = pos?.[i * 2] ?? 0;
     const y = pos?.[i * 2 + 1] ?? 0;
     const r = radius?.[i] ?? element.radius ?? 0.05;
@@ -100,7 +100,15 @@ export function drawScene(
           height: outputs.float(qualified(element, "height"), element.height ?? 0.3),
           gap: element.gap ?? 0.25,
           corner: element.corner ?? 0,
-          style: (_, level) => ({ ...style, color: rgba([style.color[0], style.color[1], style.color[2]], style.color[3] * (0.35 + 0.65 * level)) }),
+          style: (_, level) => {
+            barStyle.color[0] = style.color[0];
+            barStyle.color[1] = style.color[1];
+            barStyle.color[2] = style.color[2];
+            barStyle.color[3] = style.color[3] * (0.35 + 0.65 * level);
+            barStyle.glow = style.glow;
+            barStyle.additive = style.additive;
+            return barStyle;
+          },
         });
         break;
       }

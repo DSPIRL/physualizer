@@ -1,5 +1,5 @@
 import type { Program, RunResult } from "../expr";
-import type { Rgba, ShapeBatch, ShapeStyle } from "../engine/shapes";
+import type { ShapeBatch, ShapeStyle } from "../engine/shapes";
 import { type EmitterDef, ParticleProgram, ParticleSystem } from "../particles";
 import { type Body, BodyBuilder, SIM_STEP_SEC, SimWorld } from "../sim";
 import { signedAngle } from "../sim/body";
@@ -54,6 +54,10 @@ function bendAngle(body: Body, n: number): number {
   const c = body.bendC[n] ?? 0;
   return signedAngle(body.x[a] ?? 0, body.y[a] ?? 0, body.x[b] ?? 0, body.y[b] ?? 0, body.x[c] ?? 0, body.y[c] ?? 0);
 }
+
+const here = new Float64Array(2);
+const there = new Float64Array(2);
+const chainStyle = { color: [0, 0, 0, 0] as [number, number, number, number], glow: 0, additive: false };
 
 const radiusPair = (radius: Radius | undefined, fallback: number): readonly [number, number] =>
   typeof radius === "number" ? [radius, radius] : (radius ?? [fallback, fallback]);
@@ -229,31 +233,37 @@ export class SceneSim {
       const alpha = this.world.alpha;
       if (program.inputs.has(name)) {
         const tip = chain.tip;
-        chain.bodies.forEach((body, b) => {
-          const [x, y] = body.positionAt(last, alpha);
-          const [px, py] = body.positionAt(last - 1, alpha);
+        for (let b = 0; b < chain.bodies.length; b++) {
+          const body = chain.bodies[b] as Body;
+          body.positionAt(last, alpha, here);
+          body.positionAt(last - 1, alpha, there);
+          const x = here[0] as number;
+          const y = here[1] as number;
           tip[b * 3] = x;
           tip[b * 3 + 1] = y;
-          tip[b * 3 + 2] = Math.atan2(y - py, x - px);
-        });
+          tip[b * 3 + 2] = Math.atan2(y - (there[1] as number), x - (there[0] as number));
+        }
         program.setInput(name, tip);
       }
       const handsName = qualified(chain.element, "hands");
       const branches = chain.element.branches ?? [];
       if (branches.length === 0 || !program.inputs.has(handsName)) continue;
       const hands = chain.hands;
-      chain.bodies.forEach((body, b) => {
+      for (let b = 0; b < chain.bodies.length; b++) {
+        const body = chain.bodies[b] as Body;
         let end = last;
-        branches.forEach((spec, k) => {
-          end += spec.points;
-          const [x, y] = body.positionAt(end, alpha);
-          const [px, py] = body.positionAt(Math.max(0, body.parent[end] ?? end - 1), alpha);
+        for (let k = 0; k < branches.length; k++) {
+          end += (branches[k] as (typeof branches)[number]).points;
+          body.positionAt(end, alpha, here);
+          body.positionAt(Math.max(0, body.parent[end] ?? end - 1), alpha, there);
+          const x = here[0] as number;
+          const y = here[1] as number;
           const at = (b * branches.length + k) * 3;
           hands[at] = x;
           hands[at + 1] = y;
-          hands[at + 2] = Math.atan2(y - py, x - px);
-        });
-      });
+          hands[at + 2] = Math.atan2(y - (there[1] as number), x - (there[0] as number));
+        }
+      }
       program.setInput(handsName, hands);
     }
   }
@@ -370,32 +380,34 @@ export class SceneSim {
     const radius = this.assigned(id, qualified(element, "radius"));
     const colour = this.assigned(id, qualified(element, "color"));
     const pointAlpha = this.assigned(id, qualified(element, "alpha"));
+    const style = chainStyle;
+    style.glow = glow;
+    style.additive = additive;
     const styleAt = (k: number): ShapeStyle => {
-      const c: Rgba = [
-        colour?.[k * 3] ?? frameColour[0],
-        colour?.[k * 3 + 1] ?? frameColour[1],
-        colour?.[k * 3 + 2] ?? frameColour[2],
-        pointAlpha?.[k] ?? frameAlpha,
-      ];
-      return { color: c, glow, additive };
+      style.color[0] = colour?.[k * 3] ?? frameColour[0];
+      style.color[1] = colour?.[k * 3 + 1] ?? frameColour[1];
+      style.color[2] = colour?.[k * 3 + 2] ?? frameColour[2];
+      style.color[3] = pointAlpha?.[k] ?? frameAlpha;
+      return style;
     };
     for (let b = 0; b < bodies.length; b++) {
       const body = bodies[b] as Body;
       const base = b * perBody;
-      const r = (i: number) => radius?.[base + i] ?? body.radius[i] ?? 0;
       for (let l = 0; l < body.linkCount; l++) {
         const a = body.linkA[l] ?? 0;
         const c = body.linkB[l] ?? 0;
         if (!((pointAlpha?.[base + c] ?? frameAlpha) > 0)) continue;
-        const [x0, y0] = body.positionAt(a, alpha);
-        const [x1, y1] = body.positionAt(c, alpha);
-        batch.capsule(x0, y0, x1, y1, a === c - 1 ? (r(a) + r(c)) / 2 : r(c), styleAt(base + c));
+        body.positionAt(a, alpha, here);
+        body.positionAt(c, alpha, there);
+        const rc = radius?.[base + c] ?? body.radius[c] ?? 0;
+        const width = a === c - 1 ? ((radius?.[base + a] ?? body.radius[a] ?? 0) + rc) / 2 : rc;
+        batch.capsule(here[0] as number, here[1] as number, there[0] as number, there[1] as number, width, styleAt(base + c));
       }
       if (element.joints) {
         for (let i = 0; i < body.pointCount; i++) {
           if (!((pointAlpha?.[base + i] ?? frameAlpha) > 0)) continue;
-          const [x, y] = body.positionAt(i, alpha);
-          batch.circle(x, y, r(i), styleAt(base + i));
+          body.positionAt(i, alpha, here);
+          batch.circle(here[0] as number, here[1] as number, radius?.[base + i] ?? body.radius[i] ?? 0, styleAt(base + i));
         }
       }
     }

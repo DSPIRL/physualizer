@@ -494,12 +494,18 @@ export class Body {
     return true;
   }
 
-  positionAt(index: number, alpha: number): [number, number] {
-    if (!validIndex(index, this.pointCount)) return [0, 0];
+  positionAt<T extends Pair = [number, number]>(index: number, alpha: number, out: T = [0, 0] as T): T {
+    if (!validIndex(index, this.pointCount)) {
+      out[0] = 0;
+      out[1] = 0;
+      return out;
+    }
     const t = clamp(alpha, 0, 1, 1);
     const ox = this.ox[index] ?? 0;
     const oy = this.oy[index] ?? 0;
-    return [ox + ((this.x[index] ?? 0) - ox) * t, oy + ((this.y[index] ?? 0) - oy) * t];
+    out[0] = ox + ((this.x[index] ?? 0) - ox) * t;
+    out[1] = oy + ((this.y[index] ?? 0) - oy) * t;
+    return out;
   }
 
   interpolate(alpha: number, out: Float32Array = new Float32Array(this.pointCount * 2)): Float32Array {

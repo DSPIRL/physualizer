@@ -51,8 +51,8 @@ export class ShapeBatch {
     return this.push(ShapeKind.box, x, y, 0, 0, corner, halfWidth, halfHeight, angle, style);
   }
 
-  polyline(points: ArrayLike<number>, radius: number, style: ShapeStyle, closed = false): number {
-    const pointCount = Math.min(Math.floor(points.length / 2), LIMITS.maxPolylinePoints);
+  polyline(points: ArrayLike<number>, radius: number, style: ShapeStyle, closed = false, count = points.length / 2): number {
+    const pointCount = Math.min(Math.floor(Math.min(count, points.length / 2)), LIMITS.maxPolylinePoints);
     if (pointCount < 2) return 0;
     let added = 0;
     const segments = closed ? pointCount : pointCount - 1;
@@ -83,8 +83,8 @@ export class ShapeBatch {
       this.dropped++;
       return false;
     }
-    const [r, g, b, a] = style.color;
-    const alpha = unit(a);
+    const color = style.color;
+    const alpha = unit(color[3]);
     if (alpha <= 0) return false;
     const o = this.count * SHAPE_FLOATS;
     const d = this.data;
@@ -100,9 +100,9 @@ export class ShapeBatch {
     d[o + 9] = size(style.stroke ?? 0);
     d[o + 10] = clampNumber(style.glow ?? 0, 0, 2, 0);
     d[o + 11] = style.additive ? 1 : 0;
-    d[o + 12] = unit(r);
-    d[o + 13] = unit(g);
-    d[o + 14] = unit(b);
+    d[o + 12] = unit(color[0]);
+    d[o + 13] = unit(color[1]);
+    d[o + 14] = unit(color[2]);
     d[o + 15] = alpha;
     this.count++;
     return true;
