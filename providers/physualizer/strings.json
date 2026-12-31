@@ -231,6 +231,7 @@
       "context_restored": "Graphics restored; started a bundled preset.",
       "no_audio": "This source is not decoded by Music Assistant, so there is no audio to show.",
       "no_preset_in_safe_mode": "No preset is available in Safe Mode.",
+      "safe_dimmed": "Safe Mode dimmed the picture because graphics memory is low.",
       "preset_saved": "Saved “{0}”",
       "action_token": "Enter token",
       "action_reload": "Reload",

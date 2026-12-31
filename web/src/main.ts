@@ -1107,7 +1107,7 @@ async function main(): Promise<void> {
       hud.textContent = [
         `feed ${source ?? "none"} ${feedState}  rate ${configuredRate || "?"}  buffered ${waveforms.size}${feed?.stats ? `  gaps ${feed.stats.gaps}  stale ${feed.stats.stale}` : ""}`,
         `clock offset ${feed?.clock.offsetUs !== null && feed?.clock.offsetUs !== undefined ? (feed.clock.offsetUs / 1000).toFixed(1) + " ms" : "?"}  sync ${syncOffsetMs} ms  player ${player?.id ?? "?"} (${requested.source})`,
-        `preset ${stage.activeEntry?.preset.meta.name ?? "?"}${stage.transitioning ? " (fading in)" : ""}  switch ${policy.settings.mode}  library ${library.entries.length}${library.problems.size ? ` (${library.problems.size} broken)` : ""}  safe ${safe ? "on" : "off"}${stage.flashRisk === null ? "" : `  flash risk ${stage.flashRisk.toFixed(2)}${stage.flashRisk > 0.5 ? " limiting" : ""}`}`,
+        `preset ${stage.activeEntry?.preset.meta.name ?? "?"}${stage.transitioning ? " (fading in)" : ""}  switch ${policy.settings.mode}  library ${library.entries.length}${library.problems.size ? ` (${library.problems.size} broken)` : ""}  safe ${safe ? "on" : "off"}${stage.flashDimmed ? " dimmed" : ""}${stage.flashRisk === null ? "" : `  flash risk ${stage.flashRisk.toFixed(2)}${stage.flashRisk > 0.5 ? " limiting" : ""}`}`,
         `cpu ${cpuMs.toFixed(2)} ms  gpu ${gpuTimer?.ms === null || gpuTimer?.ms === undefined ? (gpuTimer?.supported ? "…" : "n/a") : `${gpuTimer.ms.toFixed(2)} ms`}`,
         `fps ${fps.toFixed(0)}  scale ${scale.toFixed(2)}  internal ${width}x${height}  ${stats?.floatTargets ? "f16" : "rgba8"}  shapes ${stats?.shapes ?? 0}${stage.shapesDropped ? ` (+${stage.shapesDropped} dropped)` : ""}`,
         `rms ${levels.rms.fast.toFixed(2)}  bass ${levels.bass.fast.toFixed(2)}  mid ${levels.mid.fast.toFixed(2)}  treb ${levels.treb.fast.toFixed(2)}`,
@@ -1141,6 +1141,8 @@ async function main(): Promise<void> {
         allowShake: !safe,
         track: trackText,
       });
+      const dimmed = stage.flashDimmed;
+      if (dimmed !== (board.get("safe") !== null)) board.set("safe", dimmed ? { id: "safe_dimmed" } : null);
       if (gpuTimer) {
         gpuTimer.end();
         cpuMs += (performance.now() - renderStart - cpuMs) * 0.1;

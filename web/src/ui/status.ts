@@ -43,6 +43,7 @@ export const STATUS = {
   context_lost: { key: "status.context_lost", level: "warning" },
   context_restored: { key: "status.context_restored", level: "info" },
   no_preset_in_safe_mode: { key: "status.no_preset_in_safe_mode", level: "warning", kiosk: "always" },
+  safe_dimmed: { key: "status.safe_dimmed", level: "info" },
   sync_saved: { key: "sync.saved", level: "info" },
   preset_saved: { key: "status.preset_saved", level: "info" },
   preset_imported: { key: "status.preset_imported", level: "info" },
@@ -59,7 +60,7 @@ export interface StatusMessage {
   readonly detail?: string;
 }
 
-export type StatusSlot = "feed" | "app" | "gpu" | "store";
+export type StatusSlot = "feed" | "app" | "gpu" | "store" | "safe";
 
 const LEVEL_RANK: Record<StatusLevel, number> = { info: 0, warning: 1, error: 2 };
 
