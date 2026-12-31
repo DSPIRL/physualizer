@@ -473,6 +473,18 @@ describe("PhysualizerFeed players", () => {
     sockets[0]!.text(server["hello with players"]);
     sockets[0]!.text({ type: "error", code: "no_player", message: "No such player" });
     expect(gone()).toBe(1);
+    void feed.followForNow().catch(() => undefined);
+    expect(sockets[0]!.sent.at(-1)).toMatchObject({ type: "player/select", player_id: null });
+    expect(feed.chosenPlayer).toBe("kitchen");
+    sockets[0]!.text({ type: "error", code: "no_player", message: "No such player" });
+    expect(gone()).toBe(1);
+    sockets[0]!.remoteClose(1006);
+    vi.advanceTimersByTime(1_000);
+    sockets[1]!.open();
+    expect(sockets[1]!.sent[0]).toMatchObject({ type: "auth", player: "kitchen" });
+    sockets[1]!.text(server["hello with players"]);
+    sockets[1]!.text({ type: "error", code: "no_player", message: "No such player" });
+    expect(gone()).toBe(2);
     const following = playerSetup();
     following.feed.start();
     following.sockets[0]!.open();

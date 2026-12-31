@@ -475,7 +475,7 @@ async function main(): Promise<void> {
           onPlayerGone: () => {
             if (feed !== client || !flags.enabled("player_picker") || requested.player === context.player) return;
             player = null;
-            void client.request("player/select", { player_id: null }).catch(() => undefined);
+            void client.followForNow().catch(() => undefined);
             board.notice({ id: "player_gone" }, performance.now(), 6_000);
             void panel?.players?.refresh();
           },
