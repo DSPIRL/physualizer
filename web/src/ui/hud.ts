@@ -94,6 +94,7 @@ const HELP_KEYS: Readonly<Record<Exclude<Action, "close">, MessageKey>> = {
   player: "help.player",
   customize: "help.customize",
   studio: "help.studio",
+  browser: "help.browser",
   help: "help.help",
 };
 
@@ -149,11 +150,22 @@ export class Hud {
     const root = document.createElement("nav");
     root.className = "controls";
     root.setAttribute("aria-label", t.t("title"));
-    const chip = document.createElement("div");
+    const browse = available("browser");
+    const chip = document.createElement(browse ? "button" : "div");
     chip.className = "controls-chip";
-    this.title = document.createElement("div");
+    if (chip instanceof HTMLButtonElement) {
+      chip.type = "button";
+      chip.title = t.t("hud.browse");
+      chip.setAttribute("aria-haspopup", "dialog");
+      chip.setAttribute("aria-description", t.t("hud.browse"));
+      chip.addEventListener("click", (event) => {
+        event.stopPropagation();
+        onAction("browser");
+      });
+    }
+    this.title = document.createElement("span");
     this.title.className = "controls-title";
-    this.subtitle = document.createElement("div");
+    this.subtitle = document.createElement("span");
     this.subtitle.className = "controls-subtitle";
     chip.append(this.title, this.subtitle);
     const group = (zone: Zone) => {

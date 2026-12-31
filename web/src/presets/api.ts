@@ -8,6 +8,7 @@ export const SWITCH_MODES = ["manual", "timer", "track", "downbeat"] as const;
 export const DISPLAY_ID_KEY = "physualizer.display_id";
 const MAX_NAME = 120;
 const MAX_TEXT = 200;
+const MAX_DESCRIPTION = 2_000;
 const MAX_TAGS = 16;
 const MAX_TAG = 32;
 const DISPLAY_ID = /^[A-Za-z0-9_.:-]{1,64}$/;
@@ -22,6 +23,7 @@ export interface PresetMeta {
   readonly licence?: string;
   readonly intensity?: Intensity;
   readonly tags?: readonly string[];
+  readonly description?: string;
 }
 
 export interface PresetOwner {
@@ -119,6 +121,13 @@ export function checkPreset(body: unknown): PresetMeta {
       throw new PresetError("invalid_preset", `meta.tags must be up to ${MAX_TAGS} tags of ${MAX_TAG} characters`);
     }
     result.tags = tags as string[];
+  }
+  const description = meta["description"];
+  if (description !== undefined && description !== null) {
+    if (typeof description !== "string" || description.length > MAX_DESCRIPTION) {
+      throw new PresetError("invalid_preset", `meta.description must be text of up to ${MAX_DESCRIPTION}`);
+    }
+    result.description = description;
   }
   return result;
 }

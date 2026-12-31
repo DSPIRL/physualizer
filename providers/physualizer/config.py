@@ -32,6 +32,7 @@ FLAGS = (
     "safe_mode",
     "tap_sync",
     "customizer",
+    "preset_browser",
     "studio",
     "studio_listen",
     "ingress",

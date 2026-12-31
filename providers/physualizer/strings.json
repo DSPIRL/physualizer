@@ -112,6 +112,15 @@
         "off": "Off"
       }
     },
+    "flag_preset_browser": {
+      "label": "Preset picker",
+      "description": "Offer the preset picker, opened from the preset name or with B: search, descriptions, intensity and favourites. Needs the controls. A display's flags address parameter still wins.",
+      "options": {
+        "default": "Default",
+        "on": "On",
+        "off": "Off"
+      }
+    },
     "flag_studio": {
       "label": "Studio",
       "description": "Offer the authoring Studio on desktop browsers. A display's flags address parameter still wins.",
@@ -246,7 +255,8 @@
       "needs_connection": "Available once connected to Music Assistant",
       "transport": "Transport",
       "tools": "Tools",
-      "display": "Display"
+      "display": "Display",
+      "browse": "Choose a preset"
     },
     "help": {
       "title": "Keyboard shortcuts",
@@ -263,7 +273,8 @@
       "help": "Show this help",
       "swipe": "Swipe left or right to change presets",
       "customize": "Customize this preset",
-      "studio": "Open this preset in the Studio"
+      "studio": "Open this preset in the Studio",
+      "browser": "Choose a preset"
     },
     "sync": {
       "title": "Tap to sync",
@@ -360,6 +371,15 @@
       "connect": "Connect to Music Assistant",
       "connected": "Connected to the preset store",
       "discard": "Discard your unsaved changes?"
+    },
+    "browser": {
+      "title": "Presets",
+      "search": "Search presets",
+      "close": "Close",
+      "empty": "No presets match.",
+      "favourite": "Favourite",
+      "current": "Showing now",
+      "count": "{0} presets"
     }
   }
 }

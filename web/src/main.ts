@@ -35,6 +35,7 @@ import { sanitizeSwitch, step, SwitchPolicy } from "./preset/policy";
 import type { PresetEntry, RuntimeProblem } from "./preset/runtime";
 import { Stage } from "./preset/stage";
 import { displayId, PresetApi } from "./presets/api";
+import { PresetBrowser } from "./ui/browser";
 import { CustomizerPanel } from "./ui/customizer";
 import { bundledShaderSet, usesOnlyBundledShaders } from "./ui/customizerModel";
 import { type DialogHandle, modalOpen, openDialog } from "./ui/dialog";
@@ -488,10 +489,12 @@ async function main(): Promise<void> {
   if (source === "physualizer" || (source === "milkdrop" && context.mode === "route")) void startFeed();
 
   const activity = new Activity();
+  type PanelKind = "help" | "sync" | "import" | "customize" | "browser";
   let panel: {
     readonly element: HTMLElement;
-    readonly kind: "help" | "sync" | "import" | "customize";
+    readonly kind: PanelKind;
     readonly tap?: TapPanel;
+    readonly browser?: PresetBrowser;
     readonly customizer?: CustomizerPanel;
     readonly dialog: DialogHandle;
   } | null = null;
@@ -512,6 +515,8 @@ async function main(): Promise<void> {
         return chrome && flags.enabled("tap_sync");
       case "customize":
         return chrome && flags.enabled("customizer");
+      case "browser":
+        return chrome && flags.enabled("preset_browser");
       case "studio":
         return chrome && !context.framed && flags.enabled("studio") && (desktopQuery?.matches ?? false);
       case "player":
@@ -535,8 +540,9 @@ async function main(): Promise<void> {
     panel?.tap?.cancel();
     releasePanel();
   };
-  const showPanel = (element: HTMLElement, kind: "help" | "sync" | "import" | "customize", extra: { tap?: TapPanel; customizer?: CustomizerPanel } = {}) => {
-    panel = { element, kind, ...extra, dialog: openDialog(overlay, element, { onDismiss: closePanel, onClosed: () => flushControls(), scrim: kind !== "customize" && kind !== "sync" }) };
+  const showPanel = (element: HTMLElement, kind: PanelKind, extra: { tap?: TapPanel; customizer?: CustomizerPanel; browser?: PresetBrowser } = {}) => {
+    const scrim = kind === "help" || kind === "import";
+    panel = { element, kind, ...extra, dialog: openDialog(overlay, element, { onDismiss: closePanel, onClosed: () => flushControls(), scrim }) };
     flushControls();
   };
   const toggleFullscreen = () => {
@@ -613,6 +619,22 @@ async function main(): Promise<void> {
     });
     showPanel(customizer.element, "customize", { customizer });
   };
+  const openBrowser = () => {
+    const browser: PresetBrowser = new PresetBrowser({
+      t,
+      entries: eligible,
+      favourites: () => library.favourites,
+      activeId: () => stage.activeEntry?.id ?? null,
+      onSelect: (id) => {
+        select(id);
+        flushControls();
+      },
+      onClose: () => {
+        if (panel?.browser === browser) closePanel();
+      },
+    });
+    showPanel(browser.element, "browser", { browser });
+  };
   const openStudio = () => {
     const params = new URLSearchParams();
     const id = stage.activeEntry?.id;
@@ -664,6 +686,13 @@ async function main(): Promise<void> {
         break;
       case "studio":
         openStudio();
+        break;
+      case "browser":
+        if (panel?.kind === "browser") closePanel();
+        else {
+          closePanel();
+          openBrowser();
+        }
         break;
       case "help":
         if (panel?.kind === "help") closePanel();

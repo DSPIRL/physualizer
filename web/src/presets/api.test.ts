@@ -75,6 +75,12 @@ describe("preset structure", () => {
     });
   }
 
+  it("keeps the description for the preset picker", () => {
+    expect(checkPreset({ format: 1, meta: { name: "A", description: "Calm rings" } }).description).toBe("Calm rings");
+    expect(() => checkPreset({ format: 1, meta: { name: "A", description: 3 } })).toThrow(PresetError);
+    expect(() => checkPreset({ format: 1, meta: { name: "A", description: "x".repeat(2_001) } })).toThrow(PresetError);
+  });
+
   for (const entry of fixtures.presets.invalid) {
     it(`refuses ${entry.name}`, () => {
       expect(() => checkPreset(entry.preset)).toThrow(PresetError);

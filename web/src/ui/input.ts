@@ -1,4 +1,4 @@
-export type Action = "next" | "previous" | "pause" | "fullscreen" | "hud" | "safe" | "favourite" | "sync" | "player" | "customize" | "studio" | "help" | "close";
+export type Action = "next" | "previous" | "pause" | "fullscreen" | "hud" | "safe" | "favourite" | "sync" | "player" | "customize" | "studio" | "browser" | "help" | "close";
 
 export interface KeyLike {
   readonly key: string;
@@ -19,6 +19,7 @@ const KEYS: Readonly<Record<string, Action>> = {
   p: "player",
   c: "customize",
   e: "studio",
+  b: "browser",
   "?": "help",
   Escape: "close",
 };
@@ -35,6 +36,7 @@ export const SHORTCUTS: readonly { readonly keys: readonly string[]; readonly ac
   { keys: ["P"], action: "player" },
   { keys: ["C"], action: "customize" },
   { keys: ["E"], action: "studio" },
+  { keys: ["B"], action: "browser" },
   { keys: ["?"], action: "help" },
 ];
 

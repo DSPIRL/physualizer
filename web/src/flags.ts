@@ -64,6 +64,11 @@ export const FLAG_DEFINITIONS = {
     dependsOn: ["hud"],
     description: "Offer the Customizer for a preset's declared params, with live preview and Save as.",
   },
+  preset_browser: {
+    default: true,
+    dependsOn: ["hud"],
+    description: "Offer the preset picker: search, descriptions, intensity and favourites, opened from the preset name.",
+  },
   studio: {
     default: true,
     description: "Offer the authoring Studio (desktop browsers only): code and shader editors, test audio and input sliders.",
