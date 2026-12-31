@@ -78,6 +78,25 @@ export function attachSwipe(element: HTMLElement, onSwipe: (action: "next" | "pr
   });
 }
 
+export function attachWake(target: EventTarget, stage: Node, ignore: Node, wake: () => void): void {
+  target.addEventListener(
+    "pointermove",
+    (event) => {
+      if ((event as PointerEvent).pointerType === "mouse") wake();
+    },
+    { passive: true },
+  );
+  target.addEventListener(
+    "pointerdown",
+    (event) => {
+      const { pointerType, target: hit } = event as PointerEvent;
+      if (hit instanceof Node && ignore.contains(hit)) return;
+      if (pointerType === "mouse" || hit !== stage) wake();
+    },
+    { passive: true },
+  );
+}
+
 export function isStageTarget(target: EventTarget | null, stage: readonly EventTarget[]): boolean {
   return target === null || stage.includes(target);
 }

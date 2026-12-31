@@ -37,6 +37,10 @@ export function sanitizeSwitch(settings: { readonly mode?: string; readonly inte
   };
 }
 
+export function switchingOverridden(url: { readonly mode?: string; readonly intervalSec?: number }): boolean {
+  return url.mode !== undefined || url.intervalSec !== undefined;
+}
+
 export class SwitchPolicy {
   private elapsed = 0;
 

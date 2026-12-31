@@ -533,7 +533,14 @@ body.controls-visible .controls {
 .switch-body {
   display: grid;
   gap: var(--sp-3);
-  padding-top: var(--sp-3);
+  max-height: min(18rem, 34vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--sp-3) var(--sp-1) var(--sp-1);
+}
+
+.preset-browser .browser-list {
+  min-height: 5.5rem;
 }
 
 .browser-footer summary {
@@ -1086,11 +1093,13 @@ body.embed #fallback {
 }
 
 .onboarding-dismiss:hover:not(:disabled) {
-  background: var(--accent-hover);
+  background: var(--accent-fill-hover);
 }
 
 body.embed .onboarding,
-body.kiosk .onboarding {
+body.kiosk .onboarding,
+body:has(#overlay.modal) .onboarding,
+body:has(.onboarding) #ambient {
   display: none;
 }
 
@@ -1116,4 +1125,25 @@ body.kiosk .onboarding {
 
 .preset-flash[hidden] {
   display: none;
+}
+
+.switch-hint.switch-error {
+  color: var(--err);
+}
+
+@media (max-width: 760px), (max-height: 520px) {
+  .preset-browser:has(.browser-footer[open]) {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .preset-browser:has(.browser-footer[open]) .browser-list {
+    flex: none;
+    min-height: 0;
+    max-height: 40vh;
+  }
+
+  .preset-browser:has(.browser-footer[open]) .switch-body {
+    max-height: none;
+  }
 }

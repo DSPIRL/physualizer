@@ -59,11 +59,15 @@ export class OnboardingCard {
   }
 
   get shown(): boolean {
-    return this.open;
+    return this.open && this.element.isConnected;
+  }
+
+  get dismissed(): boolean {
+    return !this.open;
   }
 
   dismiss(): void {
-    if (!this.open) return;
+    if (!this.shown) return;
     this.open = false;
     this.element.remove();
     this.onDismiss();

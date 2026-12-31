@@ -61,6 +61,16 @@ describe("entryFromRecord", () => {
 });
 
 describe("PresetLibrary", () => {
+  it("remembers which user presets this display may edit", async () => {
+    const library = new PresetLibrary(bundled);
+    const shared = { ...summary("user:shared", 1, "Shared"), editable: false };
+    const api = new FakeApi([summary("user:mine", 1, "Mine"), shared], new Map([["user:mine", body("Mine")], ["user:shared", body("Shared")]]));
+    await library.sync(api);
+    expect(library.editable("user:mine")).toBe(true);
+    expect(library.editable("user:shared")).toBe(false);
+    expect(library.editable("bundled:orbit")).toBe(false);
+  });
+
   it("adds the server's valid user presets after the bundled ones", async () => {
     let changes = 0;
     const library = new PresetLibrary(bundled, () => changes++);

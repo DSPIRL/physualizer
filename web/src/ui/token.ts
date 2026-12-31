@@ -43,7 +43,7 @@ export function askForToken(root: HTMLElement, storage: Storage | null, t: Trans
     reveal.className = "token-reveal";
     const showRevealed = (shown: boolean) => {
       input.type = shown ? "text" : "password";
-      reveal.replaceChildren(icon("eye"));
+      reveal.replaceChildren(icon(shown ? "eyeOff" : "eye"));
       reveal.setAttribute("aria-pressed", String(shown));
       reveal.setAttribute("aria-label", t.t(shown ? "token.hide" : "token.show"));
       reveal.title = t.t(shown ? "token.hide" : "token.show");

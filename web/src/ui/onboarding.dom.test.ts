@@ -47,6 +47,16 @@ describe("first-run hints", () => {
     expect(card.shown).toBe(false);
     expect(document.body.contains(card.element)).toBe(false);
   });
+
+  it("ignore dismissal until the card is on screen", () => {
+    let dismissed = 0;
+    const card = new OnboardingCard(t, () => dismissed++);
+    card.dismiss();
+    expect(dismissed).toBe(0);
+    expect(card.dismissed).toBe(false);
+    document.body.append(card.element);
+    expect(card.shown).toBe(true);
+  });
 });
 
 describe("preset name pill", () => {

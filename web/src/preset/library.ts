@@ -29,6 +29,7 @@ export function entryFromRecord(record: PresetRecord): EntryResult {
 interface Cached {
   readonly updated: number | null;
   readonly entry: PresetEntry | null;
+  readonly editable: boolean;
 }
 
 export class PresetLibrary {
@@ -48,6 +49,10 @@ export class PresetLibrary {
       .flatMap((c) => (c.entry ? [c.entry] : []))
       .sort((a, b) => a.preset.meta.name.localeCompare(b.preset.meta.name));
     return [...this.bundled, ...user];
+  }
+
+  editable(id: string): boolean {
+    return this.user.get(id)?.editable === true;
   }
 
   get favourites(): ReadonlySet<string> {
@@ -111,7 +116,7 @@ export class PresetLibrary {
     }
     if (!current()) return;
     const result = entryFromRecord(record);
-    this.user.set(id, { updated: record.updated, entry: result.ok ? result.entry : null });
+    this.user.set(id, { updated: record.updated, entry: result.ok ? result.entry : null, editable: record.editable });
     if (result.ok) this.problemMap.delete(id);
     else this.problemMap.set(id, result.message);
   }

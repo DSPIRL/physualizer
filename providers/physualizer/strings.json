@@ -218,6 +218,7 @@
       "action_reload": "Reload",
       "action_retry": "Retry",
       "preset_imported": "Imported “{0}”",
+      "preset_imported_hidden": "Imported “{0}”. It stays hidden while Safe Mode is on.",
       "preset_deleted": "Deleted “{0}”"
     },
     "detail": {
@@ -422,7 +423,10 @@
       "interval": "Interval in seconds",
       "favourites_only": "Favourites only",
       "low_power": "Low power on this display",
-      "low_power_hint": "Lower frame rate and resolution. The page reloads to apply it."
+      "low_power_hint": "Lower frame rate and resolution. The page reloads to apply it.",
+      "low_power_url": "This display's address sets low power, so it cannot be changed here.",
+      "low_power_storage": "This browser does not allow saving settings, so low power cannot be changed here.",
+      "low_power_failed": "Could not save this setting in the browser."
     },
     "onboarding": {
       "title": "Welcome to Physualizer",

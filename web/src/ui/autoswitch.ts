@@ -6,8 +6,8 @@ export interface AutoSwitchOptions {
   readonly settings: () => SwitchSettings;
   readonly onChange: (settings: SwitchSettings) => void;
   readonly lowPower: boolean;
-  readonly lowPowerLocked: boolean;
-  readonly onLowPower: (on: boolean) => void;
+  readonly lowPowerLock: "url" | "storage" | null;
+  readonly onLowPower: (on: boolean) => boolean;
 }
 
 const MODES: readonly SwitchMode[] = ["manual", "timer", "track", "downbeat"];
@@ -62,11 +62,12 @@ export class AutoSwitchControls {
     const power = document.createElement("input");
     power.type = "checkbox";
     power.checked = options.lowPower;
-    power.disabled = options.lowPowerLocked;
+    power.disabled = options.lowPowerLock !== null;
     const powerHint = document.createElement("p");
     powerHint.className = "switch-hint";
     powerHint.id = `switch-power-hint-${nextId++}`;
-    powerHint.textContent = t.t("browser.low_power_hint");
+    const lockKeys = { url: "browser.low_power_url", storage: "browser.low_power_storage" } as const;
+    powerHint.textContent = t.t(options.lowPowerLock ? lockKeys[options.lowPowerLock] : "browser.low_power_hint");
     power.setAttribute("aria-describedby", powerHint.id);
     this.intervalField = field(t.t("browser.interval"), this.interval);
     const commit = () => {
@@ -85,7 +86,12 @@ export class AutoSwitchControls {
     this.mode.addEventListener("change", commit);
     this.interval.addEventListener("change", commit);
     this.favourites.addEventListener("change", commit);
-    power.addEventListener("change", () => options.onLowPower(power.checked));
+    power.addEventListener("change", () => {
+      if (options.onLowPower(power.checked)) return;
+      power.checked = !power.checked;
+      powerHint.textContent = t.t("browser.low_power_failed");
+      powerHint.classList.add("switch-error");
+    });
     const body = document.createElement("div");
     body.className = "switch-body";
     body.append(

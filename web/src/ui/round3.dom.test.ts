@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createTranslator } from "../i18n";
-import { DEFAULT_SWITCH, type SwitchSettings } from "../preset/policy";
+import { DEFAULT_SWITCH, type SwitchSettings, switchingOverridden } from "../preset/policy";
 import type { PresetEntry } from "../preset/runtime";
 import { AutoSwitchControls } from "./autoswitch";
 import { filterByKind, PresetBrowser } from "./browser";
+import { attachSwipe, attachWake } from "./input";
+import { StatusBoard, StatusView } from "./status";
 
 const t = createTranslator({ url: "en", storage: null, languages: [] });
 
@@ -19,6 +21,7 @@ class Picker {
   readonly exported: string[] = [];
   readonly imported: File[] = [];
   manage = true;
+  editable = true;
   failDelete = false;
   readonly browser: PresetBrowser;
 
@@ -31,6 +34,7 @@ class Picker {
       onSelect: () => undefined,
       onClose: () => undefined,
       canManage: () => this.manage,
+      canDelete: () => this.editable,
       onImport: async (file) => {
         this.imported.push(file);
         this.entries = [...this.entries, entry("user:new", "New", false)];
@@ -156,8 +160,11 @@ describe("auto-switch controls", () => {
       settings: () => settings,
       onChange: (next) => (settings = next),
       lowPower: false,
-      lowPowerLocked: false,
-      onLowPower: (on) => power.push(on),
+      lowPowerLock: null,
+      onLowPower: (on) => {
+        power.push(on);
+        return true;
+      },
     });
     document.body.append(controls.element);
     const select = controls.element.querySelector("select") as HTMLSelectElement;
@@ -177,5 +184,115 @@ describe("auto-switch controls", () => {
     expect(settings.random).toBe(DEFAULT_SWITCH.random);
     lowPower?.click();
     expect(power).toEqual([true]);
+  });
+});
+
+describe("review fixes", () => {
+  it("keeps export but drops delete for presets this display cannot edit", () => {
+    const picker = new Picker();
+    picker.editable = false;
+    picker.item("user:mine").click();
+    expect(picker.actionButtons().map((b) => b.textContent)).toEqual([t.t("browser.export")]);
+  });
+
+  it("explains a locked low power toggle and reverts it when saving fails", () => {
+    const make = (lowPowerLock: "url" | "storage" | null, saved: boolean) => {
+      const controls = new AutoSwitchControls({ t, settings: () => DEFAULT_SWITCH, onChange: () => undefined, lowPower: false, lowPowerLock, onLowPower: () => saved });
+      document.body.append(controls.element);
+      const inputs = [...controls.element.querySelectorAll("input")];
+      return { power: inputs.at(-1) as HTMLInputElement, hint: controls.element.querySelector(".switch-hint") as HTMLElement };
+    };
+    const url = make("url", true);
+    expect(url.power.disabled).toBe(true);
+    expect(url.hint.textContent).toBe(t.t("browser.low_power_url"));
+    expect(make("storage", true).hint.textContent).toBe(t.t("browser.low_power_storage"));
+    const failing = make(null, false);
+    failing.power.click();
+    expect(failing.power.checked).toBe(false);
+    expect(failing.hint.textContent).toBe(t.t("browser.low_power_failed"));
+  });
+
+  it("treats either switching address parameter as an override that is not saved", () => {
+    expect(switchingOverridden({})).toBe(false);
+    expect(switchingOverridden({ mode: "timer" })).toBe(true);
+    expect(switchingOverridden({ intervalSec: 30 })).toBe(true);
+  });
+
+  it("reloads from the fatal startup toasts without any feed wiring", () => {
+    const toast = document.createElement("div");
+    const ambient = document.createElement("div");
+    document.body.append(toast, ambient);
+    let reloads = 0;
+    const view = new StatusView({ t, toast, ambient, reload: () => reloads++ });
+    for (const id of ["no_presets", "default_failed"] as const) {
+      const board = new StatusBoard();
+      board.set("app", { id });
+      view.render(board.current(0), null, true);
+      const button = toast.querySelector("button") as HTMLButtonElement;
+      expect(button.textContent).toBe(t.t("status.action_reload"));
+      button.click();
+    }
+    expect(reloads).toBe(2);
+    view.render({ id: "default_failed" }, null, false);
+    expect(toast.querySelector("button")).toBeNull();
+  });
+
+  it("hands token and retry actions to the feed and shows the idle detail", () => {
+    const toast = document.createElement("div");
+    const ambient = document.createElement("div");
+    const view = new StatusView({ t, toast, ambient, reload: () => undefined });
+    const seen: string[] = [];
+    view.onAction = (action, message) => seen.push(`${action}:${message.id}`);
+    view.render({ id: "auth_failed" }, { id: "waiting", detail: "Paused" }, true);
+    (toast.querySelector("button") as HTMLButtonElement).click();
+    expect(seen).toEqual(["token:auth_failed"]);
+    expect(ambient.hidden).toBe(false);
+    expect(ambient.textContent).toBe(t.t("detail.paused"));
+  });
+});
+
+describe("stage gestures", () => {
+  const setup = () => {
+    const root = document.createElement("div");
+    const stage = document.createElement("canvas");
+    const status = document.createElement("div");
+    const button = document.createElement("button");
+    status.append(button);
+    const bar = document.createElement("button");
+    root.append(stage, status, bar);
+    document.body.append(root);
+    const log: string[] = [];
+    const wake = () => log.push("wake");
+    attachWake(root, stage, status, wake);
+    attachSwipe(stage, (action) => log.push(action), wake);
+    const pointer = (target: EventTarget, type: string, pointerType: string, x = 0, time = 0) => {
+      const event = new Event(type, { bubbles: true });
+      for (const [key, value] of Object.entries({ pointerType, pointerId: 1, clientX: x, clientY: 0, timeStamp: time })) Object.defineProperty(event, key, { value });
+      target.dispatchEvent(event);
+    };
+    return { stage, button, bar, log, pointer };
+  };
+
+  it("lets a touch swipe on the stage switch presets without waking the controls", () => {
+    const { stage, log, pointer } = setup();
+    pointer(stage, "pointerdown", "touch", 300, 0);
+    pointer(stage, "pointermove", "touch", 200, 50);
+    pointer(stage, "pointermove", "pen", 150, 80);
+    pointer(stage, "pointerup", "touch", 100, 120);
+    expect(log).toEqual(["next"]);
+  });
+
+  it("wakes the controls on a tap's release, a mouse move and touches off the stage", () => {
+    const { stage, bar, button, log, pointer } = setup();
+    pointer(stage, "pointerdown", "touch", 100, 0);
+    expect(log).toEqual([]);
+    pointer(stage, "pointerup", "touch", 104, 90);
+    expect(log).toEqual(["wake"]);
+    pointer(stage, "pointermove", "mouse", 120, 100);
+    pointer(bar, "pointerdown", "touch");
+    expect(log).toEqual(["wake", "wake", "wake"]);
+    pointer(button, "pointerdown", "touch");
+    pointer(button, "pointerdown", "mouse");
+    expect(log).toEqual(["wake", "wake", "wake"]);
   });
 });

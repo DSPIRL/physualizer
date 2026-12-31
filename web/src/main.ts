@@ -31,7 +31,7 @@ import type { TrackText } from "./preset/simulation";
 import { loadBundledFont } from "./text";
 import { entryFromBody, PresetLibrary, switchFromDisplay } from "./preset/library";
 import { paletteFromServer } from "./preset/palette";
-import { sanitizeSwitch, step, SwitchPolicy, type SwitchSettings } from "./preset/policy";
+import { sanitizeSwitch, step, SwitchPolicy, type SwitchSettings, switchingOverridden } from "./preset/policy";
 import type { PresetEntry, RuntimeProblem } from "./preset/runtime";
 import { Stage } from "./preset/stage";
 import { displayId, PresetApi } from "./presets/api";
@@ -41,10 +41,10 @@ import { CustomizerPanel } from "./ui/customizer";
 import { bundledShaderSet, ParamSession, usesOnlyBundledShaders } from "./ui/customizerModel";
 import { type DialogHandle, modalOpen, openDialog } from "./ui/dialog";
 import { Activity, controlsVisible, helpPanel, Hud } from "./ui/hud";
-import { type Action, actionForKey, attachSwipe, isStageTarget, isTypingTarget } from "./ui/input";
+import { type Action, actionForKey, attachSwipe, attachWake, isStageTarget, isTypingTarget } from "./ui/input";
 import { choosePlayer, playerHint, storePlayerHint } from "./ui/player";
 import { eligibleEntries, initialSafeMode, safeEligible, storedSafeMode, storeSafeMode } from "./ui/safety";
-import { detailText, feedStatus, STATUS, type StatusAction, type StatusMessage, StatusBoard, statusAction, statusText } from "./ui/status";
+import { feedStatus, type StatusMessage, StatusBoard, StatusView } from "./ui/status";
 import { BeatHistory, clampOffset, TapPanel } from "./ui/tapsync";
 import { icon } from "./ui/icons";
 import { markOnboardingSeen, OnboardingCard, onboardingSeen, PresetFlash } from "./ui/onboarding";
@@ -132,42 +132,9 @@ async function main(): Promise<void> {
   };
 
   const board = new StatusBoard();
-  let shownStatus = "";
-  let shownAmbient = "";
-  let runStatusAction = (_action: StatusAction, _message: StatusMessage): void => undefined;
-  const showStatus = (nowMs = performance.now()) => {
-    const idle = embed || kiosk ? null : board.ambient();
-    const idleText = idle ? (idle.detail ? detailText(t, idle.detail) : statusText(t, idle)) : "";
-    if (idleText !== shownAmbient) {
-      shownAmbient = idleText;
-      const label = document.createElement("span");
-      label.textContent = idleText;
-      ambient.replaceChildren(icon("music"), label);
-      ambient.hidden = !idleText;
-    }
-    const message = embed ? board.fatal : kiosk ? board.kiosk(nowMs) : board.current(nowMs);
-    const text = message ? statusText(t, message) : "";
-    const level = message ? STATUS[message.id].level : "info";
-    const action = message && chrome ? statusAction(message) : undefined;
-    const key = `${text}|${level}|${action ?? ""}`;
-    if (key === shownStatus) return;
-    shownStatus = key;
-    status.dataset["level"] = level;
-    status.hidden = !text;
-    status.replaceChildren();
-    if (!message) return;
-    const label = document.createElement("span");
-    label.className = "status-text";
-    label.textContent = text;
-    status.append(icon(level === "info" ? "info" : "alert", { className: "status-icon" }), label);
-    if (!action) return;
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "status-action";
-    button.textContent = t.t(`status.action_${action}`);
-    button.addEventListener("click", () => runStatusAction(action, message));
-    status.append(button);
-  };
+  const statusView = new StatusView({ t, toast: status, ambient, reload: () => location.reload() });
+  const showStatus = (nowMs = performance.now()) =>
+    statusView.render(embed ? board.fatal : kiosk ? board.kiosk(nowMs) : board.current(nowMs), embed || kiosk ? null : board.ambient(), chrome);
   const fatal = (message: StatusMessage, report: string, glContext: WebGL2RenderingContext | null) => {
     board.set("app", message);
     showStatus();
@@ -421,7 +388,7 @@ async function main(): Promise<void> {
       if (store !== api) return;
       displayLoaded = true;
       syncOffsetMs = clampOffset(settings.sync_offset_ms);
-      if (!context.switching.mode) policy.settings = switchFromDisplay(settings, policy.settings);
+      if (!switchingOverridden(context.switching)) policy.settings = switchFromDisplay(settings, policy.settings);
       refreshBrowser();
       if (context.preset && context.preset !== stage.activeEntry?.id && allowed(library.find(context.preset))) {
         select(context.preset);
@@ -446,6 +413,10 @@ async function main(): Promise<void> {
     const [firstProblem] = library.problems.values();
     if (firstProblem) board.notice({ id: "preset_rejected", detail: firstProblem }, performance.now());
   };
+  const onboarding = chrome && flags.enabled("onboarding") && !onboardingSeen(storage) ? new OnboardingCard(t, () => markOnboardingSeen(storage)) : null;
+  const revealOnboarding = () => {
+    if (onboarding && !onboarding.dismissed && !onboarding.element.isConnected) document.body.append(onboarding.element);
+  };
   let askingToken = false;
   const startFeed = async (error?: string) => {
     const needsToken = source === "milkdrop" || context.mode === "route";
@@ -460,6 +431,7 @@ async function main(): Promise<void> {
         return;
       }
     }
+    revealOnboarding();
     if (feed) return;
     if (source === "physualizer") {
       let synced = false;
@@ -544,9 +516,8 @@ async function main(): Promise<void> {
     feed = client;
     client.start();
   };
-  runStatusAction = (action, message) => {
-    if (action === "reload") location.reload();
-    else if (action === "token") void startFeed(message.id === "auth_failed" ? t.t("token.refused") : undefined);
+  statusView.onAction = (action, message) => {
+    if (action === "token") void startFeed(message.id === "auth_failed" ? t.t("token.refused") : undefined);
     else if (message.id === "store_unavailable") {
       board.dismiss(message.id);
       showStatus();
@@ -554,11 +525,10 @@ async function main(): Promise<void> {
     } else restartFeed();
   };
   if (source === "physualizer" || (source === "milkdrop" && context.mode === "route")) void startFeed();
+  else revealOnboarding();
 
   const activity = new Activity();
-  const onboarding = chrome && flags.enabled("onboarding") && !onboardingSeen(storage) ? new OnboardingCard(t, () => markOnboardingSeen(storage)) : null;
-  if (onboarding) document.body.append(onboarding.element);
-  const presetFlash = embed ? null : new PresetFlash();
+  const presetFlash = chrome ? new PresetFlash() : null;
   if (presetFlash) document.body.append(presetFlash.element);
   type PanelKind = "help" | "sync" | "import" | "customize" | "browser";
   let panel: {
@@ -700,10 +670,12 @@ async function main(): Promise<void> {
   const setSwitching = (settings: SwitchSettings) => {
     policy.settings = settings;
     policy.switched();
-    if (displayLoaded) void saveDisplay({ mode: settings.mode, timer_seconds: settings.intervalSec, favourites_only: settings.favouritesOnly }).catch(() => undefined);
+    if (displayLoaded && !switchingOverridden(context.switching)) void saveDisplay({ mode: settings.mode, timer_seconds: settings.intervalSec, favourites_only: settings.favouritesOnly }).catch(() => undefined);
   };
   const setLowPower = (on: boolean) => {
-    if (storeDisplayFlag(storage, "low_power", on)) location.reload();
+    if (!storeDisplayFlag(storage, "low_power", on)) return false;
+    location.reload();
+    return true;
   };
   const openBrowser = () => {
     const browser: PresetBrowser = new PresetBrowser({
@@ -719,6 +691,7 @@ async function main(): Promise<void> {
         if (panel?.browser === browser) closePanel();
       },
       canManage: () => store !== null && displayLoaded,
+      canDelete: (id) => library.editable(id),
       onImport: async (file) => {
         const api = requireStore();
         const saved = await api.import(file, (body) => {
@@ -726,8 +699,9 @@ async function main(): Promise<void> {
           if (!result.ok) throw new Error(result.message);
         });
         await library.refresh(api, saved.id);
-        board.notice({ id: "preset_imported", args: [saved.meta.name] }, performance.now(), 4_000);
-        select(saved.id);
+        const hidden = !allowed(library.find(saved.id));
+        board.notice({ id: hidden ? "preset_imported_hidden" : "preset_imported", args: [saved.meta.name] }, performance.now(), hidden ? 8_000 : 4_000);
+        if (!hidden) select(saved.id);
         return saved.id;
       },
       onExport: async (id) => {
@@ -752,7 +726,7 @@ async function main(): Promise<void> {
         settings: () => policy.settings,
         onChange: setSwitching,
         lowPower,
-        lowPowerLocked: urlFlags.low_power !== undefined || !storage,
+        lowPowerLock: urlFlags.low_power !== undefined ? "url" : storage ? null : "storage",
         onLowPower: setLowPower,
       }),
     });
@@ -871,14 +845,7 @@ async function main(): Promise<void> {
     activity.wake(now);
     if (!shown) flushControls();
   };
-  window.addEventListener("pointermove", wake, { passive: true });
-  window.addEventListener(
-    "pointerdown",
-    (event) => {
-      if (event.pointerType === "mouse" || event.target !== canvas) wake();
-    },
-    { passive: true },
-  );
+  attachWake(window, canvas, status, wake);
   window.addEventListener("keydown", (event) => {
     if (isTypingTarget(event.target) || overlay.querySelector(".token-form")) return;
     if (panel?.tap && (event.key === " " || event.key.toLowerCase() === "t")) {

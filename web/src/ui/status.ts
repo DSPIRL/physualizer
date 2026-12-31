@@ -1,6 +1,7 @@
 import type { FeedState } from "../feed/client";
 import { STATUS_DETAIL, type PhysualizerFeedState } from "../feed/physualizer";
 import type { MessageArg, MessageKey, Translator } from "../i18n";
+import { icon } from "./icons";
 
 export type StatusLevel = "info" | "warning" | "error";
 
@@ -45,6 +46,7 @@ export const STATUS = {
   sync_saved: { key: "sync.saved", level: "info" },
   preset_saved: { key: "status.preset_saved", level: "info" },
   preset_imported: { key: "status.preset_imported", level: "info" },
+  preset_imported_hidden: { key: "status.preset_imported_hidden", level: "warning" },
   preset_deleted: { key: "status.preset_deleted", level: "info" },
 } as const satisfies Record<string, StatusEntry>;
 
@@ -161,5 +163,56 @@ export class StatusBoard {
     const notice = this.notices.at(-1)?.message;
     if (top && (!notice || LEVEL_RANK[STATUS[top.id].level] > LEVEL_RANK[STATUS[notice.id].level])) return top;
     return notice ?? top ?? null;
+  }
+}
+
+export type FeedAction = Exclude<StatusAction, "reload">;
+
+export interface StatusViewOptions {
+  readonly t: Translator;
+  readonly toast: HTMLElement;
+  readonly ambient: HTMLElement;
+  readonly reload: () => void;
+}
+
+export class StatusView {
+  onAction: (action: FeedAction, message: StatusMessage) => void = () => undefined;
+  private shownToast = "";
+  private shownAmbient: string | null = null;
+
+  constructor(private readonly options: StatusViewOptions) {}
+
+  render(toast: StatusMessage | null, idle: StatusMessage | null, actions: boolean): void {
+    const { t, ambient } = this.options;
+    const idleText = idle ? (idle.detail ? detailText(t, idle.detail) : statusText(t, idle)) : "";
+    if (idleText !== this.shownAmbient) {
+      this.shownAmbient = idleText;
+      const label = document.createElement("span");
+      label.textContent = idleText;
+      ambient.replaceChildren(icon("music"), label);
+      ambient.hidden = !idleText;
+    }
+    const element = this.options.toast;
+    const text = toast ? statusText(t, toast) : "";
+    const level = toast ? STATUS[toast.id].level : "info";
+    const action = toast && actions ? statusAction(toast) : undefined;
+    const key = `${text}|${level}|${action ?? ""}`;
+    if (key === this.shownToast) return;
+    this.shownToast = key;
+    element.dataset["level"] = level;
+    element.hidden = !text;
+    element.replaceChildren();
+    if (!toast) return;
+    const label = document.createElement("span");
+    label.className = "status-text";
+    label.textContent = text;
+    element.append(icon(level === "info" ? "info" : "alert", { className: "status-icon" }), label);
+    if (!action) return;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "status-action";
+    button.textContent = t.t(`status.action_${action}`);
+    button.addEventListener("click", () => (action === "reload" ? this.options.reload() : this.onAction(action, toast)));
+    element.append(button);
   }
 }

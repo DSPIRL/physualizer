@@ -15,6 +15,7 @@ export interface BrowserOptions {
   readonly onImport?: (file: File) => Promise<string>;
   readonly onExport?: (id: string) => Promise<void>;
   readonly onDelete?: (id: string) => Promise<void>;
+  readonly canDelete?: (id: string) => boolean;
   readonly footer?: { readonly element: HTMLElement; refresh(): void };
 }
 
@@ -301,7 +302,7 @@ export class PresetBrowser {
           void this.run(async () => {
             await onDelete(entry.id);
             this.confirming = null;
-            this.search.focus();
+            (coarsePointer() ? this.element : this.search).focus();
           });
         },
         "danger",
@@ -317,7 +318,7 @@ export class PresetBrowser {
     const onExport = this.options.onExport;
     if (onExport) buttons.push(this.button(t.t("browser.export"), () => void this.run(() => onExport(entry.id))));
     let remove: HTMLButtonElement | null = null;
-    if (this.options.onDelete) {
+    if (this.options.onDelete && this.options.canDelete?.(entry.id) !== false) {
       remove = this.button(t.t("browser.delete"), () => {
         this.confirming = entry.id;
         this.renderActions("confirm");
