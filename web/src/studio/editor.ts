@@ -84,7 +84,7 @@ export class CodeEditor {
         return;
       }
       this.setEscaped(false);
-      if (event.key !== "Tab" || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key !== "Tab" || event.ctrlKey || event.metaKey || event.altKey || this.textarea.readOnly) return;
       event.preventDefault();
       const { selectionStart, selectionEnd, value } = this.textarea;
       if (event.shiftKey) {

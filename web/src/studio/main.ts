@@ -44,7 +44,7 @@ import { DRAFT_KEY_PREFIX, DraftStore, recoveryFor, type StoredDraft } from "./d
 import { CodeEditor, marksFor } from "./editor";
 import { bindSaveShortcut } from "./keys";
 import { Banner, isShaderTab, PreviewFrame, TabStrip, tabState } from "./layout";
-import { StudioDocument } from "./session";
+import { DraftKeeper, ExternalDrafts, feedOutcome, type PersistResult, StudioDocument } from "./session";
 import { applyBeatOverrides, applyFeatureOverrides, OVERRIDE_RANGES, type OverrideInput, type Overrides } from "./overrides";
 import { TestPlayback } from "./playback";
 import { TEST_RATE, TEST_SIGNALS, type TestSignal, TestSignalSource } from "./signals";
@@ -295,6 +295,10 @@ function start(
   const editor = new CodeEditor(
     t.t("studio.editor_label", t.t(TAB_KEYS.code)),
     (text) => {
+      if (doc.locked) {
+        editor.value = doc.draft.text(tab);
+        return;
+      }
       doc.draft.setText(tab, text);
       if (tab === "json") {
         nameInput.value = doc.draft.name;
@@ -395,8 +399,14 @@ function start(
     return { ok: shaderProblems.length === 0, preset: result.preset, diagnostics: shaderProblems };
   };
 
-  const persistDraft = () => {
-    const result = doc.persistTo(drafts);
+  const storageValue = (key: string): string | null => {
+    try {
+      return storage?.getItem(key) ?? null;
+    } catch {
+      return null;
+    }
+  };
+  const onPersist = (result: PersistResult) => {
     if (result === "failed") warnDrafts();
     else if (result === "conflict" && doc.baseId) {
       const key = DRAFT_KEY_PREFIX + doc.baseId;
@@ -404,21 +414,11 @@ function start(
       if (record) offerExternal(record);
     }
   };
-  let checkTimer: ReturnType<typeof setTimeout> | null = null;
-  const flushPending = () => {
-    if (checkTimer === null) return;
-    clearTimeout(checkTimer);
-    checkTimer = null;
-    persistDraft();
-  };
+  const keeper = new DraftKeeper(doc, drafts, CHECK_DELAY_MS, (result) => onPersist(result));
+  const persistDraft = () => keeper.persist();
   const scheduleCheck = () => {
-    if (checkTimer !== null) clearTimeout(checkTimer);
     summary.textContent = t.t("studio.checking");
-    checkTimer = setTimeout(() => {
-      checkTimer = null;
-      persistDraft();
-      runCheck();
-    }, CHECK_DELAY_MS);
+    keeper.schedule(() => runCheck());
   };
   const runCheck = () => {
     const result = fullCheck(doc.draft.json, entryId());
@@ -442,12 +442,13 @@ function start(
     runCheck();
   };
   const revertTo = (id: string | null) => {
-    if (id) drafts.clear(id);
-    load(id, doc.base, { recover: false, keepUrl: true });
+    keeper.discard(id);
+    load(id, doc.base, { recover: false, keepUrl: true, flush: false });
   };
+  const external = new ExternalDrafts(drafts);
   const offerExternal = (record: StoredDraft) => {
-    const id = record.base;
-    if (banner.topic === "external") return;
+    const outcome = external.offer(record);
+    if (outcome === "ignored" || (outcome === "updated" && banner.topic === "external")) return;
     banner.show({
       topic: "external",
       tone: "warn",
@@ -456,40 +457,36 @@ function start(
         {
           label: t.t("studio.load_external"),
           run: () => {
-            if (doc.baseId !== id) return;
-            drafts.acknowledge(record);
+            const latest = external.take();
             banner.hide();
-            applyDraftText(record.json);
+            if (latest && doc.baseId === latest.base) applyDraftText(latest.json);
           },
         },
         {
           label: t.t("studio.keep_mine"),
           run: () => {
-            drafts.acknowledge(record);
+            external.take();
             banner.hide();
             persistDraft();
           },
         },
       ],
-      onDismiss: () => drafts.acknowledge(record),
+      onDismiss: () => {
+        external.take();
+      },
     });
-  };
-  const storageValue = (key: string): string | null => {
-    try {
-      return storage?.getItem(key) ?? null;
-    } catch {
-      return null;
-    }
   };
   window.addEventListener("storage", (event) => {
     const record = drafts.foreign(event.key, event.newValue);
     if (record && record.base === doc.baseId && !doc.locked) offerExternal(record);
   });
 
-  const load = (id: string | null, preset: unknown, options: { recover?: boolean; keepUrl?: boolean } = {}) => {
-    flushPending();
+  const load = (id: string | null, preset: unknown, options: { recover?: boolean; keepUrl?: boolean; flush?: boolean } = {}) => {
+    if (options.flush === false) keeper.cancel();
+    else keeper.leave();
     doc.open(id, preset);
-    banner.hide();
+    external.reset();
+    if (!(doc.locked && banner.topic === "waiting")) banner.hide();
     nameInput.value = doc.draft.name;
     presetSelect.value = id ?? "";
     markDirty(false);
@@ -549,8 +546,8 @@ function start(
   presetSelect.addEventListener("change", () => {
     const entry = library.find(presetSelect.value);
     if (!entry) return;
-    flushPending();
-    if (doc.dirty && (draftsWarned || !drafts.available) && !confirm(t.t("studio.discard"))) {
+    const left = keeper.leave();
+    if (left !== "ok" && left !== "skipped" && !confirm(t.t(left === "conflict" ? "studio.discard_conflict" : "studio.discard"))) {
       presetSelect.value = doc.baseId ?? "";
       return;
     }
@@ -558,7 +555,7 @@ function start(
       doc.locked = false;
       banner.hide("waiting");
     }
-    load(entry.id, entry.preset);
+    load(entry.id, entry.preset, { flush: false });
   });
   nameInput.addEventListener("input", () => {
     if (!doc.editable || !doc.draft.setName(nameInput.value)) {
@@ -657,14 +654,10 @@ function start(
     }
   });
   window.addEventListener("beforeunload", (event) => {
-    flushPending();
-    persistDraft();
+    keeper.leave();
     if (doc.dirty) event.preventDefault();
   });
-  window.addEventListener("pagehide", () => {
-    flushPending();
-    persistDraft();
-  });
+  window.addEventListener("pagehide", () => keeper.leave());
 
   const worker = spawnAnalysis(() => new AnalysisWorker());
   let features: AudioFeatures = SILENT_FEATURES;
@@ -815,7 +808,9 @@ function start(
     }
   };
   const connect = (token: string | null) => {
-    feed?.stop();
+    const previous = feed;
+    feed = null;
+    previous?.stop();
     liveArtwork = null;
     let synced = false;
     const client: PhysualizerFeed = new PhysualizerFeed({
@@ -840,10 +835,11 @@ function start(
         onState: (state) => {
           if (feed !== client) return;
           feedState = state;
-          if (state === "auth_failed") {
+          const outcome = feedOutcome(state);
+          if (outcome === "needs_token") {
             forgetToken(storage);
-            client.stop();
             feed = null;
+            client.stop();
             store = null;
             storeReady = false;
             updateButtons();
@@ -853,8 +849,10 @@ function start(
             });
             return;
           }
-          if (state === "connecting" || state === "stopped") synced = false;
-          else if (store && !synced && (state === "streaming" || state === "waiting")) {
+          if (outcome === "failed") resolvePending(true);
+          if (outcome !== "ready") synced = false;
+          else if (!store) resolvePending(true);
+          else if (!synced) {
             synced = true;
             void connectStore(store);
           }
@@ -890,8 +888,8 @@ function start(
   const storeExpected =
     flags.enabled("feed_physualizer") && flags.enabled("preset_store") && (context.mode !== "route" || rememberedToken(storage) !== null);
   doc.locked = context.preset !== null && !requested && storeExpected;
-  if (doc.locked) banner.show({ topic: "waiting", tone: "info", text: t.t("studio.waiting_preset") });
   load(initial.id, initial.preset, { keepUrl: context.preset !== null && !requested });
+  if (doc.locked) banner.show({ topic: "waiting", tone: "info", text: t.t("studio.waiting_preset"), dismissible: false });
   applyArtwork();
   fillPicker();
   presetSelect.value = initial.id;

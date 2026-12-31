@@ -109,8 +109,13 @@ export interface StoredDraft {
   readonly writer: string;
 }
 
-export type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+export type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem"> & Partial<Pick<Storage, "key" | "length">>;
 export type PutResult = "ok" | "conflict" | "failed";
+export const MAX_DRAFT_TOMBSTONES = 64;
+
+interface Entry extends StoredDraft {
+  readonly deleted: boolean;
+}
 
 const randomWriter = (): string => {
   try {
@@ -120,17 +125,21 @@ const randomWriter = (): string => {
   }
 };
 
-function parseRecord(base: string, raw: string): StoredDraft | null {
+function parseEntry(base: string, raw: string): Entry | null {
   try {
     const value: unknown = JSON.parse(raw);
-    if (!isObject(value) || value["base"] !== base || typeof value["json"] !== "string") return null;
+    if (!isObject(value) || value["base"] !== base) return null;
+    const deleted = value["deleted"] === true;
+    if (!deleted && typeof value["json"] !== "string") return null;
     const savedAt = typeof value["savedAt"] === "number" && Number.isFinite(value["savedAt"]) ? value["savedAt"] : 0;
     const writer = typeof value["writer"] === "string" ? value["writer"] : "";
-    return { base, json: value["json"], savedAt, writer };
+    return { base, json: deleted ? "" : (value["json"] as string), savedAt, writer, deleted };
   } catch {
     return null;
   }
 }
+
+const live = (entry: Entry): StoredDraft => ({ base: entry.base, json: entry.json, savedAt: entry.savedAt, writer: entry.writer });
 
 export class DraftStore {
   private readonly seen = new Map<string, number>();
@@ -145,7 +154,7 @@ export class DraftStore {
     return this.storage !== null;
   }
 
-  private read(base: string): StoredDraft | null | undefined {
+  private read(base: string): Entry | null | undefined {
     let raw: string | null = null;
     try {
       raw = this.storage?.getItem(DRAFT_KEY_PREFIX + base) ?? null;
@@ -153,9 +162,9 @@ export class DraftStore {
       return undefined;
     }
     if (raw === null) return null;
-    const record = parseRecord(base, raw);
-    if (!record) this.remove(base);
-    return record;
+    const entry = parseEntry(base, raw);
+    if (!entry) this.remove(base);
+    return entry;
   }
 
   private remove(base: string): void {
@@ -166,14 +175,51 @@ export class DraftStore {
     }
   }
 
-  private owns(record: StoredDraft): boolean {
-    return record.writer === this.writer || record.savedAt <= (this.seen.get(record.base) ?? Number.NEGATIVE_INFINITY);
+  private seenAt(base: string): number {
+    return this.seen.get(base) ?? Number.NEGATIVE_INFINITY;
+  }
+
+  private owns(entry: Entry): boolean {
+    return entry.deleted || entry.writer === this.writer || entry.savedAt <= this.seenAt(entry.base);
+  }
+
+  private next(base: string, existing: Entry | null): number {
+    return Math.max(this.now(), (existing?.savedAt ?? 0) + 1, (this.seen.get(base) ?? 0) + 1);
+  }
+
+  private write(base: string, value: Record<string, unknown>, savedAt: number): boolean {
+    try {
+      this.storage?.setItem(DRAFT_KEY_PREFIX + base, JSON.stringify({ base, ...value, savedAt, writer: this.writer }));
+    } catch {
+      return false;
+    }
+    this.seen.set(base, savedAt);
+    return true;
+  }
+
+  private prune(): void {
+    const storage = this.storage;
+    if (!storage?.key || storage.length === undefined) return;
+    const tombstones: Entry[] = [];
+    try {
+      for (let i = 0; i < storage.length; i++) {
+        const key = storage.key(i);
+        if (!key?.startsWith(DRAFT_KEY_PREFIX)) continue;
+        const raw = storage.getItem(key);
+        const entry = raw === null ? null : parseEntry(key.slice(DRAFT_KEY_PREFIX.length), raw);
+        if (entry?.deleted) tombstones.push(entry);
+      }
+    } catch {
+      return;
+    }
+    tombstones.sort((a, b) => a.savedAt - b.savedAt);
+    for (const entry of tombstones.slice(0, Math.max(0, tombstones.length - MAX_DRAFT_TOMBSTONES))) this.remove(entry.base);
   }
 
   get(base: string): StoredDraft | null {
-    const record = this.read(base) ?? null;
-    this.seen.set(base, record?.savedAt ?? 0);
-    return record;
+    const entry = this.read(base) ?? null;
+    this.seen.set(base, Math.max(entry?.savedAt ?? 0, this.seen.get(base) ?? 0));
+    return entry && !entry.deleted ? live(entry) : null;
   }
 
   acknowledge(record: StoredDraft): void {
@@ -185,30 +231,28 @@ export class DraftStore {
     const existing = this.read(base);
     if (existing === undefined) return "failed";
     if (existing && !this.owns(existing)) return "conflict";
-    if (existing?.json === json && existing.writer === this.writer) return "ok";
-    const savedAt = Math.max(this.now(), (existing?.savedAt ?? 0) + 1, (this.seen.get(base) ?? 0) + 1);
-    try {
-      this.storage.setItem(DRAFT_KEY_PREFIX + base, JSON.stringify({ base, json, savedAt, writer: this.writer }));
-    } catch {
-      return "failed";
-    }
-    this.seen.set(base, savedAt);
-    return "ok";
+    if (existing && !existing.deleted && existing.json === json && existing.writer === this.writer) return "ok";
+    return this.write(base, { json }, this.next(base, existing)) ? "ok" : "failed";
   }
 
   clear(base: string, onlyJson?: string): boolean {
     const existing = this.read(base);
-    if (!existing) return existing === null;
+    if (existing === undefined) return false;
+    if (!existing || existing.deleted) return true;
     if (!this.owns(existing) || (onlyJson !== undefined && existing.json !== onlyJson)) return false;
-    this.remove(base);
+    if (!this.write(base, { deleted: true }, this.next(base, existing))) {
+      this.remove(base);
+      return true;
+    }
+    this.prune();
     return true;
   }
 
   foreign(key: string | null, value: string | null): StoredDraft | null {
     if (!key?.startsWith(DRAFT_KEY_PREFIX) || value === null) return null;
-    const record = parseRecord(key.slice(DRAFT_KEY_PREFIX.length), value);
-    if (!record || record.writer === this.writer) return null;
-    return record.savedAt > (this.seen.get(record.base) ?? Number.NEGATIVE_INFINITY) ? record : null;
+    const entry = parseEntry(key.slice(DRAFT_KEY_PREFIX.length), value);
+    if (!entry || entry.deleted || entry.writer === this.writer) return null;
+    return entry.savedAt > this.seenAt(entry.base) ? live(entry) : null;
   }
 }
 

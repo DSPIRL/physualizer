@@ -1,4 +1,5 @@
-import { Draft, type DraftStore, type PutResult } from "./draft";
+import type { PhysualizerFeedState } from "../feed/physualizer";
+import { Draft, type DraftStore, type PutResult, type StoredDraft } from "./draft";
 
 type Json = Record<string, unknown>;
 
@@ -44,7 +45,7 @@ export class StudioDocument {
     return !this.locked && this.draft.editable;
   }
 
-  persistTo(drafts: DraftStore): PutResult | "skipped" {
+  persistTo(drafts: DraftStore): PersistResult {
     if (this.locked || !this.dirty || !this.baseId) return "skipped";
     return drafts.put(this.baseId, this.draft.json);
   }
@@ -71,4 +72,97 @@ export class StudioDocument {
     this.dirty = false;
     return "current";
   }
+}
+
+export type PersistResult = PutResult | "skipped";
+
+export class DraftKeeper {
+  private timer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(
+    private readonly doc: StudioDocument,
+    private readonly drafts: DraftStore,
+    private readonly delayMs: number,
+    private readonly onPersist: (result: PersistResult) => void = () => undefined,
+  ) {}
+
+  get pending(): boolean {
+    return this.timer !== null;
+  }
+
+  schedule(after: () => void): void {
+    this.cancel();
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.persist();
+      after();
+    }, this.delayMs);
+  }
+
+  persist(): PersistResult {
+    const result = this.doc.persistTo(this.drafts);
+    this.onPersist(result);
+    return result;
+  }
+
+  flush(): PersistResult {
+    this.cancel();
+    return this.persist();
+  }
+
+  cancel(): void {
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.timer = null;
+  }
+
+  discard(id: string | null): void {
+    this.cancel();
+    if (id) this.drafts.clear(id);
+  }
+
+  leave(): PersistResult {
+    if (this.doc.dirty) return this.flush();
+    this.cancel();
+    return "skipped";
+  }
+}
+
+export class ExternalDrafts {
+  private held: StoredDraft | null = null;
+
+  constructor(private readonly drafts: DraftStore) {}
+
+  get latest(): StoredDraft | null {
+    return this.held;
+  }
+
+  offer(record: StoredDraft): "new" | "updated" | "ignored" {
+    if (this.held?.base === record.base) {
+      if (record.savedAt <= this.held.savedAt) return "ignored";
+      this.held = record;
+      return "updated";
+    }
+    this.held = record;
+    return "new";
+  }
+
+  take(): StoredDraft | null {
+    const record = this.held;
+    if (record) this.drafts.acknowledge(record);
+    this.held = null;
+    return record;
+  }
+
+  reset(): void {
+    this.held = null;
+  }
+}
+
+export type FeedOutcome = "ready" | "pending" | "needs_token" | "failed";
+
+export function feedOutcome(state: PhysualizerFeedState): FeedOutcome {
+  if (state === "streaming" || state === "waiting") return "ready";
+  if (state === "connecting") return "pending";
+  if (state === "auth_failed") return "needs_token";
+  return "failed";
 }

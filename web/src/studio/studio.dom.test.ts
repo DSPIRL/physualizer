@@ -2,16 +2,22 @@ import { describe, expect, it, vi } from "vitest";
 import orbit from "../../../providers/physualizer/presets/orbit.physualizer.json";
 import { createTranslator } from "../i18n";
 import { checkDraft, countByTab } from "./diagnostics";
-import { Draft, DRAFT_KEY_PREFIX, DraftStore, draftText, recoveryFor } from "./draft";
+import { Draft, DRAFT_KEY_PREFIX, DraftStore, draftText, MAX_DRAFT_TOMBSTONES, recoveryFor } from "./draft";
 import { CodeEditor } from "./editor";
 import { bindSaveShortcut, isSaveShortcut, type SaveAction, saveAction } from "./keys";
 import { Banner, PreviewFrame, renderTab, stepTab, TabStrip, tabState } from "./layout";
-import { StudioDocument } from "./session";
+import { DraftKeeper, ExternalDrafts, feedOutcome, StudioDocument } from "./session";
 
 const t = createTranslator({ url: "en", storage: null, languages: [] });
 
 class MemoryStorage {
   readonly items = new Map<string, string>();
+  get length(): number {
+    return this.items.size;
+  }
+  key(index: number): string | null {
+    return [...this.items.keys()][index] ?? null;
+  }
   getItem(key: string): string | null {
     return this.items.get(key) ?? null;
   }
@@ -41,6 +47,34 @@ describe("draft store", () => {
     store.clear("bundled:orbit");
     expect(store.get("bundled:orbit")).toBeNull();
     expect(store.get("user:a")).not.toBeNull();
+  });
+
+  it("keeps revision order across a deletion even when clocks disagree", () => {
+    const storage = new MemoryStorage();
+    const first = new DraftStore(storage, () => 1000, "first");
+    first.get("user:a");
+    first.put("user:a", "one");
+    expect(first.clear("user:a")).toBe(true);
+    const second = new DraftStore(storage, () => 10, "second");
+    expect(second.get("user:a")).toBeNull();
+    expect(second.put("user:a", "two")).toBe("ok");
+    const key = `${DRAFT_KEY_PREFIX}user:a`;
+    expect(first.foreign(key, storage.getItem(key))?.json).toBe("two");
+    expect(first.put("user:a", "three")).toBe("conflict");
+    expect(first.get("user:a")?.json).toBe("two");
+  });
+
+  it("bounds the number of deletion markers", () => {
+    const storage = new MemoryStorage();
+    let clock = 0;
+    const store = new DraftStore(storage, () => clock++, "me");
+    for (let i = 0; i < MAX_DRAFT_TOMBSTONES + 10; i++) {
+      store.put(`p${i}`, "x");
+      store.clear(`p${i}`);
+    }
+    expect(storage.items.size).toBe(MAX_DRAFT_TOMBSTONES);
+    expect(storage.getItem(`${DRAFT_KEY_PREFIX}p0`)).toBeNull();
+    expect(storage.getItem(`${DRAFT_KEY_PREFIX}p${MAX_DRAFT_TOMBSTONES + 9}`)).not.toBeNull();
   });
 
   it("drops corrupt or mismatched records instead of failing", () => {
@@ -237,7 +271,122 @@ describe("save settlement", () => {
   });
 });
 
+describe("draft keeper", () => {
+  const preset = (name: string) => ({ ...structuredClone(orbit), meta: { ...orbit.meta, name } });
+  const setup = () => {
+    const storage = new MemoryStorage();
+    const store = new DraftStore(storage, () => 1, "me");
+    const doc = new StudioDocument(preset("A"));
+    doc.open("user:a", preset("A"));
+    store.get("user:a");
+    const results: string[] = [];
+    const keeper = new DraftKeeper(doc, store, 300, (r) => results.push(r));
+    return { storage, store, doc, keeper, results };
+  };
+
+  it("does not bring a discarded draft back from the pending debounce", () => {
+    vi.useFakeTimers();
+    try {
+      const { store, doc, keeper } = setup();
+      doc.draft.setName("edited");
+      doc.touch();
+      store.put("user:a", doc.draft.json);
+      const after = vi.fn();
+      keeper.schedule(after);
+      keeper.discard("user:a");
+      expect(keeper.pending).toBe(false);
+      vi.advanceTimersByTime(1000);
+      expect(after).not.toHaveBeenCalled();
+      expect(store.get("user:a")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("persists and runs the check when the debounce fires", () => {
+    vi.useFakeTimers();
+    try {
+      const { store, doc, keeper, results } = setup();
+      doc.touch();
+      const after = vi.fn();
+      keeper.schedule(after);
+      vi.advanceTimersByTime(300);
+      expect(after).toHaveBeenCalledOnce();
+      expect(results).toEqual(["ok"]);
+      expect(store.get("user:a")?.json).toBe(doc.draft.json);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("refuses a silent switch while another tab holds a newer draft", () => {
+    const { storage, doc, keeper } = setup();
+    expect(keeper.leave()).toBe("skipped");
+    const other = new DraftStore(storage, () => 50, "other");
+    other.get("user:a");
+    other.put("user:a", "theirs");
+    doc.draft.setName("mine");
+    doc.touch();
+    expect(keeper.leave()).toBe("conflict");
+    expect(new DraftStore(storage).get("user:a")?.json).toBe("theirs");
+    const blocked = new DraftKeeper(doc, new DraftStore(null), 300);
+    expect(blocked.leave()).toBe("failed");
+  });
+});
+
+describe("external drafts", () => {
+  const record = (json: string, savedAt: number) => ({ base: "user:a", json, savedAt, writer: "other" });
+
+  it("holds the newest external draft and acknowledges it when taken", () => {
+    const storage = new MemoryStorage();
+    const store = new DraftStore(storage, () => 1, "me");
+    const other = new DraftStore(storage, () => 10, "other");
+    store.get("user:a");
+    other.get("user:a");
+    other.put("user:a", "v1");
+    const external = new ExternalDrafts(store);
+    expect(external.offer(record("v1", 10))).toBe("new");
+    other.put("user:a", "v2");
+    const v2 = store.foreign(`${DRAFT_KEY_PREFIX}user:a`, storage.getItem(`${DRAFT_KEY_PREFIX}user:a`));
+    expect(v2?.json).toBe("v2");
+    if (v2) expect(external.offer(v2)).toBe("updated");
+    expect(external.offer(record("v1", 10))).toBe("ignored");
+    expect(external.latest?.json).toBe("v2");
+    expect(external.take()?.json).toBe("v2");
+    expect(external.latest).toBeNull();
+    expect(store.put("user:a", "mine")).toBe("ok");
+    expect(external.offer({ ...record("b", 1), base: "user:b" })).toBe("new");
+    external.reset();
+    expect(external.latest).toBeNull();
+  });
+});
+
+describe("feed outcome", () => {
+  it("unlocks a pending lookup in every terminal state", () => {
+    expect(feedOutcome("streaming")).toBe("ready");
+    expect(feedOutcome("waiting")).toBe("ready");
+    expect(feedOutcome("connecting")).toBe("pending");
+    expect(feedOutcome("auth_failed")).toBe("needs_token");
+    expect(feedOutcome("incompatible")).toBe("failed");
+    expect(feedOutcome("stopped")).toBe("failed");
+  });
+});
+
 describe("banner", () => {
+  it("keeps a non-dismissible banner up", () => {
+    const banner = new Banner(t);
+    document.body.append(banner.element);
+    banner.show({ topic: "waiting", tone: "info", text: "Waiting", dismissible: false });
+    const dismiss = banner.element.querySelector("button[aria-label='Dismiss']") as HTMLButtonElement;
+    expect(dismiss.hidden).toBe(true);
+    dismiss.click();
+    expect(banner.topic).toBe("waiting");
+    expect(banner.element.hidden).toBe(false);
+    banner.show({ topic: "recovery", tone: "info", text: "x" });
+    expect(dismiss.hidden).toBe(false);
+    banner.element.remove();
+  });
+
   it("shows actions for the current content and hides by topic", () => {
     const banner = new Banner(t);
     document.body.append(banner.element);
@@ -419,6 +568,16 @@ describe("editor keyboard escape", () => {
     press(editor.textarea, "Escape");
     press(editor.textarea, "Shift", { shiftKey: true });
     expect(press(editor.textarea, "Tab", { shiftKey: true }).defaultPrevented).toBe(false);
+    editor.element.remove();
+  });
+
+  it("leaves read-only text alone and lets Tab move focus", () => {
+    const { editor, input } = setup();
+    editor.readOnly = true;
+    expect(press(editor.textarea, "Tab").defaultPrevented).toBe(false);
+    expect(press(editor.textarea, "Tab", { shiftKey: true }).defaultPrevented).toBe(false);
+    expect(editor.value).toBe("a");
+    expect(input).not.toHaveBeenCalled();
     editor.element.remove();
   });
 

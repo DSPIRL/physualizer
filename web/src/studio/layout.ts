@@ -74,6 +74,7 @@ export interface BannerContent {
   readonly text: string;
   readonly actions?: readonly BannerAction[];
   readonly onDismiss?: () => void;
+  readonly dismissible?: boolean;
 }
 
 export class Banner {
@@ -81,6 +82,7 @@ export class Banner {
   private readonly text: HTMLElement;
   private readonly actions: HTMLElement;
   private current: BannerContent | null = null;
+  private readonly dismiss: HTMLButtonElement;
 
   constructor(t: Translator) {
     this.element = document.createElement("div");
@@ -90,6 +92,7 @@ export class Banner {
     this.text = span("banner-text");
     this.actions = span("banner-actions");
     const dismiss = document.createElement("button");
+    this.dismiss = dismiss;
     dismiss.type = "button";
     dismiss.className = "icon-button banner-dismiss";
     dismiss.setAttribute("aria-label", t.t("studio.dismiss"));
@@ -97,6 +100,7 @@ export class Banner {
     dismiss.append(icon("close", { size: 16 }));
     dismiss.addEventListener("click", () => {
       const content = this.current;
+      if (content?.dismissible === false) return;
       this.hide();
       content?.onDismiss?.();
     });
@@ -110,6 +114,7 @@ export class Banner {
   show(content: BannerContent): void {
     this.current = content;
     this.element.dataset["tone"] = content.tone;
+    this.dismiss.hidden = content.dismissible === false;
     this.text.textContent = content.text;
     this.actions.replaceChildren(
       ...(content.actions ?? []).map((action) => {

@@ -395,6 +395,7 @@
       "connect_title": "Connect to Music Assistant",
       "connected": "Connected to the preset store",
       "discard": "Discard your unsaved changes?",
+      "discard_conflict": "Another tab has a newer draft of this preset, so your changes here are not stored yet. Switch anyway and lose them?",
       "group_bundled": "Bundled",
       "group_yours": "Your presets",
       "unsaved_short": "Unsaved",
