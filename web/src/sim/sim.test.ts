@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { LIMITS } from "../engine/limits";
 import { ShapeBatch, ShapeKind, SHAPE_FLOATS } from "../engine/shapes";
-import { clampVector } from "./body";
+import { clampVector, wrapAngle } from "./body";
 import { Body, BodyBuilder, chain, drawBody, drawChain, MAX_AIR, MAX_PRESSURE, type PressureDef, SIM_STEP_SEC, SimWorld } from "./index";
 
 function tubeGuy(world: SimWorld) {
@@ -550,5 +550,21 @@ describe("solver caches", () => {
     expect(b.body.stiffnessDirty).toBe(false);
     expect([...b.body.x]).not.toEqual([...a.body.x]);
     expect(b.body.linkStep[0]).toBeCloseTo(1 - Math.pow(0.1, 1 / 8), 12);
+  });
+});
+
+describe("wrapAngle", () => {
+  it("matches atan2 wrapping within 1e-12 across many turns", () => {
+    const reference = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+    for (let i = -20000; i <= 20000; i++) {
+      const a = i * 0.0137 + Math.sin(i) * 1e-3;
+      const wrapped = wrapAngle(a);
+      expect(wrapped).toBeGreaterThanOrEqual(-Math.PI);
+      expect(wrapped).toBeLessThanOrEqual(Math.PI);
+      const difference = Math.abs(wrapped - reference(a));
+      expect(Math.min(difference, Math.abs(difference - 2 * Math.PI))).toBeLessThan(1e-12);
+    }
+    for (const a of [0, Math.PI, -Math.PI, 1e-300, -0.5]) expect(wrapAngle(a)).toBe(a);
+    for (const a of [Number.NaN, Number.POSITIVE_INFINITY]) expect(wrapAngle(a)).toBeNaN();
   });
 });

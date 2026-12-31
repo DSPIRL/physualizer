@@ -84,13 +84,13 @@ const GOLDEN_PRESETS: Record<string, string> = {
   Orbit: "17c2cc41",
   "Plasma Drift": "bd9425ef",
   "Pulse Grid": "af1ea9a5",
-  "Tube Guy": "53eafc63",
+  "Tube Guy": "4fac210a",
   Waterfall: "2ced226e",
-  "Tube Guy (troupe=3)": "b62e3645",
+  "Tube Guy (troupe=3)": "210c574b",
   "Golden particles": "675e5218",
 };
 
-const GOLDEN_WORLDS = { chains: "70eb7144", dancer: "08cf1d76" };
+const GOLDEN_WORLDS = { chains: "70eb7144", dancer: "a60f5dbd" };
 const GOLDEN_EXPRESSIONS = "03ab1e80";
 
 const cases: [string, () => PresetState][] = [

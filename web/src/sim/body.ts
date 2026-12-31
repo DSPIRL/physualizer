@@ -114,7 +114,18 @@ export function clampVector<T extends Pair = [number, number]>(x: number, y: num
   return out;
 }
 
-export const wrapAngle = (angle: number): number => Math.atan2(Math.sin(angle), Math.cos(angle));
+const TAU = 2 * Math.PI;
+
+export function wrapAngle(angle: number): number {
+  if (!Number.isFinite(angle)) return Number.NaN;
+  let a = angle;
+  if (a > Math.PI || a < -Math.PI) {
+    a -= TAU * Math.round(a / TAU);
+    if (a > Math.PI) a -= TAU;
+    else if (a < -Math.PI) a += TAU;
+  }
+  return a;
+}
 
 export function signedAngle(ax: number, ay: number, bx: number, by: number, cx: number, cy: number): number {
   const ux = ax - bx;
