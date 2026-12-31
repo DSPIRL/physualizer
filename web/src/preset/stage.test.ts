@@ -184,25 +184,19 @@ describe("Stage presentation size", () => {
 });
 
 describe("Safe Mode presentation size", () => {
-  for (const v2 of [true, false]) {
-    it(`${v2 ? "caps" : "keeps"} the canvas at the Safe Mode pixel limit with the ${v2 ? "area" : "tile"} limiter`, () => {
-      const canvas = { width: 0, height: 0 };
-      const stage = new Stage(fakeGl(canvas), { fallback: named("Waterfall"), importedShaders: true, onProblem: () => {}, flashLimiterV2: v2 });
-      stage.resize(1600, 900, 2);
-      stage.activate(named("Waterfall"), undefined, false);
-      const full = [canvas.width, canvas.height];
-      stage.setFlashLimit(true);
-      const safe = [canvas.width, canvas.height];
-      expect(stage.stats?.canvas).toEqual(safe);
-      stage.setFlashLimit(false);
-      expect([canvas.width, canvas.height]).toEqual(full);
-      expect(full).toEqual([2400, 1350]);
-      if (v2) {
-        expect(safe[0]! * safe[1]!).toBeLessThanOrEqual(SAFE_MAX_PIXELS);
-        expect(safe[0]! / safe[1]!).toBeCloseTo(16 / 9, 2);
-      } else {
-        expect(safe).toEqual(full);
-      }
-    });
-  }
+  it("caps the canvas at the Safe Mode pixel limit", () => {
+    const canvas = { width: 0, height: 0 };
+    const stage = new Stage(fakeGl(canvas), { fallback: named("Waterfall"), importedShaders: true, onProblem: () => {} });
+    stage.resize(1600, 900, 2);
+    stage.activate(named("Waterfall"), undefined, false);
+    const full = [canvas.width, canvas.height];
+    stage.setFlashLimit(true);
+    const safe = [canvas.width, canvas.height];
+    expect(stage.stats?.canvas).toEqual(safe);
+    stage.setFlashLimit(false);
+    expect([canvas.width, canvas.height]).toEqual(full);
+    expect(full).toEqual([2400, 1350]);
+    expect(safe[0]! * safe[1]!).toBeLessThanOrEqual(SAFE_MAX_PIXELS);
+    expect(safe[0]! / safe[1]!).toBeCloseTo(16 / 9, 2);
+  });
 });

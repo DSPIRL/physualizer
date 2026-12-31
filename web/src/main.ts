@@ -189,7 +189,6 @@ async function main(): Promise<void> {
     fallback,
     lowPower,
     importedShaders: flags.enabled("imported_shaders"),
-    flashLimiterV2: flags.enabled("flash_limiter_v2"),
     flashRiskReadout: flags.enabled("debug_hud"),
     trustShaders: (entry) => usesOnlyBundledShaders(entry, bundledShaders),
     capabilities: ENGINE_CAPABILITIES.filter(

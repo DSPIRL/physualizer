@@ -224,7 +224,7 @@ function stageSpecs(size: Size): StageSpec[] {
     specs.push({ name: `Stage crossfade native→native${suffix}`, from: () => bundled("Plasma Drift"), to: () => bundled("Tube Guy"), lowPower: low, safe: false, css: size, dpr: 1 });
     specs.push({ name: `Stage crossfade native→MilkDrop, host only${suffix}`, from: () => bundled("Plasma Drift"), to: milkdropEntry, lowPower: low, safe: false, milkdrop: true, css: size, dpr: 1 });
   }
-  specs.push({ name: "Stage Safe Mode (FlashLimiter)", from: () => bundled("Pulse Grid"), lowPower: false, safe: true, css: size, dpr: 1 });
+  specs.push({ name: "Stage Safe Mode (AreaFlashLimiter)", from: () => bundled("Pulse Grid"), lowPower: false, safe: true, css: size, dpr: 1 });
   specs.push({ name: "Stage without Safe Mode", from: () => bundled("Pulse Grid"), lowPower: false, safe: false, css: size, dpr: 1 });
   specs.push({ name: "Stage DPR 1.5 at 1080p", from: () => bundled("Tube Guy"), lowPower: false, safe: false, css: fullHd, dpr: 1.5 });
   specs.push({ name: "Stage Safe Mode at DPR 1.5 1080p", from: () => bundled("Pulse Grid"), lowPower: false, safe: true, css: fullHd, dpr: 1.5 });

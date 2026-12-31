@@ -1,5 +1,4 @@
 import { AreaFlashLimiter } from "../src/engine/areaFlash";
-import { FlashLimiter } from "../src/engine/flash";
 import type { RenderTarget } from "../src/engine/targets";
 import { FlashOracle, type Rect } from "./flashOracle";
 
@@ -34,8 +33,7 @@ interface Scenario {
 
 export const SIZES: readonly (readonly [number, number])[] = [[960, 540], [1920, 1080], [1248, 702], [624, 351], [2880, 1620]];
 const LIMITERS: Record<string, (gl: WebGL2RenderingContext) => Limiter> = {
-  v1: (gl) => new FlashLimiter(gl),
-  v2: (gl) => new AreaFlashLimiter(gl),
+  area: (gl) => new AreaFlashLimiter(gl),
 };
 const BLACK: Color = [0, 0, 0];
 const WHITE: Color = [1, 1, 1];

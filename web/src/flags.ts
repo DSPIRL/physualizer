@@ -54,11 +54,6 @@ export const FLAG_DEFINITIONS = {
     default: true,
     description: "Offer Safe Mode: bundled presets only, fewer large-area flashes and no camera shake; on with prefers-reduced-motion. It reduces flashes and motion but cannot guarantee protection against all flashing patterns.",
   },
-  flash_limiter_v2: {
-    default: false,
-    dependsOn: ["safe_mode"],
-    description: "Limit Safe Mode flashes per pixel once the flashing area in a 10° field reaches the hazard threshold.",
-  },
   tap_sync: {
     default: true,
     dependsOn: ["hud"],

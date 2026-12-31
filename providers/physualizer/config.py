@@ -30,7 +30,6 @@ FLAGS = (
     "hud",
     "embed_mode",
     "safe_mode",
-    "flash_limiter_v2",
     "tap_sync",
     "customizer",
     "preset_browser",

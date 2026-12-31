@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { AreaFlashLimiter, limiterBytes, riskGrid, SLOT_SEC, SLOTS, slotClears } from "./areaFlash";
+import { AreaFlashLimiter, FIRST_REDUCTION, limiterBytes, reductionSizes, riskGrid, SLOT_SEC, SLOTS, slotClears, srgbToLinear } from "./areaFlash";
 import { lowPowerCanvasSize, SAFE_MAX_PIXELS } from "./targets";
-import { reductionSizes } from "./flash";
 
 function recordingGl(error: string | null = null) {
   const calls: { name: string; args: unknown[] }[] = [];
@@ -26,6 +25,31 @@ function recordingGl(error: string | null = null) {
 }
 
 describe("area flash limiter", () => {
+  it("decodes sRGB to linear light", () => {
+    expect(srgbToLinear(0)).toBe(0);
+    expect(srgbToLinear(1)).toBeCloseTo(1, 10);
+    expect(srgbToLinear(0.04045)).toBeCloseTo(0.04045 / 12.92, 10);
+    expect(srgbToLinear(0.5)).toBeCloseTo(0.214, 3);
+  });
+
+  it("keeps the remainder of odd sizes at every reduction level", () => {
+    expect(reductionSizes(1248, 702).slice(0, 5)).toEqual([[312, 176], [156, 88], [78, 44], [39, 22], [20, 11]]);
+    expect(reductionSizes(624, 351).at(-1)).toEqual([1, 1]);
+    expect(reductionSizes(1, 1)).toEqual([]);
+    for (const [w, h] of [[960, 540], [1920, 1080], [1248, 702], [624, 351], [2880, 1620]] as const) {
+      let pw: number = w;
+      let ph: number = h;
+      for (const [index, [lw, lh]] of reductionSizes(w, h).entries()) {
+        const factor = index === 0 ? FIRST_REDUCTION : 2;
+        expect(lw * factor).toBeGreaterThanOrEqual(pw);
+        expect(lh * factor).toBeGreaterThanOrEqual(ph);
+        pw = lw;
+        ph = lh;
+      }
+      expect([pw, ph]).toEqual([1, 1]);
+    }
+  });
+
   it("clears each time slot it enters", () => {
     expect(slotClears(0, 0)).toBe(0);
     expect(slotClears(0, 1)).toBe(0b10);

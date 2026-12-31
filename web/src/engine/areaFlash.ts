@@ -1,4 +1,3 @@
-import { FIRST_REDUCTION, reductionSizes, srgbToLinear } from "./flash";
 import { createProgram } from "./gl";
 import { FULLSCREEN_VERTEX } from "./shaders";
 import { createTarget, deleteTarget, type RenderTarget } from "./targets";
@@ -13,6 +12,25 @@ export const LUMA_STEP = 0.099;
 export const DARK_LIMIT = 0.802;
 export const SATURATED = 0.799;
 export const FALLBACK_LUMINANCE = 0.09;
+
+export const FIRST_REDUCTION = 4;
+
+export function srgbToLinear(channel: number): number {
+  return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+}
+
+export function reductionSizes(width: number, height: number): [number, number][] {
+  const sizes: [number, number][] = [];
+  let w = Math.max(1, Math.floor(width));
+  let h = Math.max(1, Math.floor(height));
+  while (w > 1 || h > 1) {
+    const factor = sizes.length === 0 ? FIRST_REDUCTION : 2;
+    w = Math.ceil(w / factor);
+    h = Math.ceil(h / factor);
+    sizes.push([w, h]);
+  }
+  return sizes;
+}
 
 export function limiterBytes(width: number, height: number): number {
   const grid = riskGrid(width, height);

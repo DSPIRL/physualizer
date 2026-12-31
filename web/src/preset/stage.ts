@@ -1,6 +1,5 @@
 import { Compositor } from "../engine/compositor";
 import { AreaFlashLimiter } from "../engine/areaFlash";
-import { FlashLimiter } from "../engine/flash";
 import { PresetGuard } from "../engine/recovery";
 import { type FrameInput, Renderer, type RendererStats } from "../engine/renderer";
 import { cappedPixelRatio, type RenderTarget, SAFE_MAX_PIXELS } from "../engine/targets";
@@ -45,7 +44,6 @@ export interface StageOptions {
   readonly onProblem: (entry: PresetEntry, problems: readonly RuntimeProblem[]) => void;
   readonly onActive?: (entry: PresetEntry) => void;
   readonly lowPower?: boolean;
-  readonly flashLimiterV2?: boolean;
   readonly flashRiskReadout?: boolean;
 }
 
@@ -61,7 +59,7 @@ export class Stage {
   private size: [number, number, number] = [1, 1, 1];
   private scale = 1;
   private readonly crossfadeSec: number;
-  private limiter: FlashLimiter | AreaFlashLimiter | null = null;
+  private limiter: AreaFlashLimiter | null = null;
   private limitFlashes = false;
   private artwork: TexImageSource | null = null;
   private snapshot: RenderTarget | null = null;
@@ -85,7 +83,7 @@ export class Stage {
   }
 
   get flashRisk(): number | null {
-    return this.limiter instanceof AreaFlashLimiter ? this.limiter.risk : null;
+    return this.limiter?.risk ?? null;
   }
 
   get flashLimited(): boolean {
@@ -95,10 +93,8 @@ export class Stage {
   setFlashLimit(enabled: boolean): void {
     if (enabled === this.limitFlashes) return;
     this.limitFlashes = enabled;
-    if (this.options.flashLimiterV2) {
-      this.current?.renderer.resize(...this.presented);
-      this.incoming?.renderer.resize(...this.presented);
-    }
+    this.current?.renderer.resize(...this.presented);
+    this.incoming?.renderer.resize(...this.presented);
     this.current?.renderer.setFlashLimited?.(enabled);
     this.incoming?.renderer.setFlashLimited?.(enabled);
     if (!enabled) {
@@ -187,7 +183,7 @@ export class Stage {
 
   private get presented(): [number, number, number] {
     const [cssWidth, cssHeight, devicePixelRatio] = this.size;
-    if (!this.limitFlashes || !this.options.flashLimiterV2) return this.size;
+    if (!this.limitFlashes) return this.size;
     return [cssWidth, cssHeight, cappedPixelRatio(cssWidth, cssHeight, devicePixelRatio, SAFE_MAX_PIXELS)];
   }
 
@@ -207,7 +203,7 @@ export class Stage {
     const current = this.current;
     if (!current) return;
     const [width, height] = current.renderer.canvasSize;
-    const output = this.limitFlashes ? (this.limiter ??= this.options.flashLimiterV2 ? new AreaFlashLimiter(this.gl, { readout: this.options.flashRiskReadout ?? false }) : new FlashLimiter(this.gl)).target(width, height) : null;
+    const output = this.limitFlashes ? (this.limiter ??= new AreaFlashLimiter(this.gl, { readout: this.options.flashRiskReadout ?? false })).target(width, height) : null;
     if (!this.incoming) {
       if (this.draw(current, context, output)) this.limiter?.present(context.dtSec);
       return;

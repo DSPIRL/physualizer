@@ -94,15 +94,6 @@
         "off": "Off"
       }
     },
-    "flag_flash_limiter_v2": {
-      "label": "Area-based flash limiter",
-      "description": "In Safe Mode, limit flashes per pixel once the flashing area in a 10° field reaches the hazard threshold. A display's flags address parameter still wins.",
-      "options": {
-        "default": "Default",
-        "on": "On",
-        "off": "Off"
-      }
-    },
     "flag_tap_sync": {
       "label": "Tap to sync",
       "description": "Offer the tap-to-sync helper for a display's sync offset. Needs the controls. A display's flags address parameter still wins.",
