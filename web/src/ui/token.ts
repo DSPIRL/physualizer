@@ -1,4 +1,5 @@
 import type { Translator } from "../i18n";
+import { openDialog } from "./dialog";
 
 const STORAGE_KEY = "physualizer.token";
 
@@ -58,10 +59,11 @@ export function askForToken(root: HTMLElement, storage: Storage | null, t: Trans
           checkbox.checked = false;
         }
       }
-      form.remove();
+      dialog.close();
       resolve(token);
     });
-    root.append(form);
+    form.setAttribute("aria-label", t.t("token.heading"));
+    const dialog = openDialog(root, form);
     input.focus();
   });
 }

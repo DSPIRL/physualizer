@@ -35,7 +35,10 @@ export default defineConfig(({ mode }) =>
           },
         },
         test: {
-          include: ["src/**/*.test.ts", "build/**/*.test.ts", "bench/**/*.test.ts"],
+          projects: [
+            { extends: true, test: { name: "node", include: ["src/**/*.test.ts", "build/**/*.test.ts", "bench/**/*.test.ts"], exclude: ["src/**/*.dom.test.ts"] } },
+            { extends: true, test: { name: "dom", include: ["src/**/*.dom.test.ts"], environment: "happy-dom" } },
+          ],
         },
       },
 );

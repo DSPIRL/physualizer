@@ -74,3 +74,7 @@ export function attachSwipe(element: HTMLElement, onSwipe: (action: "next" | "pr
     start = null;
   });
 }
+
+export function isStageTarget(target: EventTarget | null, stage: readonly EventTarget[]): boolean {
+  return target === null || stage.includes(target);
+}

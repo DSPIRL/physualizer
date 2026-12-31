@@ -36,8 +36,9 @@ import { Stage } from "./preset/stage";
 import { displayId, PresetApi } from "./presets/api";
 import { CustomizerPanel } from "./ui/customizer";
 import { bundledShaderSet, usesOnlyBundledShaders } from "./ui/customizerModel";
-import { Activity, helpPanel, Hud } from "./ui/hud";
-import { type Action, actionForKey, attachSwipe, isTypingTarget } from "./ui/input";
+import { type DialogHandle, modalOpen, openDialog } from "./ui/dialog";
+import { Activity, controlsVisible, helpPanel, Hud } from "./ui/hud";
+import { type Action, actionForKey, attachSwipe, isStageTarget, isTypingTarget } from "./ui/input";
 import { choosePlayer, playerHint, storePlayerHint } from "./ui/player";
 import { eligibleEntries, initialSafeMode, safeEligible, storedSafeMode, storeSafeMode } from "./ui/safety";
 import { feedStatus, STATUS, type StatusMessage, StatusBoard, statusText } from "./ui/status";
@@ -487,6 +488,7 @@ async function main(): Promise<void> {
     readonly kind: "help" | "sync" | "import" | "customize";
     readonly tap?: TapPanel;
     readonly customizer?: CustomizerPanel;
+    readonly dialog: DialogHandle;
   } | null = null;
   const desktopQuery = window.matchMedia?.("(pointer: fine) and (min-width: 1024px)") ?? null;
   let paused = false;
@@ -506,19 +508,33 @@ async function main(): Promise<void> {
         return chrome && flags.enabled("customizer");
       case "studio":
         return chrome && !context.framed && flags.enabled("studio") && (desktopQuery?.matches ?? false);
+      case "player":
+        return chrome && !context.player;
       case "hud":
       case "help":
       case "favourite":
-      case "player":
         return chrome;
     }
   };
-  const closePanel = () => {
-    if (!panel) return;
-    if (panel.tap) panel.tap.cancel();
-    else panel.element.remove();
-    if (panel.customizer && stage.activeEntry?.id === panel.customizer.entryId) stage.setParams({});
+  let flushControls = (): void => undefined;
+  const releasePanel = () => {
+    const current = panel;
+    if (!current) return;
     panel = null;
+    if (current.customizer && stage.activeEntry?.id === current.customizer.entryId) stage.setParams({});
+    current.dialog.close();
+  };
+  const closePanel = () => {
+    panel?.tap?.cancel();
+    releasePanel();
+  };
+  const dismissPanel = () => {
+    activity.wake(performance.now());
+    closePanel();
+  };
+  const showPanel = (element: HTMLElement, kind: "help" | "sync" | "import" | "customize", extra: { tap?: TapPanel; customizer?: CustomizerPanel } = {}) => {
+    panel = { element, kind, ...extra, dialog: openDialog(overlay, element, { onDismiss: dismissPanel, onClosed: () => flushControls() }) };
+    flushControls();
   };
   const toggleFullscreen = () => {
     if (document.fullscreenElement) void document.exitFullscreen?.().catch(() => undefined);
@@ -529,7 +545,10 @@ async function main(): Promise<void> {
     if (!store || !id) return;
     store
       .setFavourite(id, !library.favourites.has(id))
-      .then((favourites) => library.setFavourites(favourites))
+      .then((favourites) => {
+        library.setFavourites(favourites);
+        flushControls();
+      })
       .catch((error: unknown) => board.notice({ id: "storage_failed", args: [errorMessage(error)] }, performance.now()));
   };
   const togglePlayer = () => {
@@ -542,6 +561,7 @@ async function main(): Promise<void> {
         storePlayerHint(storage, next);
         if (!next) switchPlayer(null);
         else requested = choosePlayer(null, next);
+        flushControls();
       })
       .catch(() => undefined);
   };
@@ -561,11 +581,10 @@ async function main(): Promise<void> {
         board.notice({ id: "sync_saved", args: [syncOffsetMs] }, performance.now(), 3_000);
       },
       onClose: () => {
-        if (panel?.tap === tap) panel = null;
+        if (panel?.tap === tap) releasePanel();
       },
     });
-    panel = { element: tap.element, kind: "sync", tap };
-    overlay.append(tap.element);
+    showPanel(tap.element, "sync", { tap });
   };
   const openCustomizer = () => {
     const entry = stage.activeEntry;
@@ -589,8 +608,7 @@ async function main(): Promise<void> {
         if (panel?.customizer === customizer) closePanel();
       },
     });
-    panel = { element: customizer.element, kind: "customize", customizer };
-    overlay.append(customizer.element);
+    showPanel(customizer.element, "customize", { customizer });
   };
   const openStudio = () => {
     const params = new URLSearchParams();
@@ -648,20 +666,19 @@ async function main(): Promise<void> {
         if (panel?.kind === "help") closePanel();
         else {
           closePanel();
-          const element = helpPanel(t, available, closePanel);
-          panel = { element, kind: "help" };
-          overlay.append(element);
+          showPanel(helpPanel(t, available, closePanel), "help");
         }
         break;
       case "close":
         closePanel();
         break;
     }
+    flushControls();
   };
-  const controlsHud = chrome ? new Hud(t, available, run) : null;
+  const controlsHud = chrome ? new Hud(t, available, run, () => flushControls()) : null;
   if (controlsHud) controls.append(controlsHud.element);
   if (controlsHud && legacyAudio) {
-    controlsHud.addButton("Ⓜ", "hud.import_milkdrop", () => {
+    controlsHud.addButton("upload", "hud.import_milkdrop", () => {
       if (panel?.kind === "import") return closePanel();
       closePanel();
       if (!store) {
@@ -682,12 +699,15 @@ async function main(): Promise<void> {
           if (panel?.element === element) closePanel();
         },
       });
-      panel = { element, kind: "import" };
-      overlay.append(element);
+      showPanel(element, "import");
     });
   }
   const wake = () => {
-    if (chrome) activity.wake(performance.now());
+    if (!chrome) return;
+    const now = performance.now();
+    const shown = activity.visible(now);
+    activity.wake(now);
+    if (!shown) flushControls();
   };
   window.addEventListener("pointermove", wake, { passive: true });
   window.addEventListener("pointerdown", wake, { passive: true });
@@ -702,6 +722,7 @@ async function main(): Promise<void> {
     if (action !== "hud") wake();
     if (!action || !available(action)) return;
     if (action === "pause" && event.target instanceof HTMLButtonElement) return;
+    if ((action === "next" || action === "previous") && !isStageTarget(event.target, [document.body, document.documentElement, canvas])) return;
     event.preventDefault();
     run(action);
   });
@@ -747,9 +768,16 @@ async function main(): Promise<void> {
   };
   const updateControls = (nowMs: number) => {
     if (panel?.customizer && panel.customizer.entryId !== stage.activeEntry?.id) closePanel();
-    const visible = chrome && (activity.visible(nowMs) || panel !== null);
+    const visible = controlsVisible({
+      chrome,
+      active: activity.visible(nowMs),
+      hiddenByUser: activity.mode === "hidden",
+      dialog: modalOpen(overlay),
+      engaged: controlsHud?.engaged ?? false,
+    });
     if (visible !== controlsShown) {
       controlsShown = visible;
+      controlsHud?.setShown(visible);
       document.body.classList.toggle("controls-visible", visible);
       document.body.classList.toggle("idle", !visible && chrome);
     }
@@ -763,8 +791,11 @@ async function main(): Promise<void> {
       player: player?.name ?? null,
       pinned: store && displayLoaded && !context.player ? pinnedPlayer !== null : null,
       offsetMs: store && displayLoaded ? syncOffsetMs : null,
+      fullscreen: !!document.fullscreenElement,
     });
   };
+  flushControls = () => updateControls(performance.now());
+  document.addEventListener("fullscreenchange", flushControls);
   const frame = (nowMs: number) => {
     requestAnimationFrame(frame);
     const intervalMs = nowMs - lastMs;

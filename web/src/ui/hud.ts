@@ -1,4 +1,6 @@
 import type { MessageKey, Translator } from "../i18n";
+import { focusableIn } from "./dialog";
+import { icon, type IconName } from "./icons";
 import { type Action, SHORTCUTS } from "./input";
 
 export const HUD_TIMEOUT_MS = 3_000;
@@ -40,6 +42,44 @@ export interface HudState {
   readonly player: string | null;
   readonly pinned: boolean | null;
   readonly offsetMs: number | null;
+  readonly fullscreen: boolean;
+}
+
+export function sameHudState(a: HudState | null, b: HudState): boolean {
+  if (!a) return false;
+  for (const key in b) if (a[key as keyof HudState] !== b[key as keyof HudState]) return false;
+  return true;
+}
+
+export interface ControlsInputs {
+  readonly chrome: boolean;
+  readonly active: boolean;
+  readonly hiddenByUser: boolean;
+  readonly dialog: boolean;
+  readonly engaged: boolean;
+}
+
+export function controlsVisible(inputs: ControlsInputs): boolean {
+  if (!inputs.chrome || inputs.dialog || inputs.hiddenByUser) return false;
+  return inputs.active || inputs.engaged;
+}
+
+export function moveIndex(count: number, index: number, key: string): number | null {
+  if (count === 0) return null;
+  switch (key) {
+    case "ArrowRight":
+    case "ArrowDown":
+      return index < 0 ? 0 : (index + 1) % count;
+    case "ArrowLeft":
+    case "ArrowUp":
+      return index < 0 ? count - 1 : (index - 1 + count) % count;
+    case "Home":
+      return 0;
+    case "End":
+      return count - 1;
+    default:
+      return null;
+  }
 }
 
 const HELP_KEYS: Readonly<Record<Exclude<Action, "close">, MessageKey>> = {
@@ -61,79 +101,137 @@ export function helpRows(t: Translator, available: (action: Action) => boolean):
   return SHORTCUTS.filter((s) => available(s.action)).map((s) => ({ keys: s.keys.join(" "), text: t.t(HELP_KEYS[s.action]) }));
 }
 
+type Zone = "transport" | "tools" | "display";
+
+const BUTTONS: readonly { readonly action: Action; readonly icon: IconName; readonly label: MessageKey; readonly zone: Zone }[] = [
+  { action: "previous", icon: "previous", label: "hud.previous", zone: "transport" },
+  { action: "pause", icon: "pause", label: "hud.pause", zone: "transport" },
+  { action: "next", icon: "next", label: "hud.next", zone: "transport" },
+  { action: "favourite", icon: "star", label: "hud.favourite", zone: "tools" },
+  { action: "safe", icon: "shield", label: "hud.safe_mode", zone: "tools" },
+  { action: "sync", icon: "clock", label: "hud.sync", zone: "tools" },
+  { action: "player", icon: "pin", label: "hud.pin_player", zone: "tools" },
+  { action: "customize", icon: "sliders", label: "hud.customize", zone: "tools" },
+  { action: "studio", icon: "code", label: "hud.studio", zone: "tools" },
+  { action: "fullscreen", icon: "fullscreen", label: "hud.fullscreen", zone: "display" },
+  { action: "help", icon: "help", label: "hud.help", zone: "display" },
+];
+
+function focusVisible(element: Element): boolean {
+  try {
+    return element.matches(":focus-visible");
+  } catch {
+    return true;
+  }
+}
+
+let nextMenuId = 0;
+
 export class Hud {
   readonly element: HTMLElement;
   private readonly title: HTMLElement;
   private readonly subtitle: HTMLElement;
   private readonly buttons = new Map<Action, HTMLButtonElement>();
-  private readonly bar: HTMLElement;
-  private last = "";
+  private readonly icons = new Map<HTMLButtonElement, IconName>();
+  private readonly zones: Record<Zone, HTMLElement>;
+  private readonly more: HTMLButtonElement;
+  private last: HudState | null = null;
+  private hovered = false;
+  private focused = false;
+  private menuOpen = false;
 
   constructor(
     private readonly t: Translator,
-    private readonly available: (action: Action) => boolean,
+    available: (action: Action) => boolean,
     onAction: (action: Action) => void,
+    private readonly onEngage: () => void = () => undefined,
   ) {
     const root = document.createElement("nav");
     root.className = "controls";
     root.setAttribute("aria-label", t.t("title"));
-    const info = document.createElement("div");
-    info.className = "controls-info";
+    const chip = document.createElement("div");
+    chip.className = "controls-chip";
     this.title = document.createElement("div");
     this.title.className = "controls-title";
     this.subtitle = document.createElement("div");
     this.subtitle.className = "controls-subtitle";
-    info.append(this.title, this.subtitle);
+    chip.append(this.title, this.subtitle);
+    const group = (zone: Zone) => {
+      const element = document.createElement("div");
+      element.className = `controls-group controls-${zone}`;
+      element.setAttribute("role", "group");
+      return element;
+    };
+    this.zones = { transport: group("transport"), tools: group("tools"), display: group("display") };
+    const menu = document.createElement("div");
+    menu.className = "controls-menu";
+    menu.id = `controls-menu-${nextMenuId++}`;
+    menu.append(this.zones.tools, this.zones.display);
+    this.more = this.button("more", "hud.more", () => this.toggleMenu());
+    this.more.classList.add("controls-more");
+    this.more.setAttribute("aria-expanded", "false");
+    this.more.setAttribute("aria-controls", menu.id);
     const bar = document.createElement("div");
     bar.className = "controls-bar";
-    this.bar = bar;
-    const add = (action: Action, glyph: string, label: MessageKey) => {
-      if (!available(action)) return;
-      const button = document.createElement("button");
-      button.type = "button";
-      button.textContent = glyph;
-      button.title = t.t(label);
-      button.setAttribute("aria-label", t.t(label));
-      button.addEventListener("click", (event) => {
-        event.stopPropagation();
-        onAction(action);
+    bar.setAttribute("role", "toolbar");
+    bar.setAttribute("aria-label", t.t("hud.controls"));
+    bar.append(this.zones.transport, menu, this.more);
+    const fullscreenEnabled = document.fullscreenEnabled !== false;
+    for (const spec of BUTTONS) {
+      if (!available(spec.action) || (spec.action === "fullscreen" && !fullscreenEnabled)) continue;
+      const button = this.button(spec.icon, spec.label, () => {
+        if (spec.zone !== "transport") this.closeMenu(true);
+        onAction(spec.action);
       });
-      this.buttons.set(action, button);
-      bar.append(button);
-    };
-    add("previous", "‹", "hud.previous");
-    add("pause", "❚❚", "hud.pause");
-    add("next", "›", "hud.next");
-    add("favourite", "☆", "hud.favourite");
-    add("safe", "◐", "hud.safe_mode");
-    add("sync", "⏱", "hud.sync");
-    add("player", "⌖", "hud.pin_player");
-    add("customize", "⚙", "hud.customize");
-    add("studio", "✎", "hud.studio");
-    add("fullscreen", "⛶", "hud.fullscreen");
-    add("help", "?", "hud.help");
-    root.append(info, bar);
+      this.buttons.set(spec.action, button);
+      this.zones[spec.zone].append(button);
+    }
+    root.append(chip, bar);
+    root.addEventListener("keydown", (event) => this.onKey(event));
+    root.addEventListener("pointerenter", (event) => {
+      if (event.pointerType === "mouse") this.engage({ hovered: true });
+    });
+    root.addEventListener("pointerleave", () => this.engage({ hovered: false }));
+    root.addEventListener("focusin", (event) => this.engage({ focused: event.target instanceof Element && focusVisible(event.target) }));
+    root.addEventListener("focusout", (event) => {
+      if (!(event.relatedTarget instanceof Node && root.contains(event.relatedTarget))) this.engage({ focused: false });
+    });
+    document.addEventListener("pointerdown", (event) => {
+      if (this.menuOpen && !(event.target instanceof Node && root.contains(event.target))) this.closeMenu(false);
+    });
     this.element = root;
+    this.setShown(false);
   }
 
-  addButton(glyph: string, label: MessageKey, onClick: () => void): HTMLButtonElement {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = glyph;
-    button.title = this.t.t(label);
-    button.setAttribute("aria-label", this.t.t(label));
-    button.addEventListener("click", (event) => {
-      event.stopPropagation();
+  get engaged(): boolean {
+    return this.hovered || this.focused || this.menuOpen;
+  }
+
+  addButton(name: IconName, label: MessageKey, onClick: () => void): HTMLButtonElement {
+    const button = this.button(name, label, () => {
+      this.closeMenu(true);
       onClick();
     });
-    this.bar.insertBefore(button, this.buttons.get("fullscreen") ?? null);
+    this.zones.tools.append(button);
     return button;
   }
 
+  setShown(shown: boolean): void {
+    if (!shown) {
+      this.closeMenu(false);
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && this.element.contains(active)) active.blur();
+      this.hovered = false;
+      this.focused = false;
+    }
+    this.element.inert = !shown;
+    if (shown) this.element.removeAttribute("aria-hidden");
+    else this.element.setAttribute("aria-hidden", "true");
+  }
+
   update(state: HudState): void {
-    const key = JSON.stringify(state);
-    if (key === this.last) return;
-    this.last = key;
+    if (sameHudState(this.last, state)) return;
+    this.last = { ...state };
     const { t } = this;
     this.title.textContent = state.preset;
     const parts = [state.player ? t.t("hud.player", state.player) : t.t("hud.no_player")];
@@ -142,20 +240,95 @@ export class Hud {
     if (state.offsetMs) parts.push(t.t("hud.offset", state.offsetMs));
     if (state.paused) parts.push(t.t("hud.paused"));
     this.subtitle.textContent = parts.join(" · ");
-    this.set("pause", state.paused ? "▶" : "❚❚", state.paused ? "hud.resume" : "hud.pause");
-    this.set("favourite", state.favourite ? "★" : "☆", state.favourite ? "hud.unfavourite" : "hud.favourite", state.favourite === null);
-    this.set("safe", "◐", state.safe ? "hud.safe_on" : "hud.safe_off", state.safe === null, state.safe ?? false);
-    this.set("player", "⌖", state.pinned ? "hud.follow_player" : "hud.pin_player", state.pinned === null, state.pinned ?? false);
-    this.set("sync", "⏱", "hud.sync", state.offsetMs === null);
+    this.set("pause", state.paused ? "play" : "pause", state.paused ? "hud.resume" : "hud.pause");
+    this.set("favourite", state.favourite ? "starFilled" : "star", state.favourite ? "hud.unfavourite" : "hud.favourite", state.favourite === null);
+    this.set("safe", "shield", state.safe ? "hud.safe_on" : "hud.safe_off", state.safe === null, state.safe ?? false);
+    this.set("player", "pin", state.pinned ? "hud.follow_player" : "hud.pin_player", state.pinned === null, state.pinned ?? false);
+    this.set("sync", "clock", "hud.sync", state.offsetMs === null);
+    this.set("fullscreen", state.fullscreen ? "exitFullscreen" : "fullscreen", state.fullscreen ? "hud.exit_fullscreen" : "hud.fullscreen");
   }
 
-  private set(action: Action, glyph: string, label: MessageKey, disabled = false, pressed?: boolean): void {
+  private engage(change: { hovered?: boolean; focused?: boolean }): void {
+    const before = this.engaged;
+    if (change.hovered !== undefined) this.hovered = change.hovered;
+    if (change.focused !== undefined) this.focused = change.focused;
+    if (this.engaged !== before) this.onEngage();
+  }
+
+  private toggleMenu(): void {
+    if (this.menuOpen) return this.closeMenu(true);
+    this.menuOpen = true;
+    this.element.classList.add("menu-open");
+    this.more.setAttribute("aria-expanded", "true");
+    this.onEngage();
+    const menu = this.element.querySelector<HTMLElement>(".controls-menu");
+    if (menu) focusableIn(menu)[0]?.focus();
+  }
+
+  private closeMenu(refocus: boolean): void {
+    if (!this.menuOpen) return;
+    this.menuOpen = false;
+    this.element.classList.remove("menu-open");
+    this.more.setAttribute("aria-expanded", "false");
+    if (refocus && this.more.getClientRects().length > 0) this.more.focus();
+    this.onEngage();
+  }
+
+  private onKey(event: KeyboardEvent): void {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (this.menuOpen) return this.closeMenu(true);
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && this.element.contains(active)) active.blur();
+      this.engage({ focused: false });
+      return;
+    }
+    if (!this.menuOpen && (event.key === "ArrowUp" || event.key === "ArrowDown")) return;
+    const items = focusableIn(this.element);
+    const index = moveIndex(items.length, items.indexOf(document.activeElement as HTMLElement), event.key);
+    if (index === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    items[index]?.focus();
+  }
+
+  private button(name: IconName, label: MessageKey, onClick: () => void): HTMLButtonElement {
+    const button = document.createElement("button");
+    button.type = "button";
+    const text = document.createElement("span");
+    text.className = "label";
+    button.append(icon(name), text);
+    this.icons.set(button, name);
+    this.label(button, label);
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      if (button.getAttribute("aria-disabled") === "true") return;
+      onClick();
+    });
+    return button;
+  }
+
+  private label(button: HTMLButtonElement, label: MessageKey, reason?: MessageKey): void {
+    const text = this.t.t(label);
+    const span = button.querySelector(".label");
+    if (span) span.textContent = text;
+    const why = reason ? this.t.t(reason) : null;
+    button.title = why ? `${text} — ${why}` : text;
+    if (why) button.setAttribute("aria-description", why);
+    else button.removeAttribute("aria-description");
+  }
+
+  private set(action: Action, name: IconName, label: MessageKey, disabled = false, pressed?: boolean): void {
     const button = this.buttons.get(action);
     if (!button) return;
-    button.textContent = glyph;
-    button.title = this.t.t(label);
-    button.setAttribute("aria-label", this.t.t(label));
-    button.disabled = disabled;
+    if (this.icons.get(button) !== name) {
+      button.querySelector("svg")?.replaceWith(icon(name));
+      this.icons.set(button, name);
+    }
+    this.label(button, label, disabled ? "hud.needs_connection" : undefined);
+    if (disabled) button.setAttribute("aria-disabled", "true");
+    else button.removeAttribute("aria-disabled");
     if (pressed !== undefined) button.setAttribute("aria-pressed", String(pressed));
   }
 }

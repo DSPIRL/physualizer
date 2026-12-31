@@ -230,7 +230,11 @@
       "offset": "Sync offset {0} ms",
       "import_milkdrop": "Import a MilkDrop preset",
       "customize": "Customize this preset",
-      "studio": "Open in the Studio"
+      "studio": "Open in the Studio",
+      "exit_fullscreen": "Exit fullscreen",
+      "more": "More",
+      "controls": "Controls",
+      "needs_connection": "Available once connected to Music Assistant"
     },
     "help": {
       "title": "Keyboard shortcuts",
