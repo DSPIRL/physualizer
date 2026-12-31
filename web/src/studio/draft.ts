@@ -111,8 +111,9 @@ export interface StoredDraft {
 
 export type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem"> & Partial<Pick<Storage, "key" | "length">>;
 export type PutResult = "ok" | "conflict" | "failed";
-export const MAX_DRAFT_TOMBSTONES = 64;
-export const DRAFT_CLOCK_KEY = "physualizer.studio.draft_clock";
+export const LEGACY_DRAFT_CLOCK_KEY = "physualizer.studio.draft_clock";
+export const DRAFT_FUTURE_LIMIT_MS = 365 * 24 * 60 * 60 * 1000;
+export const DRAFT_TOMBSTONE_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
 
 interface Entry extends StoredDraft {
   readonly deleted: boolean;
@@ -126,13 +127,19 @@ const randomWriter = (): string => {
   }
 };
 
-function parseEntry(base: string, raw: string): Entry | null {
+export function validRevision(value: unknown, now: number): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= now + DRAFT_FUTURE_LIMIT_MS;
+}
+
+function parseEntry(base: string, raw: string, now: number): Entry | "ignored" | null {
   try {
     const value: unknown = JSON.parse(raw);
     if (!isObject(value) || value["base"] !== base) return null;
     const deleted = value["deleted"] === true;
+    const valid = validRevision(value["savedAt"], now);
+    if (deleted && !valid) return "ignored";
     if (!deleted && typeof value["json"] !== "string") return null;
-    const savedAt = typeof value["savedAt"] === "number" && Number.isFinite(value["savedAt"]) ? value["savedAt"] : 0;
+    const savedAt = valid ? (value["savedAt"] as number) : 0;
     const writer = typeof value["writer"] === "string" ? value["writer"] : "";
     return { base, json: deleted ? "" : (value["json"] as string), savedAt, writer, deleted };
   } catch {
@@ -144,7 +151,6 @@ const live = (entry: Entry): StoredDraft => ({ base: entry.base, json: entry.jso
 
 export class DraftStore {
   private readonly seen = new Map<string, number>();
-  private highestSeen = 0;
 
   constructor(
     private readonly storage: DraftStorage | null,
@@ -156,6 +162,11 @@ export class DraftStore {
     return this.storage !== null;
   }
 
+  private clock(): number {
+    const value = Math.floor(this.now());
+    return Number.isSafeInteger(value) && value >= 0 ? Math.min(value, Number.MAX_SAFE_INTEGER - DRAFT_FUTURE_LIMIT_MS - 1) : 0;
+  }
+
   private read(base: string): Entry | null | undefined {
     let raw: string | null = null;
     try {
@@ -164,7 +175,8 @@ export class DraftStore {
       return undefined;
     }
     if (raw === null) return null;
-    const entry = parseEntry(base, raw);
+    const entry = parseEntry(base, raw, this.clock());
+    if (entry === "ignored") return null;
     if (!entry) this.remove(base);
     return entry;
   }
@@ -181,35 +193,16 @@ export class DraftStore {
     return this.seen.get(base) ?? Number.NEGATIVE_INFINITY;
   }
 
+  private note(base: string, savedAt: number): void {
+    this.seen.set(base, Math.max(savedAt, this.seen.get(base) ?? 0));
+  }
+
   private owns(entry: Entry): boolean {
     return entry.deleted || entry.writer === this.writer || entry.savedAt <= this.seenAt(entry.base);
   }
 
-  private note(base: string, savedAt: number): void {
-    this.seen.set(base, Math.max(savedAt, this.seen.get(base) ?? 0));
-    this.highestSeen = Math.max(this.highestSeen, savedAt);
-  }
-
-  private highWater(): number {
-    try {
-      const value = Number(this.storage?.getItem(DRAFT_CLOCK_KEY) ?? 0);
-      return Number.isFinite(value) ? value : 0;
-    } catch {
-      return 0;
-    }
-  }
-
-  private raise(savedAt: number): void {
-    if (savedAt <= this.highWater()) return;
-    try {
-      this.storage?.setItem(DRAFT_CLOCK_KEY, String(savedAt));
-    } catch {
-      return;
-    }
-  }
-
   private next(base: string, existing: Entry | null): number {
-    return Math.max(this.now(), (existing?.savedAt ?? 0) + 1, (this.seen.get(base) ?? 0) + 1, this.highWater() + 1, this.highestSeen + 1);
+    return Math.max(this.clock(), (existing?.savedAt ?? 0) + 1, (this.seen.get(base) ?? 0) + 1);
   }
 
   private write(base: string, value: Record<string, unknown>, savedAt: number): boolean {
@@ -218,34 +211,39 @@ export class DraftStore {
     } catch {
       return false;
     }
-    this.raise(savedAt);
     this.note(base, savedAt);
     return true;
   }
 
-  private prune(): void {
+  sweep(): number {
     const storage = this.storage;
-    if (!storage?.key || storage.length === undefined) return;
-    const tombstones: Entry[] = [];
+    if (!storage) return 0;
+    let blocked = false;
+    try {
+      storage.removeItem(LEGACY_DRAFT_CLOCK_KEY);
+    } catch {
+      blocked = true;
+    }
+    if (blocked || !storage.key || storage.length === undefined) return 0;
+    const now = this.clock();
+    const cutoff = now - DRAFT_TOMBSTONE_MAX_AGE_MS;
+    const candidates: string[] = [];
     try {
       for (let i = 0; i < storage.length; i++) {
         const key = storage.key(i);
-        if (!key?.startsWith(DRAFT_KEY_PREFIX)) continue;
-        const raw = storage.getItem(key);
-        const entry = raw === null ? null : parseEntry(key.slice(DRAFT_KEY_PREFIX.length), raw);
-        if (entry?.deleted) tombstones.push(entry);
+        if (key?.startsWith(DRAFT_KEY_PREFIX)) candidates.push(key.slice(DRAFT_KEY_PREFIX.length));
       }
     } catch {
-      return;
+      return 0;
     }
-    tombstones.sort((a, b) => a.savedAt - b.savedAt);
-    for (const scanned of tombstones.slice(0, Math.max(0, tombstones.length - MAX_DRAFT_TOMBSTONES))) {
-      const current = this.read(scanned.base);
-      if (!current?.deleted || current.savedAt !== scanned.savedAt || current.writer !== scanned.writer) continue;
-      this.raise(scanned.savedAt);
-      if (this.highWater() < scanned.savedAt) continue;
-      this.remove(scanned.base);
+    let removed = 0;
+    for (const base of candidates) {
+      const current = this.read(base);
+      if (!current?.deleted || current.savedAt >= cutoff) continue;
+      this.remove(base);
+      removed++;
     }
+    return removed;
   }
 
   get(base: string): StoredDraft | null {
@@ -255,7 +253,7 @@ export class DraftStore {
   }
 
   acknowledge(record: StoredDraft): void {
-    this.note(record.base, record.savedAt);
+    if (validRevision(record.savedAt, this.clock())) this.note(record.base, record.savedAt);
   }
 
   put(base: string, json: string): PutResult {
@@ -263,7 +261,7 @@ export class DraftStore {
     const existing = this.read(base);
     if (existing === undefined) return "failed";
     if (existing && !this.owns(existing)) return "conflict";
-    if (existing && !existing.deleted && existing.json === json && existing.writer === this.writer) return "ok";
+    if (existing && !existing.deleted && existing.json === json && existing.writer === this.writer && existing.savedAt > 0) return "ok";
     return this.write(base, { json }, this.next(base, existing)) ? "ok" : "failed";
   }
 
@@ -272,18 +270,14 @@ export class DraftStore {
     if (existing === undefined) return false;
     if (!existing || existing.deleted) return true;
     if (!this.owns(existing) || (onlyJson !== undefined && existing.json !== onlyJson)) return false;
-    if (!this.write(base, { deleted: true }, this.next(base, existing))) {
-      this.remove(base);
-      return true;
-    }
-    this.prune();
+    if (!this.write(base, { deleted: true }, this.next(base, existing))) this.remove(base);
     return true;
   }
 
   foreign(key: string | null, value: string | null): StoredDraft | null {
     if (!key?.startsWith(DRAFT_KEY_PREFIX) || value === null) return null;
-    const entry = parseEntry(key.slice(DRAFT_KEY_PREFIX.length), value);
-    if (!entry || entry.deleted || entry.writer === this.writer) return null;
+    const entry = parseEntry(key.slice(DRAFT_KEY_PREFIX.length), value, this.clock());
+    if (!entry || entry === "ignored" || entry.deleted || entry.writer === this.writer) return null;
     return entry.savedAt > this.seenAt(entry.base) ? live(entry) : null;
   }
 }

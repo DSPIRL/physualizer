@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import orbit from "../../../providers/physualizer/presets/orbit.physualizer.json";
 import { createTranslator } from "../i18n";
 import { checkDraft, countByTab } from "./diagnostics";
-import { Draft, DRAFT_CLOCK_KEY, DRAFT_KEY_PREFIX, DraftStore, draftText, MAX_DRAFT_TOMBSTONES, recoveryFor } from "./draft";
+import { Draft, DRAFT_KEY_PREFIX, DraftStore, draftText, LEGACY_DRAFT_CLOCK_KEY, recoveryFor } from "./draft";
 import { CodeEditor } from "./editor";
 import { bindSaveShortcut, isSaveShortcut, type SaveAction, saveAction } from "./keys";
 import { Banner, PreviewFrame, renderTab, stepTab, TabStrip, tabState, waitingBanner } from "./layout";
@@ -62,69 +62,77 @@ describe("draft store", () => {
     expect(first.foreign(key, storage.getItem(key))?.json).toBe("two");
     expect(first.put("user:a", "three")).toBe("conflict");
     expect(first.get("user:a")?.json).toBe("two");
+    expect(storage.getItem(LEGACY_DRAFT_CLOCK_KEY)).toBeNull();
   });
 
-  it("bounds the number of deletion markers", () => {
-    const storage = new MemoryStorage();
-    let clock = 0;
-    const store = new DraftStore(storage, () => clock++, "me");
-    for (let i = 0; i < MAX_DRAFT_TOMBSTONES + 10; i++) {
-      store.put(`p${i}`, "x");
-      store.clear(`p${i}`);
-    }
-    expect([...storage.items.keys()].filter((k) => k.startsWith(DRAFT_KEY_PREFIX))).toHaveLength(MAX_DRAFT_TOMBSTONES);
-    expect(storage.getItem(`${DRAFT_KEY_PREFIX}p0`)).toBeNull();
-    expect(storage.getItem(`${DRAFT_KEY_PREFIX}p${MAX_DRAFT_TOMBSTONES + 9}`)).not.toBeNull();
-    expect(Number(storage.getItem(DRAFT_CLOCK_KEY))).toBeGreaterThanOrEqual(clock - 1);
-  });
-
-  it("does not collect a marker that another tab replaced with a live draft after the scan", () => {
-    const storage = new MemoryStorage();
-    let clock = 0;
-    const first = new DraftStore(storage, () => clock++, "first");
-    for (let i = 0; i < MAX_DRAFT_TOMBSTONES; i++) {
-      first.put(`p${i}`, "x");
-      first.clear(`p${i}`);
-    }
-    const second = new DraftStore(storage, () => clock++, "second");
-    second.get("p0");
-    const target = `${DRAFT_KEY_PREFIX}p0`;
-    const read = storage.getItem.bind(storage);
-    let armed = true;
-    storage.getItem = (key: string) => {
-      const value = read(key);
-      if (armed && key === target) {
-        armed = false;
-        second.put("p0", "live");
-      }
-      return value;
-    };
-    first.put("extra", "x");
-    first.clear("extra");
-    storage.getItem = read;
-    expect(armed).toBe(false);
-    expect(second.get("p0")?.json).toBe("live");
-  });
-
-  it("keeps revision order after a marker is collected and a skewed tab writes", () => {
-    const storage = new MemoryStorage();
-    let clock = 1000;
-    const first = new DraftStore(storage, () => clock++, "first");
-    first.get("user:a");
-    first.put("user:a", "one");
-    first.clear("user:a");
-    for (let i = 0; i < MAX_DRAFT_TOMBSTONES + 1; i++) {
-      first.put(`p${i}`, "x");
-      first.clear(`p${i}`);
-    }
-    expect(storage.getItem(`${DRAFT_KEY_PREFIX}user:a`)).toBeNull();
-    const second = new DraftStore(storage, () => 10, "second");
-    expect(second.get("user:a")).toBeNull();
-    expect(second.put("user:a", "two")).toBe("ok");
+  it("detects conflicts despite corrupt stored revisions", () => {
     const key = `${DRAFT_KEY_PREFIX}user:a`;
-    expect(first.foreign(key, storage.getItem(key))?.json).toBe("two");
-    expect(first.put("user:a", "three")).toBe("conflict");
-    expect(second.get("user:a")?.json).toBe("two");
+    for (const bad of [1e308, 2 ** 53, Number.NaN, -5, "12", 1.5, null]) {
+      const storage = new MemoryStorage();
+      storage.setItem(key, JSON.stringify({ base: "user:a", json: "old", savedAt: bad, writer: "old" }));
+      const first = new DraftStore(storage, () => 1000, "first");
+      expect(first.get("user:a")?.savedAt).toBe(0);
+      const second = new DraftStore(storage, () => 1000, "second");
+      second.get("user:a");
+      expect(second.put("user:a", "two")).toBe("ok");
+      const stamped = JSON.parse(storage.getItem(key) ?? "{}").savedAt;
+      expect(Number.isSafeInteger(stamped) && stamped >= 1000).toBe(true);
+      expect(first.foreign(key, storage.getItem(key))?.json).toBe("two");
+      expect(first.put("user:a", "three")).toBe("conflict");
+
+      storage.setItem(key, JSON.stringify({ base: "user:a", deleted: true, savedAt: bad, writer: "old" }));
+      const third = new DraftStore(storage, () => 50, "third");
+      expect(third.get("user:a")).toBeNull();
+      expect(third.put("user:a", "four")).toBe("ok");
+      expect(JSON.parse(storage.getItem(key) ?? "{}").savedAt).toBe(50);
+    }
+  });
+
+  it("re-stamps a recovered record with a corrupt revision on the next write", () => {
+    const storage = new MemoryStorage();
+    const key = `${DRAFT_KEY_PREFIX}user:a`;
+    storage.setItem(key, JSON.stringify({ base: "user:a", json: "same", savedAt: 1e308, writer: "me" }));
+    const store = new DraftStore(storage, () => 77, "me");
+    expect(store.get("user:a")?.json).toBe("same");
+    expect(store.put("user:a", "same")).toBe("ok");
+    expect(JSON.parse(storage.getItem(key) ?? "{}").savedAt).toBe(77);
+  });
+
+  it("never lets a revision stall or pass the safe integer range", () => {
+    const storage = new MemoryStorage();
+    const key = `${DRAFT_KEY_PREFIX}a`;
+    const store = new DraftStore(storage, () => Number.MAX_SAFE_INTEGER, "me");
+    store.put("a", "one");
+    const first = JSON.parse(storage.getItem(key) ?? "{}").savedAt;
+    store.put("a", "two");
+    const second = JSON.parse(storage.getItem(key) ?? "{}").savedAt;
+    expect(second).toBeGreaterThan(first);
+    expect(Number.isSafeInteger(second)).toBe(true);
+    expect(new DraftStore(storage, () => Number.NaN, "x").put("b", "y")).toBe("ok");
+  });
+
+  it("prunes only deletion markers older than 90 days and removes the old clock key", () => {
+    const day = 24 * 60 * 60 * 1000;
+    const now = 400 * day;
+    const storage = new MemoryStorage();
+    const put = (base: string, value: Record<string, unknown>) => storage.setItem(`${DRAFT_KEY_PREFIX}${base}`, JSON.stringify({ base, writer: "w", ...value }));
+    put("old-marker", { deleted: true, savedAt: now - 91 * day });
+    put("recent-marker", { deleted: true, savedAt: now - 89 * day });
+    put("old-live", { json: "keep", savedAt: now - 300 * day });
+    put("future-marker", { deleted: true, savedAt: now + day });
+    storage.setItem(LEGACY_DRAFT_CLOCK_KEY, "1e308");
+    storage.setItem("unrelated", "x");
+    const store = new DraftStore(storage, () => now, "me");
+    expect(store.sweep()).toBe(1);
+    expect(storage.getItem(`${DRAFT_KEY_PREFIX}old-marker`)).toBeNull();
+    expect(storage.getItem(`${DRAFT_KEY_PREFIX}recent-marker`)).not.toBeNull();
+    expect(storage.getItem(`${DRAFT_KEY_PREFIX}future-marker`)).not.toBeNull();
+    expect(store.get("old-live")?.json).toBe("keep");
+    expect(storage.getItem(LEGACY_DRAFT_CLOCK_KEY)).toBeNull();
+    expect(storage.getItem("unrelated")).toBe("x");
+    const behind = new DraftStore(storage, () => now - 200 * day, "behind");
+    expect(behind.sweep()).toBe(0);
+    expect(storage.getItem(`${DRAFT_KEY_PREFIX}recent-marker`)).not.toBeNull();
   });
 
   it("drops corrupt or mismatched records instead of failing", () => {

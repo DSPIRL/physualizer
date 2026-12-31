@@ -285,6 +285,7 @@ function start(
   let tab: EditorTab = "code";
   let lastGood: Preset | null = null;
   const drafts = new DraftStore(storage);
+  drafts.sweep();
   let draftsWarned = false;
   const warnDrafts = () => {
     if (draftsWarned) return;
