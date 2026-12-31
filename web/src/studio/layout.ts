@@ -77,6 +77,16 @@ export interface BannerContent {
   readonly dismissible?: boolean;
 }
 
+export function waitingBanner(t: Translator, onStop: () => void): BannerContent {
+  return {
+    topic: "waiting",
+    tone: "info",
+    text: t.t("studio.waiting_preset"),
+    actions: [{ label: t.t("studio.stop_waiting"), run: onStop }],
+    dismissible: false,
+  };
+}
+
 export class Banner {
   readonly element: HTMLElement;
   private readonly text: HTMLElement;

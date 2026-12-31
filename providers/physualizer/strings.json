@@ -417,6 +417,7 @@
       "load_external": "Load it",
       "keep_mine": "Keep mine",
       "waiting_preset": "Waiting for the preset store to open the requested preset. This one is read-only until then.",
+      "stop_waiting": "Stop waiting",
       "drafts_off": "Draft recovery is off because this browser does not let the Studio store data."
     },
     "browser": {

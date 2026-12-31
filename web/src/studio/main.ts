@@ -43,7 +43,7 @@ import {
 import { DRAFT_KEY_PREFIX, DraftStore, recoveryFor, type StoredDraft } from "./draft";
 import { CodeEditor, marksFor } from "./editor";
 import { bindSaveShortcut } from "./keys";
-import { Banner, isShaderTab, PreviewFrame, TabStrip, tabState } from "./layout";
+import { Banner, isShaderTab, PreviewFrame, TabStrip, tabState, waitingBanner } from "./layout";
 import { DraftKeeper, ExternalDrafts, feedOutcome, type PersistResult, StudioDocument } from "./session";
 import { applyBeatOverrides, applyFeatureOverrides, OVERRIDE_RANGES, type OverrideInput, type Overrides } from "./overrides";
 import { TestPlayback } from "./playback";
@@ -889,7 +889,7 @@ function start(
     flags.enabled("feed_physualizer") && flags.enabled("preset_store") && (context.mode !== "route" || rememberedToken(storage) !== null);
   doc.locked = context.preset !== null && !requested && storeExpected;
   load(initial.id, initial.preset, { keepUrl: context.preset !== null && !requested });
-  if (doc.locked) banner.show({ topic: "waiting", tone: "info", text: t.t("studio.waiting_preset"), dismissible: false });
+  if (doc.locked) banner.show(waitingBanner(t, () => resolvePending(true)));
   applyArtwork();
   fillPicker();
   presetSelect.value = initial.id;

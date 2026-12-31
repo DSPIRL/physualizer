@@ -5,7 +5,7 @@ import { checkDraft, countByTab } from "./diagnostics";
 import { Draft, DRAFT_CLOCK_KEY, DRAFT_KEY_PREFIX, DraftStore, draftText, MAX_DRAFT_TOMBSTONES, recoveryFor } from "./draft";
 import { CodeEditor } from "./editor";
 import { bindSaveShortcut, isSaveShortcut, type SaveAction, saveAction } from "./keys";
-import { Banner, PreviewFrame, renderTab, stepTab, TabStrip, tabState } from "./layout";
+import { Banner, PreviewFrame, renderTab, stepTab, TabStrip, tabState, waitingBanner } from "./layout";
 import { DraftKeeper, ExternalDrafts, feedOutcome, StudioDocument } from "./session";
 
 const t = createTranslator({ url: "en", storage: null, languages: [] });
@@ -423,6 +423,21 @@ describe("feed outcome", () => {
 });
 
 describe("banner", () => {
+  it("offers Stop waiting on the waiting banner", () => {
+    const banner = new Banner(t);
+    document.body.append(banner.element);
+    const stop = vi.fn();
+    banner.show(waitingBanner(t, stop));
+    expect(banner.topic).toBe("waiting");
+    expect(banner.element.textContent).toContain("Waiting for the preset store");
+    expect((banner.element.querySelector(".banner-dismiss") as HTMLButtonElement).hidden).toBe(true);
+    const action = banner.element.querySelector(".banner-actions button") as HTMLButtonElement;
+    expect(action.textContent).toBe("Stop waiting");
+    action.click();
+    expect(stop).toHaveBeenCalledOnce();
+    banner.element.remove();
+  });
+
   it("keeps a non-dismissible banner up", () => {
     const banner = new Banner(t);
     document.body.append(banner.element);
