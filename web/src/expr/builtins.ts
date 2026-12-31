@@ -26,28 +26,61 @@ function commonType(types: readonly ValueType[]): ValueType | string {
   return result;
 }
 
+function elementwiseImpl(arity: number, n: number, f: (...xs: number[]) => number): Impl {
+  if (n === 1) {
+    if (arity === 1) return (args) => f(args[0] as number);
+    if (arity === 2) return (args) => f(args[0] as number, args[1] as number);
+    if (arity === 3) return (args) => f(args[0] as number, args[1] as number, args[2] as number);
+  } else {
+    if (arity === 1) {
+      return (args) => {
+        const a = args[0] as Value;
+        const out = new Array<number>(n);
+        for (let i = 0; i < n; i++) out[i] = f(component(a, i));
+        return out;
+      };
+    }
+    if (arity === 2) {
+      return (args) => {
+        const a = args[0] as Value;
+        const b = args[1] as Value;
+        const out = new Array<number>(n);
+        for (let i = 0; i < n; i++) out[i] = f(component(a, i), component(b, i));
+        return out;
+      };
+    }
+    if (arity === 3) {
+      return (args) => {
+        const a = args[0] as Value;
+        const b = args[1] as Value;
+        const c = args[2] as Value;
+        const out = new Array<number>(n);
+        for (let i = 0; i < n; i++) out[i] = f(component(a, i), component(b, i), component(c, i));
+        return out;
+      };
+    }
+  }
+  const scratch: number[] = new Array<number>(arity).fill(0);
+  return (args) => {
+    if (n === 1) {
+      for (let a = 0; a < arity; a++) scratch[a] = args[a] as number;
+      return f(...scratch);
+    }
+    const out = new Array<number>(n);
+    for (let i = 0; i < n; i++) {
+      for (let a = 0; a < arity; a++) scratch[a] = component(args[a] as Value, i);
+      out[i] = f(...scratch);
+    }
+    return out;
+  };
+}
+
 function elementwise(arity: number, f: (...xs: number[]) => number, cost = 1): Resolver {
   return (types) => {
     if (types.length !== arity) return `expects ${arity} argument${arity === 1 ? "" : "s"}, got ${types.length}`;
     const type = commonType(types);
     if (!isType(type)) return type;
-    const n = componentCount(type);
-    const scratch: number[] = new Array<number>(arity).fill(0);
-    const impl: Impl =
-      type === "float"
-        ? (args) => {
-            for (let a = 0; a < arity; a++) scratch[a] = args[a] as number;
-            return f(...scratch);
-          }
-        : (args) => {
-            const out = new Array<number>(n);
-            for (let i = 0; i < n; i++) {
-              for (let a = 0; a < arity; a++) scratch[a] = component(args[a] as Value, i);
-              out[i] = f(...scratch);
-            }
-            return out;
-          };
-    return { type, impl, cost };
+    return { type, impl: elementwiseImpl(arity, componentCount(type), f), cost };
   };
 }
 
