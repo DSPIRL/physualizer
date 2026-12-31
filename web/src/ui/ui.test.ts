@@ -4,7 +4,7 @@ import source from "../../../providers/physualizer/strings.json";
 import type { PresetEntry } from "../preset/runtime";
 import { Activity, helpRows } from "./hud";
 import { actionForKey, SHORTCUTS, swipeAction } from "./input";
-import { choosePlayer } from "./player";
+import { choosePlayer, playerFromDisplay } from "./player";
 import { eligibleEntries, initialSafeMode, safeEligible } from "./safety";
 import { feedStatus, STATUS, StatusBoard, statusAction, statusText, SUSTAINED_MS } from "./status";
 import { BeatHistory, clampOffset, tapOffset } from "./tapsync";
@@ -144,6 +144,10 @@ describe("player selection", () => {
   it("prefers the URL, then the display's player, then whichever plays", () => {
     expect(choosePlayer("kitchen", "lounge")).toEqual({ player: "kitchen", source: "url" });
     expect(choosePlayer(null, "lounge")).toEqual({ player: "lounge", source: "display" });
+    expect(playerFromDisplay("kitchen", "lounge")).toEqual({ pinned: "kitchen", adopt: false });
+    expect(playerFromDisplay("kitchen", null)).toEqual({ pinned: "kitchen", adopt: false });
+    expect(playerFromDisplay(null, "lounge")).toEqual({ pinned: "lounge", adopt: true });
+    expect(playerFromDisplay(null, null)).toEqual({ pinned: null, adopt: true });
     expect(choosePlayer(null, null)).toEqual({ player: null, source: "auto" });
   });
 });

@@ -550,10 +550,9 @@ class Session:
             raise StoreError("unsupported", "Choosing a player is turned off")
         if not self.greeted:
             raise StoreError("bad_request", "Say hello first")
-        user = await self.relay.mass.webserver.auth.get_user(self.user_id)
+        user = await self._refresh_user()
         if user is None:
             raise StoreError("forbidden", "Your Music Assistant account is disabled or removed")
-        self.user = user
         if kind == "players/list":
             return {"players": self.relay.viewable_players(user)}
         query = data.get("player_id")
@@ -642,19 +641,34 @@ class Session:
         """
         while True:
             await asyncio.sleep(AUTO_PLAYER_POLL_SECONDS)
+            user = await self._refresh_user()
             if not self.auto:
-                await self._check_chosen()
+                await self._check_chosen(user)
                 continue
-            if self.tap is not None and self.tap.state == "playing":
+            if self.tap is not None and not self._viewable(self.tap.player_id, user):
+                await self._detach()
+                self.queue.push(message("status", state="no_player"))
+            if user is None or (self.tap is not None and self.tap.state == "playing"):
                 continue
-            player_id = self.relay.resolve_player(None, self.user)
+            player_id = self.relay.resolve_player(None, user)
             if player_id is not None and (self.tap is None or player_id != self.tap.player_id):
                 await self._attach(player_id)
 
-    async def _check_chosen(self) -> None:
+    async def _refresh_user(self) -> User | None:
+        """Look the connected user up again, so permission changes apply to this connection."""
+        user = await self.relay.mass.webserver.auth.get_user(self.user_id)
+        if user is not None:
+            self.user = user
+        return user
+
+    def _viewable(self, player_id: str, user: User | None) -> bool:
+        """Return whether the user still exists and may view a player."""
+        return user is not None and self.relay.resolve_player(player_id, user) is not None
+
+    async def _check_chosen(self, user: User | None) -> None:
         """Detach from a chosen player that was removed or that the user may no longer view."""
         tap = self.tap
-        if tap is None or self.relay.resolve_player(tap.player_id, self.user) is not None:
+        if tap is None or self._viewable(tap.player_id, user):
             return
         await self._detach()
         self.queue.push(message("error", code="no_player", message="No such player"))

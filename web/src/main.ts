@@ -42,7 +42,7 @@ import { bundledShaderSet, ParamSession, usesOnlyBundledShaders } from "./ui/cus
 import { type DialogHandle, modalOpen, openDialog } from "./ui/dialog";
 import { Activity, controlsVisible, helpPanel, Hud } from "./ui/hud";
 import { type Action, actionForKey, attachSwipe, attachWake, isStageTarget, isTypingTarget } from "./ui/input";
-import { choosePlayer, playerHint, storePlayerHint } from "./ui/player";
+import { choosePlayer, playerFromDisplay, playerHint, storePlayerHint } from "./ui/player";
 import { PlayerChooser } from "./ui/players";
 import { eligibleEntries, initialSafeMode, safeEligible, storedSafeMode, storeSafeMode } from "./ui/safety";
 import { feedStatus, type StatusMessage, StatusBoard, StatusView } from "./ui/status";
@@ -399,11 +399,9 @@ async function main(): Promise<void> {
       } else if (!context.preset && settings.last_preset_id && settings.last_preset_id !== stage.activeEntry?.id) {
         select(settings.last_preset_id);
       }
-      if (context.player) {
-        pinnedPlayer = context.player;
-        if (settings.player_id !== context.player) void saveDisplay({ player_id: context.player }).catch(() => undefined);
-      } else {
-        pinnedPlayer = settings.player_id;
+      const fromDisplay = playerFromDisplay(context.player, settings.player_id);
+      pinnedPlayer = fromDisplay.pinned;
+      if (fromDisplay.adopt) {
         storePlayerHint(storage, settings.player_id);
         if (settings.player_id !== requested.player) switchPlayer(settings.player_id);
       }

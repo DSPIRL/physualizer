@@ -506,6 +506,35 @@ async def test_chosen_player_that_disappears_is_reported(
         await viewer.close()
 
 
+@pytest.mark.usefixtures("players", "quick_follow")
+async def test_revoked_player_access_applies_mid_session(
+    mass: MusicAssistant, relay_url: str, session: aiohttp.ClientSession
+) -> None:
+    """Taking a player away from a user ends their view of it within a poll."""
+    auth = mass.webserver.auth
+    user = await auth.create_user("revoked", player_filter=["office", "kitchen"])
+    token = await auth.create_token(user, "test", is_long_lived=True)
+    chooser = await _viewer(session, relay_url, token)
+    follower = await _viewer(session, relay_url, token)
+    try:
+        chosen = await _ask(chooser, **{**CLIENT["player select"], "player_id": "office"})
+        assert chosen["ok"] is True
+        await auth.database.update(
+            "users", {"user_id": user.user_id}, {"player_filter": dumps(["kitchen"]).decode()}
+        )
+        while (reply := await _next_text(chooser))["type"] != "error":
+            pass
+        assert reply["code"] == "no_player"
+        await auth.database.update(
+            "users", {"user_id": user.user_id}, {"player_filter": dumps(["office"]).decode()}
+        )
+        while (reply := await _next_text(follower)) != {"type": "status", "state": "no_player"}:
+            pass
+    finally:
+        await chooser.close()
+        await follower.close()
+
+
 @pytest.mark.usefixtures("players")
 async def test_player_choice_can_be_turned_off(
     mass: MusicAssistant, relay_url: str, session: aiohttp.ClientSession, token: str

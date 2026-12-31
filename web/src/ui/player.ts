@@ -13,6 +13,10 @@ export function choosePlayer(url: string | null, stored: string | null): PlayerC
   return { player: null, source: "auto" };
 }
 
+export function playerFromDisplay(url: string | null, saved: string | null): { readonly pinned: string | null; readonly adopt: boolean } {
+  return url ? { pinned: url, adopt: false } : { pinned: saved, adopt: true };
+}
+
 export function playerHint(storage: Pick<Storage, "getItem"> | null): string | null {
   try {
     const value = storage?.getItem(PLAYER_HINT_KEY);
