@@ -169,6 +169,19 @@ class TrackCursor:
         return self.anchor_us + int(media_seconds / self.speed * 1_000_000)
 
 
+def _convert_chunk(cursor: TrackCursor, pcm: bytes, pcm_format: AudioFormat) -> np.ndarray:
+    """Return one buffer chunk as stereo at the relay rate, advancing the cursor past it."""
+    chunk_media = float(cursor.next_chunk)
+    if cursor.resampler is None or abs(cursor.input_media - chunk_media) > 0.001:
+        cursor.resampler = Resampler(pcm_format.sample_rate)
+        cursor.carry = np.zeros((0, CHANNELS), dtype=np.float32)
+        cursor.output_media = chunk_media
+    stereo = pcm_to_stereo(pcm, pcm_format)
+    cursor.input_media = chunk_media + stereo.shape[0] / pcm_format.sample_rate
+    cursor.next_chunk += 1
+    return cursor.resampler.process(stereo)
+
+
 class Tap:
     """One reader of a player's audio, shared by every viewer watching that player."""
 
@@ -355,7 +368,8 @@ class TapManager:
         except TimeoutError, AudioBufferEOF, AudioBufferDiscarded:
             await asyncio.sleep(IDLE_POLL_SECONDS)
             return cursor
-        self._emit_chunk(tap, cursor, pcm, buffer.pcm_format)
+        resampled = await asyncio.to_thread(_convert_chunk, cursor, pcm, buffer.pcm_format)
+        self._frame_chunk(tap, cursor, resampled)
         await asyncio.sleep(0)
         return cursor
 
@@ -485,17 +499,12 @@ class TapManager:
         self, tap: Tap, cursor: TrackCursor, pcm: bytes, pcm_format: AudioFormat
     ) -> None:
         """Resample one buffer chunk and hold its PCM frames for release."""
-        chunk_media = float(cursor.next_chunk)
-        if cursor.resampler is None or abs(cursor.input_media - chunk_media) > 0.001:
-            cursor.resampler = Resampler(pcm_format.sample_rate)
-            cursor.carry = np.zeros((0, CHANNELS), dtype=np.float32)
-            cursor.output_media = chunk_media
-        stereo = pcm_to_stereo(pcm, pcm_format)
-        cursor.input_media = chunk_media + stereo.shape[0] / pcm_format.sample_rate
-        cursor.next_chunk += 1
-        resampled = cursor.resampler.process(stereo)
+        self._frame_chunk(tap, cursor, _convert_chunk(cursor, pcm, pcm_format))
+
+    def _frame_chunk(self, tap: Tap, cursor: TrackCursor, resampled: np.ndarray) -> None:
+        """Cut a resampled chunk into PCM frames and hold them for release."""
         data = np.concatenate([cursor.carry, resampled]) if cursor.carry.size else resampled
-        delay = cursor.resampler.delay_seconds
+        delay = cursor.resampler.delay_seconds if cursor.resampler is not None else 0.0
         offset = 0
         while data.shape[0] - offset >= FRAME_SAMPLES:
             window = data[offset : offset + FRAME_SAMPLES]

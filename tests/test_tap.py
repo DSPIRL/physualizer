@@ -1,5 +1,6 @@
 """The audio tap's frames and stream lifecycle, without a server."""
 
+import asyncio
 import logging
 from collections.abc import Coroutine
 from types import SimpleNamespace
@@ -338,3 +339,33 @@ def test_beats_go_out_within_the_lead(clock: list[int]) -> None:
     assert min(beat.timestamp_us for beat in later) > max(beat.timestamp_us for beat in first)
     upcoming = [unpack(item) for item in tap.snapshot(clock[0]) if isinstance(item, bytes)]
     assert len([frame for frame in upcoming if not isinstance(frame, ArtworkFrame)]) == 10
+
+
+@pytest.mark.usefixtures("clock")
+async def test_reading_resamples_off_the_event_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A chunk read from the buffer is converted in a worker thread, then framed for release."""
+    _mass, manager, tap, _queue = _setup()
+    fmt = SimpleNamespace(
+        sample_rate=44_100, bit_depth=16, channels=2, content_type=SimpleNamespace(value="pcm")
+    )
+
+    async def read(_chunk: int) -> bytes:
+        return _one_second(44_100)
+
+    buffer = SimpleNamespace(first_buffered_chunk=0, pcm_format=fmt, read_chunk_for_analysis=read)
+    play = SimpleNamespace(corrected_elapsed_time=0.0, playback_speed=1.0)
+    monkeypatch.setattr(manager, "_playing_source", lambda _tap: (play, _item("a"), buffer))
+    monkeypatch.setattr(manager, "_sync_metadata", lambda _tap: None)
+    threads: list[object] = []
+    to_thread = asyncio.to_thread
+
+    async def counted(func: Any, /, *args: Any) -> Any:
+        threads.append(func)
+        return await to_thread(func, *args)
+
+    monkeypatch.setattr(asyncio, "to_thread", counted)
+    cursor = await manager._read_once(tap, None)
+    assert cursor is not None
+    assert cursor.next_chunk == 1
+    assert threads == [tap_module._convert_chunk]
+    assert len(tap.pending) == SAMPLE_RATE // FRAME_SAMPLES
