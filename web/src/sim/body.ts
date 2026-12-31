@@ -116,8 +116,10 @@ export function clampVector<T extends Pair = [number, number]>(x: number, y: num
 
 const TAU = 2 * Math.PI;
 
+const WRAP_FAST_LIMIT = 1024;
+
 export function wrapAngle(angle: number): number {
-  if (!Number.isFinite(angle)) return Number.NaN;
+  if (!(Math.abs(angle) <= WRAP_FAST_LIMIT)) return Math.atan2(Math.sin(angle), Math.cos(angle));
   let a = angle;
   if (a > Math.PI || a < -Math.PI) {
     a -= TAU * Math.round(a / TAU);

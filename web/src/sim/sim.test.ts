@@ -567,4 +567,14 @@ describe("wrapAngle", () => {
     for (const a of [0, Math.PI, -Math.PI, 1e-300, -0.5]) expect(wrapAngle(a)).toBe(a);
     for (const a of [Number.NaN, Number.POSITIVE_INFINITY]) expect(wrapAngle(a)).toBeNaN();
   });
+
+  it("falls back to atan2 for huge angles and stays close at the boundary", () => {
+    const reference = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+    for (const a of [1e20, -1e20, 1e300, -1e300, 1024.000001, -1024.000001, 5e3, -7.5e6]) expect(wrapAngle(a)).toBe(reference(a));
+    expect(wrapAngle(1e20)).toBeCloseTo(-0.7014, 3);
+    for (const a of [1024, -1024, 1023.999, -1023.999, 1000.5, -999.25]) {
+      const difference = Math.abs(wrapAngle(a) - reference(a));
+      expect(Math.min(difference, Math.abs(difference - 2 * Math.PI))).toBeLessThan(1e-12);
+    }
+  });
 });
