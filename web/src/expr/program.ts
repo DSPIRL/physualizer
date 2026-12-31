@@ -362,13 +362,16 @@ export class Program {
 
   private elementInput(input: InputPlan, column: ArrayLike<number> | undefined, index: number, n: number): Value {
     const fallback = input.default;
-    const at = (i: number): number => {
-      const x = column !== undefined && index * n + i < column.length ? column[index * n + i] : undefined;
-      return typeof x === "number" && Number.isFinite(x) ? x : typeof fallback === "number" ? fallback : (fallback[i] ?? 0);
-    };
-    if (n === 1) return at(0);
+    const base = index * n;
+    if (n === 1) {
+      const x = column !== undefined && base < column.length ? column[base] : undefined;
+      return typeof x === "number" && Number.isFinite(x) ? x : typeof fallback === "number" ? fallback : (fallback[0] ?? 0);
+    }
     const out = new Array<number>(n);
-    for (let i = 0; i < n; i++) out[i] = at(i);
+    for (let i = 0; i < n; i++) {
+      const x = column !== undefined && base + i < column.length ? column[base + i] : undefined;
+      out[i] = typeof x === "number" && Number.isFinite(x) ? x : typeof fallback === "number" ? fallback : (fallback[i] ?? 0);
+    }
     return out;
   }
 
