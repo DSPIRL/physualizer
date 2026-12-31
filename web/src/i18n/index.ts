@@ -8,6 +8,7 @@ type Leaves<T, P extends string = ""> = {
 }[keyof T & string];
 
 export type MessageKey = Leaves<(typeof source)["viewer"]>;
+export type PluralKey = { [K in MessageKey]: K extends `${infer B}_other` ? B : never }[MessageKey];
 export type MessageArg = string | number;
 export type Bundle = ReadonlyMap<string, string>;
 
@@ -78,6 +79,17 @@ export class Translator {
       if (text !== undefined) return format(text, args);
     }
     return key;
+  }
+
+  plural(key: PluralKey, count: number): string {
+    let category = "other";
+    try {
+      category = new Intl.PluralRules(this.language).select(count);
+    } catch {
+      category = count === 1 ? "one" : "other";
+    }
+    const exact = `${key}_${category}` as MessageKey;
+    return this.chain.some((b) => b.has(exact)) ? this.t(exact, count) : this.t(`${key}_other` as MessageKey, count);
   }
 }
 

@@ -1,6 +1,7 @@
 import type { MessageKey, Translator } from "../i18n";
 import type { Intensity } from "../preset/format";
 import type { PresetEntry } from "../preset/runtime";
+import { coarsePointer } from "./dialog";
 import { icon } from "./icons";
 
 export interface BrowserOptions {
@@ -20,16 +21,31 @@ const INTENSITY_KEYS: Readonly<Record<Intensity, MessageKey>> = {
 
 const fold = (text: string): string => text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
 
-export function matchesQuery(entry: PresetEntry, query: string): boolean {
-  const words = fold(query).split(/\s+/).filter(Boolean);
+const searchText = new WeakMap<PresetEntry, string>();
+
+function haystack(entry: PresetEntry): string {
+  let text = searchText.get(entry);
+  if (text === undefined) {
+    const { meta } = entry.preset;
+    text = fold([meta.name, meta.description ?? "", meta.author ?? "", ...(meta.tags ?? [])].join(" "));
+    searchText.set(entry, text);
+  }
+  return text;
+}
+
+export function queryWords(query: string): string[] {
+  return fold(query).split(/\s+/).filter(Boolean);
+}
+
+export function matchesQuery(entry: PresetEntry, words: readonly string[]): boolean {
   if (words.length === 0) return true;
-  const { meta } = entry.preset;
-  const haystack = fold([meta.name, meta.description ?? "", meta.author ?? "", ...(meta.tags ?? [])].join(" "));
-  return words.every((word) => haystack.includes(word));
+  const text = haystack(entry);
+  return words.every((word) => text.includes(word));
 }
 
 export function filterPresets(entries: readonly PresetEntry[], query: string): PresetEntry[] {
-  return entries.filter((entry) => matchesQuery(entry, query));
+  const words = queryWords(query);
+  return entries.filter((entry) => matchesQuery(entry, words));
 }
 
 export function stepIndex(count: number, index: number, key: string): number | null {
@@ -70,6 +86,7 @@ export class PresetBrowser {
     panel.setAttribute("role", "dialog");
     panel.setAttribute("aria-label", t.t("browser.title"));
     panel.addEventListener("pointerdown", (event) => event.stopPropagation());
+    panel.addEventListener("keydown", (event) => this.onKey(event));
     const header = document.createElement("header");
     header.className = "drawer-header";
     const heading = document.createElement("h2");
@@ -96,7 +113,6 @@ export class PresetBrowser {
     this.search.setAttribute("aria-controls", `${this.prefix}-list`);
     this.search.autocomplete = "off";
     this.search.addEventListener("input", () => this.render(null));
-    this.search.addEventListener("keydown", (event) => this.onKey(event));
     this.count = document.createElement("p");
     this.count.className = "browser-count";
     this.count.setAttribute("aria-live", "polite");
@@ -105,13 +121,10 @@ export class PresetBrowser {
     this.list.className = "browser-list";
     this.list.setAttribute("role", "listbox");
     this.list.setAttribute("aria-label", t.t("browser.title"));
-    this.list.addEventListener("keydown", (event) => {
-      if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) this.search.focus();
-    });
     panel.append(header, this.search, this.count, this.list);
     this.element = panel;
     this.render(options.activeId());
-    queueMicrotask(() => this.search.focus());
+    queueMicrotask(() => (coarsePointer() ? panel : this.search).focus());
   }
 
   get query(): string {
@@ -127,6 +140,13 @@ export class PresetBrowser {
   }
 
   private onKey(event: KeyboardEvent): void {
+    const inSearch = event.target === this.search;
+    if (event.target instanceof HTMLButtonElement && (event.key === "Enter" || event.key === " ")) return;
+    if (!inSearch && event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      this.search.focus();
+      return;
+    }
+    if (inSearch && this.search.value && (event.key === "Home" || event.key === "End")) return;
     if (event.key === "Enter") {
       event.preventDefault();
       const id = this.highlighted;
@@ -210,7 +230,7 @@ export class PresetBrowser {
         return item;
       }),
     );
-    this.count.textContent = this.shown.length ? t.t("browser.count", this.shown.length) : t.t("browser.empty");
+    this.count.textContent = this.shown.length ? t.plural("browser.count", this.shown.length) : t.t("browser.empty");
     const kept = keep === null ? -1 : this.shown.findIndex((e) => e.id === keep);
     this.highlight(kept >= 0 ? kept : this.shown.length ? 0 : -1);
   }

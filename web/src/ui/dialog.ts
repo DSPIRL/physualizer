@@ -32,6 +32,10 @@ export function focusableIn(root: HTMLElement): HTMLElement[] {
   );
 }
 
+export function coarsePointer(): boolean {
+  return typeof window !== "undefined" && (window.matchMedia?.("(pointer: coarse)").matches ?? false);
+}
+
 export function modalOpen(root: HTMLElement): boolean {
   return (stacks.get(root)?.length ?? 0) > 0;
 }

@@ -383,7 +383,8 @@
       "empty": "No presets match.",
       "favourite": "Favourite",
       "current": "Showing now",
-      "count": "{0} presets"
+      "count_one": "{0} preset",
+      "count_other": "{0} presets"
     }
   }
 }

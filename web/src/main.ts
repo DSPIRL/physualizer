@@ -24,7 +24,7 @@ import { physualizerFeedUrl } from "./feed/url";
 import { adoptServerFlags, parseFlagParam, resolveFlags, storedServerFlags } from "./flags";
 import { createTranslator } from "./i18n";
 import { importPanel, LegacyAudio, legacyFactory } from "./legacy";
-import { DEFAULT_PALETTE, type PaletteColours, type ParamValues, type StreamState } from "./preset/bindings";
+import { DEFAULT_PALETTE, type PaletteColours, type StreamState } from "./preset/bindings";
 import { BUNDLED, DEFAULT_PRESET_ID } from "./preset/bundled";
 import { ENGINE_CAPABILITIES } from "./preset/format";
 import type { TrackText } from "./preset/simulation";
@@ -37,7 +37,7 @@ import { Stage } from "./preset/stage";
 import { displayId, PresetApi } from "./presets/api";
 import { PresetBrowser } from "./ui/browser";
 import { CustomizerPanel } from "./ui/customizer";
-import { bundledShaderSet, usesOnlyBundledShaders } from "./ui/customizerModel";
+import { bundledShaderSet, ParamSession, usesOnlyBundledShaders } from "./ui/customizerModel";
 import { type DialogHandle, modalOpen, openDialog } from "./ui/dialog";
 import { Activity, controlsVisible, helpPanel, Hud } from "./ui/hud";
 import { type Action, actionForKey, attachSwipe, isStageTarget, isTypingTarget } from "./ui/input";
@@ -156,7 +156,8 @@ async function main(): Promise<void> {
     return;
   }
 
-  const library = new PresetLibrary(BUNDLED.entries);
+  let refreshBrowser = (): void => undefined;
+  const library = new PresetLibrary(BUNDLED.entries, () => refreshBrowser());
   const fallback = library.find(DEFAULT_PRESET_ID) ?? BUNDLED.entries[0];
   if (!fallback) {
     fatal({ id: "no_presets" }, `bundled presets failed: ${BUNDLED.problems.join(" | ")}`, gl);
@@ -227,12 +228,13 @@ async function main(): Promise<void> {
   const eligible = () => eligibleEntries(library.entries, safe).filter((e) => legacyAudio !== null || !e.preset.milkdrop);
   const ids = () => eligible().map((e) => e.id);
   const allowed = (entry: PresetEntry | undefined): boolean => !!entry && (!safe || safeEligible(entry));
-  const sessionParams = new Map<string, ParamValues>();
+  const sessionParams = new ParamSession();
   const select = (id: string | null, crossfade = true) => {
     const entry = library.find(id);
     if (!entry || !allowed(entry) || !stage.activate(entry, sessionParams.get(entry.id), crossfade)) return;
     policy.switched();
     remember(entry.id);
+    refreshBrowser();
   };
   const leaveRemoved = (rotation: readonly string[]) => {
     const active = stage.activeEntry;
@@ -256,6 +258,7 @@ async function main(): Promise<void> {
     if (value === safe) return;
     safe = value;
     stage.setFlashLimit(safe);
+    refreshBrowser();
     if (safe && !allowed(stage.activeEntry ?? undefined)) {
       const next = allowed(fallback) ? fallback.id : (ids()[0] ?? null);
       if (next) select(next);
@@ -455,6 +458,7 @@ async function main(): Promise<void> {
             if (!store) return;
             if (change === "deleted") {
               const rotation = ids();
+              sessionParams.forget(id);
               library.remove(id);
               leaveRemoved(rotation);
             } else void library.refresh(store, id).catch((error: unknown) => console.warn(`Could not load preset ${id}`, error));
@@ -533,10 +537,7 @@ async function main(): Promise<void> {
     const current = panel;
     if (!current) return;
     panel = null;
-    if (current.customizer) {
-      if (current.customizer.changed) sessionParams.set(current.customizer.entryId, current.customizer.values);
-      else sessionParams.delete(current.customizer.entryId);
-    }
+    if (current.customizer) sessionParams.keep(current.customizer.entryId, current.customizer.values, current.customizer.changed);
     activity.wake(performance.now());
     current.dialog.close();
   };
@@ -615,7 +616,8 @@ async function main(): Promise<void> {
         const saved = await store.save(preset as unknown as Readonly<Record<string, unknown>>);
         await library.refresh(store, saved.id);
         board.notice({ id: "preset_saved", args: [saved.meta.name] }, performance.now(), 4_000);
-        if (panel?.customizer === customizer) closePanel();
+        if (panel?.customizer !== customizer) return;
+        closePanel();
         select(saved.id);
       },
       onClose: () => {
@@ -640,6 +642,7 @@ async function main(): Promise<void> {
     });
     showPanel(browser.element, "browser", { browser });
   };
+  refreshBrowser = () => panel?.browser?.refresh();
   const openStudio = () => {
     const params = new URLSearchParams();
     const id = stage.activeEntry?.id;
@@ -782,6 +785,9 @@ async function main(): Promise<void> {
   });
   canvas.addEventListener("webglcontextrestored", () => {
     stage.contextRestored(gl);
+    const restored = stage.activeEntry;
+    const restoredParams = restored ? sessionParams.current(restored.id, panel?.customizer) : undefined;
+    if (restoredParams) stage.setParams(restoredParams);
     stage.setScale(resolution.scale);
     resize();
     lost = false;

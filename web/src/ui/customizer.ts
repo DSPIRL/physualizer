@@ -3,6 +3,7 @@ import type { ParamValues } from "../preset/bindings";
 import type { Preset, Rgb } from "../preset/format";
 import type { PresetEntry } from "../preset/runtime";
 import { copyName, type ParamControl, ParamModel, rgbToHex, savedCopy } from "./customizerModel";
+import { coarsePointer } from "./dialog";
 import { icon } from "./icons";
 
 export interface CustomizerOptions {
@@ -18,6 +19,7 @@ export interface CustomizerOptions {
 interface Row {
   readonly element: HTMLElement;
   readonly show: (value: ParamValues[string]) => void;
+  readonly input: HTMLElement;
   readonly reset: HTMLButtonElement;
   readonly changed: HTMLElement;
 }
@@ -32,6 +34,7 @@ export class CustomizerPanel {
   private readonly rows = new Map<string, Row>();
   private readonly message: HTMLElement;
   private readonly resetAll: HTMLButtonElement;
+  private readonly done: HTMLButtonElement;
 
   constructor(private readonly options: CustomizerOptions) {
     const { t, entry } = options;
@@ -108,13 +111,13 @@ export class CustomizerPanel {
     footer.className = "drawer-footer";
     this.resetAll = this.button(t.t("customizer.reset"), () => this.reset());
     const cancel = this.button(t.t("customizer.cancel"), () => this.cancel());
-    const done = this.button(t.t("customizer.done"), () => options.onClose());
-    done.classList.add("primary");
-    footer.append(this.resetAll, cancel, done);
+    this.done = this.button(t.t("customizer.done"), () => options.onClose());
+    this.done.classList.add("primary");
+    footer.append(this.resetAll, cancel, this.done);
     panel.append(header, body, footer);
     this.element = panel;
     this.mark();
-    queueMicrotask(() => (panel.querySelector("input, select") as HTMLElement | null)?.focus());
+    queueMicrotask(() => (coarsePointer() ? panel : (panel.querySelector("input, select") as HTMLElement | null))?.focus());
   }
 
   get values(): ParamValues {
@@ -148,10 +151,13 @@ export class CustomizerPanel {
       if (!row) continue;
       const modified = this.model.modified(control.id);
       row.element.classList.toggle("modified", modified);
+      if (!modified && document.activeElement === row.reset) row.input.focus();
       row.reset.hidden = !modified;
       row.changed.hidden = !modified;
     }
+    const stranded = document.activeElement === this.resetAll;
     this.resetAll.disabled = !this.model.changed;
+    if (stranded && this.resetAll.disabled) (this.rows.values().next().value?.input ?? this.done).focus();
   }
 
   private reset(): void {
@@ -264,7 +270,7 @@ export class CustomizerPanel {
     row.append(label, input);
     if (output) row.append(output);
     row.append(reset);
-    this.rows.set(control.id, { element: row, show, reset, changed });
+    this.rows.set(control.id, { element: row, show, input, reset, changed });
     return row;
   }
 }

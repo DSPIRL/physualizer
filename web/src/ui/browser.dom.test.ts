@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createTranslator } from "../i18n";
 import type { PresetEntry } from "../preset/runtime";
-import { filterPresets, matchesQuery, PresetBrowser, stepIndex } from "./browser";
+import { filterPresets, matchesQuery, PresetBrowser, queryWords, stepIndex } from "./browser";
 import { Hud } from "./hud";
 import { actionForKey, SHORTCUTS } from "./input";
 
@@ -51,9 +51,9 @@ afterEach(() => {
 
 describe("preset search", () => {
   it("matches every word against name, description, author and tags, ignoring case and accents", () => {
-    expect(matchesQuery(entries[0] as PresetEntry, "RING bass")).toBe(true);
-    expect(matchesQuery(entries[0] as PresetEntry, "ring clouds")).toBe(false);
-    expect(matchesQuery(entries[2] as PresetEntry, "zoe")).toBe(true);
+    expect(matchesQuery(entries[0] as PresetEntry, queryWords("RING bass"))).toBe(true);
+    expect(matchesQuery(entries[0] as PresetEntry, queryWords("ring clouds"))).toBe(false);
+    expect(matchesQuery(entries[2] as PresetEntry, queryWords("zoe"))).toBe(true);
     expect(filterPresets(entries, "  ").map((e) => e.id)).toEqual(["orbit", "plasma", "fire"]);
     expect(filterPresets(entries, "colour").map((e) => e.id)).toEqual(["plasma"]);
   });

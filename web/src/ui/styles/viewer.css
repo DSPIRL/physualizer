@@ -20,6 +20,7 @@ canvas {
 
 #status {
   position: fixed;
+  z-index: 16;
   left: 0;
   right: 0;
   bottom: var(--sp-6);
@@ -51,6 +52,11 @@ canvas {
 
 body.controls-visible #status {
   bottom: 5.5rem;
+}
+
+body:has(#overlay.modal) #status {
+  top: calc(var(--sp-3) + env(safe-area-inset-top));
+  bottom: auto;
 }
 
 body.embed #status {
@@ -592,6 +598,12 @@ body.controls-visible .controls {
 @media (min-width: 761px) {
   .customizer-panel {
     width: min(24rem, calc(100vw - 2 * var(--sp-3)));
+  }
+}
+
+@media (max-width: 760px) {
+  .customizer-panel {
+    max-height: 52vh;
   }
 }
 

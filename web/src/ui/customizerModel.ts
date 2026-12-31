@@ -40,11 +40,12 @@ export function defaultValues(controls: readonly ParamControl[]): Record<string,
   return Object.fromEntries(controls.map((c) => [c.id, c.default]));
 }
 
-export function sanitizeValue(control: ParamControl, value: unknown): ParamValue {
+export function sanitizeValue(control: ParamControl, value: unknown, snap = true): ParamValue {
   switch (control.type) {
     case "number": {
       const n = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
       if (!Number.isFinite(n)) return control.default;
+      if (!snap) return clamp(n, control.min, control.max);
       const stepped = control.min + Math.round((clamp(n, control.min, control.max) - control.min) / control.step) * control.step;
       return Number(clamp(stepped, control.min, control.max).toPrecision(12));
     }
@@ -114,7 +115,7 @@ export class ParamModel {
   }
 
   load(values: ParamValues): void {
-    this.current = Object.fromEntries(this.controls.map((c) => [c.id, c.id in values ? sanitizeValue(c, values[c.id]) : c.default]));
+    this.current = Object.fromEntries(this.controls.map((c) => [c.id, c.id in values ? sanitizeValue(c, values[c.id], false) : c.default]));
   }
 
   resetOne(id: string): ParamValue | null {
@@ -126,6 +127,36 @@ export class ParamModel {
 
   reset(): void {
     this.current = defaultValues(this.controls);
+  }
+}
+
+export interface OpenDrawer {
+  readonly entryId: string;
+  readonly values: ParamValues;
+}
+
+export class ParamSession {
+  private readonly saved = new Map<string, ParamValues>();
+
+  get(id: string): ParamValues | undefined {
+    return this.saved.get(id);
+  }
+
+  has(id: string): boolean {
+    return this.saved.has(id);
+  }
+
+  keep(id: string, values: ParamValues, changed: boolean): void {
+    if (changed) this.saved.set(id, values);
+    else this.saved.delete(id);
+  }
+
+  forget(id: string): void {
+    this.saved.delete(id);
+  }
+
+  current(id: string, drawer: OpenDrawer | null | undefined): ParamValues | undefined {
+    return drawer && drawer.entryId === id ? drawer.values : this.saved.get(id);
   }
 }
 
