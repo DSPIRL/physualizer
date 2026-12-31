@@ -1,0 +1,245 @@
+{
+  "schema": 1,
+  "createdAt": "2026-12-31T15:18:33.452Z",
+  "runtime": "v24.22.1",
+  "host": {
+    "platform": "darwin",
+    "release": "25.6.0",
+    "arch": "arm64",
+    "cpu": "Apple M2 Max"
+  },
+  "settings": {
+    "frames": 3000,
+    "warmup": 300,
+    "seed": 42,
+    "dtSec": 0.016666666666666666,
+    "audio": "fixed synthetic stereo",
+    "mode": "bounded closure interpreter"
+  },
+  "rows": [
+    {
+      "name": "preset/Bass Ring",
+      "detail": "PresetState.frame: inputs, frame/each expressions, physics, particles, scene packing; no GL",
+      "samples": 3000,
+      "medianMs": 0.4345829999999751,
+      "p95Ms": 0.5064589999999498,
+      "checksum": 137.29015010595322
+    },
+    {
+      "name": "expressions/Bass Ring",
+      "detail": "writeInputs + runFrame + every runEach at declared maximum count with fixed columns; includes packing",
+      "samples": 3000,
+      "medianMs": 0.41937499999994543,
+      "p95Ms": 0.4810000000002219,
+      "checksum": 1
+    },
+    {
+      "name": "preset/Cascading Decay Swing",
+      "detail": "PresetState.frame: inputs, frame/each expressions, physics, particles, scene packing; no GL",
+      "samples": 3000,
+      "medianMs": 0.007499999999708962,
+      "p95Ms": 0.011167000000114058,
+      "checksum": 0
+    },
+    {
+      "name": "expressions/Cascading Decay Swing",
+      "detail": "writeInputs + runFrame + every runEach at declared maximum count with fixed columns; includes packing",
+      "samples": 3000,
+      "medianMs": 0.006458000000293396,
+      "p95Ms": 0.007291999999779364,
+      "checksum": 1
+    },
+    {
+      "name": "preset/Fireflies",
+      "detail": "PresetState.frame: inputs, frame/each expressions, physics, particles, scene packing; no GL",
+      "samples": 3000,
+      "medianMs": 0.30581249999977445,
+      "p95Ms": 0.4217500000004293,
+      "checksum": 159.8092753738165
+    },
+    {
+      "name": "expressions/Fireflies",
+      "detail": "writeInputs + runFrame + every runEach at declared maximum count with fixed columns; includes packing",
+      "samples": 3000,
+      "medianMs": 0.2905000000000655,
+      "p95Ms": 0.3381250000002183,
+      "checksum": 1.01
+    },
+    {
+      "name": "preset/Kaleido Bars",
+      "detail": "PresetState.frame: inputs, frame/each expressions, physics, particles, scene packing; no GL",
+      "samples": 3000,
+      "medianMs": 0.01629199999933917,
+      "p95Ms": 0.020166999999673862,
+      "checksum": 152.03937499970198
+    },
+    {
+      "name": "expressions/Kaleido Bars",
+      "detail": "writeInputs + runFrame + every runEach at declared maximum count with fixed columns; includes packing",
+      "samples": 3000,
+      "medianMs": 0.003250000000662112,
+      "p95Ms": 0.003749999999854481,
+      "checksum": 1
+    },
+    {
+      "name": "preset/Orbit",
+      "detail": "PresetState.frame: inputs, frame/each expressions, physics, particles, scene packing; no GL",
+      "samples": 3000,
+      "medianMs": 0.04037499999958527,
+      "p95Ms": 0.04724999999962165,
+      "checksum": 320.66929587721825
+    },
+    {
+      "name": "expressions/Orbit",
+      "detail": "writeInputs + runFrame + every runEach at declared maximum count with fixed columns; includes packing",
+      "samples": 3000,
+      "medianMs": 0.012999999999919964,
+      "p95Ms": 0.015583000000333413,
+      "checksum": 1.0493406823032274
+    },
+    {
+      "name": "preset/Plasma Drift",
+      "detail": "PresetState.frame: inputs, frame/each expressions, physics, particles, scene packing; no GL",
+      "samples": 3000,
+      "medianMs": 0.016375000000152795,
+      "p95Ms": 0.04645800000071176,
+      "checksum": 253.20000004768372
+    },
+    {
+      "name": "expressions/Plasma Drift",
+      "detail": "writeInputs + runFrame + every runEach at declared maximum count with fixed columns; includes packing",
+      "samples": 3000,
+      "medianMs": 0.003416000000470376,
+      "p95Ms": 0.004332999999860476,
+      "checksum": 1
+    },
+    {
+      "name": "preset/Pulse Grid",
+      "detail": "PresetState.frame: inputs, frame/each expressions, physics, particles, scene packing; no GL",
+      "samples": 3000,
+      "medianMs": 0.3077080000002752,
+      "p95Ms": 0.36049999999977445,
+      "checksum": 142.5
+    },
+    {
+      "name": "expressions/Pulse Grid",
+      "detail": "writeInputs + runFrame + every runEach at declared maximum count with fixed columns; includes packing",
+      "samples": 3000,
+      "medianMs": 0.2936249999993379,
+      "p95Ms": 0.339708000000428,
+      "checksum": 1
+    },
+    {
+      "name": "preset/Tube Guy",
+      "detail": "PresetState.frame: inputs, frame/each expressions, physics, particles, scene packing; no GL",
+      "samples": 3000,
+      "medianMs": 0.5922080000000278,
+      "p95Ms": 0.6800829999992857,
+      "checksum": 70
+    },
+    {
+      "name": "expressions/Tube Guy",
+      "detail": "writeInputs + runFrame + every runEach at declared maximum count with fixed columns; includes packing",
+      "samples": 3000,
+      "medianMs": 0.4687080000003334,
+      "p95Ms": 0.5329580000015994,
+      "checksum": 1
+    },
+    {
+      "name": "preset/Waterfall",
+      "detail": "PresetState.frame: inputs, frame/each expressions, physics, particles, scene packing; no GL",
+      "samples": 3000,
+      "medianMs": 0.0043750000004365575,
+      "p95Ms": 0.005957999999736785,
+      "checksum": 0
+    },
+    {
+      "name": "expressions/Waterfall",
+      "detail": "writeInputs + runFrame + every runEach at declared maximum count with fixed columns; includes packing",
+      "samples": 3000,
+      "medianMs": 0.003208000000086031,
+      "p95Ms": 0.0042090000006282935,
+      "checksum": 1
+    },
+    {
+      "name": "preset/Tube Guy (troupe=3)",
+      "detail": "PresetState.frame: inputs, frame/each expressions, physics, particles, scene packing; no GL",
+      "samples": 3000,
+      "medianMs": 0.7863959999995132,
+      "p95Ms": 0.9097080000010465,
+      "checksum": 209.05000001192093
+    },
+    {
+      "name": "physics/Tube Guy",
+      "detail": "87 points, 348 active collision pairs, 8 iterations, 2 steps/frame; forces frozen after 300 live frames",
+      "samples": 3000,
+      "medianMs": 0.08575000000018917,
+      "p95Ms": 0.101291000000856,
+      "checksum": -1.2792133809297186
+    },
+    {
+      "name": "physics/Tube Guy (troupe=3)",
+      "detail": "87 points, 1044 active collision pairs, 8 iterations, 2 steps/frame; forces frozen after 300 live frames",
+      "samples": 3000,
+      "medianMs": 0.25993749999997817,
+      "p95Ms": 0.32387500000004366,
+      "checksum": -1.1565598213671717
+    },
+    {
+      "name": "preset/Particles 512",
+      "detail": "PresetState.frame: inputs, frame/each expressions, physics, particles, scene packing; no GL",
+      "samples": 3000,
+      "medianMs": 0.061959000000570086,
+      "p95Ms": 0.07845799999995506,
+      "checksum": 1021.9161772355437
+    },
+    {
+      "name": "preset/Particles 512 + expressions",
+      "detail": "PresetState.frame: inputs, frame/each expressions, physics, particles, scene packing; no GL",
+      "samples": 3000,
+      "medianMs": 0.4349584999981744,
+      "p95Ms": 0.5090830000008282,
+      "checksum": 1021.7775887995958
+    },
+    {
+      "name": "packing/512 float inputs + state + outputs",
+      "detail": "runFrame budget reset + runEach identity pass; state unpack, input validation, output pack",
+      "samples": 3000,
+      "medianMs": 0.06145800000012969,
+      "p95Ms": 0.08012499999676947,
+      "checksum": 0.5
+    },
+    {
+      "name": "packing/512 vec2 inputs + state + outputs",
+      "detail": "runFrame budget reset + runEach identity pass; state unpack, input validation, output pack",
+      "samples": 3000,
+      "medianMs": 0.10991700000158744,
+      "p95Ms": 0.14095799999995506,
+      "checksum": 0.5
+    },
+    {
+      "name": "physics/4 plain chains × 32 links",
+      "detail": "132 points, no pressure or self-collision, 8 constraint iterations, 2 fixed steps/frame",
+      "samples": 3000,
+      "medianMs": 0.21420800000123563,
+      "p95Ms": 0.2492080000010901,
+      "checksum": 3.8637630229995996
+    },
+    {
+      "name": "analysis/stereo 1024 @ 22050 Hz",
+      "detail": "one Analyzer.handle block (46.44 ms of PCM), two FFTs, features, beat tracking, output allocation; excludes worker transfer",
+      "samples": 3000,
+      "medianMs": 0.06954100000075414,
+      "p95Ms": 0.09212500000285218,
+      "checksum": 1.0000000000080775
+    },
+    {
+      "name": "legacy/audio packing",
+      "detail": "LegacyAudio.levels: resampling and three byte-array allocations; no Butterchurn rendering",
+      "samples": 3000,
+      "medianMs": 0.012582999999722233,
+      "p95Ms": 0.017250000000785803,
+      "checksum": 125
+    }
+  ]
+}

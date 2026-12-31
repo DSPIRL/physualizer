@@ -36,4 +36,9 @@ The visualizer opens from Music Assistant's menu (Physualizer page), or at `http
 mise run web:dev   # web app dev server
 mise run test      # Python and web tests
 mise run lint      # ruff, mypy, codespell, tsc
+mise run bench     # headless CPU benchmark
 ```
+
+The CPU benchmark uses 300 warmup frames and 3000 measured frames per workload. Override these with `BENCH_WARMUP` and `BENCH_FRAMES`. Save JSON with `BENCH_OUTPUT=bench/result.cpu.json mise run bench`; the path is relative to `web/`. The recorded baseline is `web/bench/baseline.cpu.json`.
+
+For renderer measurements, run `mise run web:dev`, open `http://localhost:5173/bench/`, and select **Run all presets**. Keep the tab visible, then download the JSON results. The development page renders detached canvases at 960 × 540 with fixed synthetic audio and original Butterchurn reference presets. It reports CPU and raw GPU median/p95 timings and missing GPU samples. The provider build excludes the benchmark page.

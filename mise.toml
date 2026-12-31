@@ -20,6 +20,10 @@ run = "pnpm --dir web dev"
 description = "Build the web app into the provider"
 run = "pnpm --dir web build"
 
+[tasks.bench]
+description = "Measure the preset CPU path with fixed synthetic audio"
+run = "pnpm --dir web exec vitest run --config bench/vitest.config.ts"
+
 [tasks.lint]
 description = "Lint, type check and spell check everything"
 run = [

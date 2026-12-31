@@ -4,6 +4,7 @@ import { GpuTimer } from "./gputimer";
 function fakeGl(options: { extension: boolean; disjoint?: boolean }) {
   const results = new Map<object, number>();
   const available = new Set<object>();
+  const deleted: object[] = [];
   let elapsed = 2_000_000;
   const gl = {
     QUERY_RESULT_AVAILABLE: 1,
@@ -12,6 +13,7 @@ function fakeGl(options: { extension: boolean; disjoint?: boolean }) {
     createQuery: () => ({}),
     beginQuery: () => undefined,
     endQuery: () => undefined,
+    deleteQuery: (query: object) => { deleted.push(query); },
     getParameter: () => options.disjoint ?? false,
     getQueryParameter: (query: object, pname: number) => (pname === 1 ? available.has(query) : (results.get(query) ?? 0)),
   };
@@ -27,6 +29,7 @@ function fakeGl(options: { extension: boolean; disjoint?: boolean }) {
       elapsed = ns;
     },
     created: [] as object[],
+    deleted,
     wrap(): void {
       const create = gl.createQuery;
       gl.createQuery = () => {
@@ -88,5 +91,61 @@ describe("GpuTimer", () => {
       timer.end();
     }
     expect(fake.created.length).toBe(4);
+  });
+
+  it("collects each raw sample once and polls without issuing another query", () => {
+    const fake = fakeGl({ extension: true });
+    fake.wrap();
+    const samples: number[] = [];
+    const timer = new GpuTimer(fake.gl, (ms) => samples.push(ms));
+    timer.begin();
+    timer.end();
+    expect(timer.pendingCount).toBe(1);
+    fake.finishAll(fake.created);
+    timer.poll();
+    timer.poll();
+    expect(samples).toEqual([2]);
+    expect(timer.pendingCount).toBe(0);
+    fake.setElapsed(12_000_000);
+    fake.finishAll(fake.created);
+    timer.begin();
+    timer.end();
+    expect(samples).toEqual([2, 12]);
+    expect(timer.ms).toBeCloseTo(3);
+  });
+
+  it("disposes active, pending and recycled queries", () => {
+    const fake = fakeGl({ extension: true });
+    fake.wrap();
+    const timer = new GpuTimer(fake.gl);
+    timer.begin();
+    timer.end();
+    fake.finishAll(fake.created);
+    timer.poll();
+    timer.begin();
+    timer.end();
+    timer.begin();
+    timer.dispose();
+    expect(new Set(fake.deleted)).toEqual(new Set(fake.created));
+    expect(timer.pendingCount).toBe(0);
+    expect(timer.ms).toBeNull();
+  });
+
+  it("discards unavailable queries from a disjoint interval before they can become stale samples", () => {
+    const options = { extension: true, disjoint: false };
+    const fake = fakeGl(options);
+    fake.wrap();
+    const samples: number[] = [];
+    const timer = new GpuTimer(fake.gl, (ms) => samples.push(ms));
+    timer.begin();
+    timer.end();
+    options.disjoint = true;
+    timer.poll();
+    options.disjoint = false;
+    fake.finishAll(fake.created);
+    timer.poll();
+    expect(samples).toEqual([]);
+    expect(timer.pendingCount).toBe(0);
+    expect(fake.deleted).toEqual(fake.created);
   });
 });
