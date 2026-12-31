@@ -4,7 +4,7 @@ import { LegacyAudio } from "../src/legacy/audio";
 import type { ButterchurnPreset } from "../src/legacy/preset";
 import { butterchurnSource } from "../src/legacy/vendor";
 import { BUNDLED } from "../src/preset/bundled";
-import type { PresetEntry } from "../src/preset/runtime";
+import { type PresetEntry, PresetState } from "../src/preset/runtime";
 import { PRESET_PACK, REFERENCES } from "./references";
 import { contextAt, DT, fixture, HEIGHT, SEED, stateFor, summarize, syntheticPcm, WIDTH } from "./workloads";
 
@@ -43,11 +43,13 @@ function detachedContext(size: Size): WebGL2RenderingContext {
   return gl;
 }
 
+const lowPower = new URLSearchParams(location.search).has("low_power");
+
 function nativeCase(entry: PresetEntry, size: Size): Case {
-  const state = stateFor(entry);
+  const state = lowPower ? new PresetState(stateFor(entry).prepared, { lowPower }) : stateFor(entry);
   const context = fixture(size.width / size.height);
   const gl = detachedContext(size);
-  const renderer = new Renderer(gl, state.prepared.config, { maxPixelRatio: 1 });
+  const renderer = new Renderer(gl, state.prepared.config, { maxPixelRatio: 1, lowPower });
   renderer.resize(size.width, size.height, 1);
   return {
     name: entry.preset.meta.name, engine: "physualizer", gl,
@@ -121,7 +123,7 @@ async function measure(item: Case, warmup: number, frames: number) {
       cpu: summarize(cpuSamples), cpuTotalMs, cpuMeanMs: cpuTotalMs / frames, gpu: summarize(gpuSamples),
       gpuTimerSupported: timer.supported, gpuMissingFrames: frames - gpuSamples.length,
       gpuRenderer: debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) as string : gl.getParameter(gl.RENDERER) as string,
-      floatTargets: item.engine === "physualizer" && Boolean(gl.getExtension("EXT_color_buffer_float")),
+      floatTargets: item.engine === "physualizer" && !lowPower && Boolean(gl.getExtension("EXT_color_buffer_float")),
     };
   } finally {
     document.removeEventListener("visibilitychange", onVisibility);
@@ -179,7 +181,7 @@ run.addEventListener("click", () => {
     }
     json = JSON.stringify({
       schema: 1, createdAt: new Date().toISOString(), userAgent: navigator.userAgent,
-      settings: { width: size.width, height: size.height, dpr: 1, dtSec: DT, warmup, frames, seed: SEED, mesh: [48, 36], audio: "fixed synthetic stereo", legacyWorkerTransport: false, nativeAudioAnalysis: false, cpuMean: "sum of measured frame CPU times / measured frames", references: `${PRESET_PACK.name}@${PRESET_PACK.version}` },
+      settings: { width: size.width, height: size.height, dpr: 1, lowPower, dtSec: DT, warmup, frames, seed: SEED, mesh: [48, 36], audio: "fixed synthetic stereo", legacyWorkerTransport: false, nativeAudioAnalysis: false, cpuMean: "sum of measured frame CPU times / measured frames", references: `${PRESET_PACK.name}@${PRESET_PACK.version}` },
       rows,
     }, null, 2);
     output.textContent = json;
