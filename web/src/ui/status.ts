@@ -4,11 +4,15 @@ import type { MessageArg, MessageKey, Translator } from "../i18n";
 
 export type StatusLevel = "info" | "warning" | "error";
 
+export type StatusAction = "token" | "reload" | "retry";
+
 export interface StatusEntry {
   readonly key: MessageKey;
   readonly level: StatusLevel;
   readonly fatal?: boolean;
   readonly kiosk?: "always" | "sustained";
+  readonly ambient?: boolean;
+  readonly action?: StatusAction;
 }
 
 export const SUSTAINED_MS = 30_000;
@@ -17,22 +21,23 @@ export const STATUS = {
   connecting: { key: "status.connecting", level: "info", kiosk: "sustained" },
   reconnecting: { key: "status.reconnecting", level: "warning", kiosk: "sustained" },
   unreachable: { key: "status.unreachable", level: "error" },
-  waiting: { key: "status.waiting", level: "info" },
-  no_audio: { key: "status.no_audio", level: "info" },
-  auth_failed: { key: "status.auth_failed", level: "error", kiosk: "always" },
-  incompatible: { key: "status.incompatible", level: "error", kiosk: "always" },
-  stopped: { key: "status.stopped", level: "warning" },
+  waiting: { key: "status.waiting", level: "info", ambient: true },
+  no_audio: { key: "status.no_audio", level: "info", ambient: true },
+  auth_failed: { key: "status.auth_failed", level: "error", kiosk: "always", action: "token" },
+  token_required: { key: "status.token_required", level: "warning", kiosk: "always", action: "token" },
+  incompatible: { key: "status.incompatible", level: "error", kiosk: "always", action: "reload" },
+  stopped: { key: "status.stopped", level: "warning", action: "retry" },
   no_feed: { key: "status.no_feed", level: "warning", kiosk: "always" },
   dev_feed_page: { key: "status.dev_feed_page", level: "warning", kiosk: "always" },
   framed: { key: "status.framed", level: "info" },
   frame_feed_failed: { key: "status.frame_feed_failed", level: "warning" },
-  no_webgl2: { key: "status.no_webgl2", level: "error", fatal: true, kiosk: "always" },
-  no_presets: { key: "status.no_presets", level: "error", fatal: true, kiosk: "always" },
-  default_failed: { key: "status.default_failed", level: "error", fatal: true, kiosk: "always" },
+  no_webgl2: { key: "status.no_webgl2", level: "error", fatal: true, kiosk: "always", action: "reload" },
+  no_presets: { key: "status.no_presets", level: "error", fatal: true, kiosk: "always", action: "reload" },
+  default_failed: { key: "status.default_failed", level: "error", fatal: true, kiosk: "always", action: "reload" },
   preset_failed: { key: "status.preset_failed", level: "warning" },
   preset_quarantined: { key: "status.preset_quarantined", level: "warning" },
   preset_rejected: { key: "status.preset_rejected", level: "warning" },
-  store_unavailable: { key: "status.store_unavailable", level: "warning" },
+  store_unavailable: { key: "status.store_unavailable", level: "warning", action: "retry" },
   storage_failed: { key: "status.storage_failed", level: "error" },
   context_lost: { key: "status.context_lost", level: "warning" },
   context_restored: { key: "status.context_restored", level: "info" },
@@ -93,6 +98,14 @@ interface Notice {
   readonly until: number;
 }
 
+const entry = (message: StatusMessage): StatusEntry => STATUS[message.id];
+
+export const statusAction = (message: StatusMessage): StatusAction | undefined => entry(message).action;
+
+export const isAmbient = (message: StatusMessage): boolean => !!entry(message).ambient;
+
+const byLevel = (a: StatusMessage, b: StatusMessage) => LEVEL_RANK[STATUS[b.id].level] - LEVEL_RANK[STATUS[a.id].level];
+
 const kioskKind = (message: StatusMessage | undefined): StatusEntry["kiosk"] =>
   message ? (STATUS[message.id] as StatusEntry).kiosk : undefined;
 
@@ -117,6 +130,10 @@ export class StatusBoard {
     this.notices = [...this.notices.filter((n) => n.message.id !== message.id), { message, until: nowMs + durationMs }];
   }
 
+  dismiss(id: StatusId): void {
+    this.notices = this.notices.filter((n) => n.message.id !== id);
+  }
+
   get fatal(): StatusMessage | null {
     return [...this.slots.values()].find((m) => (STATUS[m.id] as StatusEntry).fatal) ?? null;
   }
@@ -128,12 +145,16 @@ export class StatusBoard {
       if (kind === "always") shown.push(message);
       else if (kind === "sustained" && nowMs - (this.since.get(slot) ?? nowMs) >= SUSTAINED_MS) shown.push({ id: "unreachable" });
     }
-    return shown.sort((a, b) => LEVEL_RANK[STATUS[b.id].level] - LEVEL_RANK[STATUS[a.id].level])[0] ?? null;
+    return shown.sort(byLevel)[0] ?? null;
+  }
+
+  ambient(): StatusMessage | null {
+    return [...this.slots.values()].find(isAmbient) ?? null;
   }
 
   current(nowMs: number): StatusMessage | null {
     this.notices = this.notices.filter((n) => n.until > nowMs);
-    const persistent = [...this.slots.values()].sort((a, b) => LEVEL_RANK[STATUS[b.id].level] - LEVEL_RANK[STATUS[a.id].level]);
+    const persistent = [...this.slots.values()].filter((m) => !isAmbient(m)).sort(byLevel);
     const top = persistent[0];
     const notice = this.notices.at(-1)?.message;
     if (top && (!notice || LEVEL_RANK[STATUS[top.id].level] > LEVEL_RANK[STATUS[notice.id].level])) return top;

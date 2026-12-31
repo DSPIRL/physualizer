@@ -43,8 +43,9 @@ import { Activity, controlsVisible, helpPanel, Hud } from "./ui/hud";
 import { type Action, actionForKey, attachSwipe, isStageTarget, isTypingTarget } from "./ui/input";
 import { choosePlayer, playerHint, storePlayerHint } from "./ui/player";
 import { eligibleEntries, initialSafeMode, safeEligible, storedSafeMode, storeSafeMode } from "./ui/safety";
-import { feedStatus, STATUS, type StatusMessage, StatusBoard, statusText } from "./ui/status";
+import { detailText, feedStatus, STATUS, type StatusAction, type StatusMessage, StatusBoard, statusAction, statusText } from "./ui/status";
 import { BeatHistory, clampOffset, TapPanel } from "./ui/tapsync";
+import { icon } from "./ui/icons";
 import { askForToken, forgetToken, rememberedToken } from "./ui/token";
 import { viewerContext, withIngress } from "./viewer";
 
@@ -77,7 +78,8 @@ async function main(): Promise<void> {
   const overlay = document.querySelector<HTMLElement>("#overlay");
   const controls = document.querySelector<HTMLElement>("#controls");
   const fallbackPage = document.querySelector<HTMLElement>("#fallback");
-  if (!canvas || !status || !hud || !overlay || !controls || !fallbackPage) return;
+  const ambient = document.querySelector<HTMLElement>("#ambient");
+  if (!canvas || !status || !hud || !overlay || !controls || !fallbackPage || !ambient) return;
 
   const located = viewerContext(location);
   const storage = safeLocalStorage();
@@ -128,15 +130,40 @@ async function main(): Promise<void> {
 
   const board = new StatusBoard();
   let shownStatus = "";
+  let shownAmbient = "";
+  let runStatusAction = (_action: StatusAction, _message: StatusMessage): void => undefined;
   const showStatus = (nowMs = performance.now()) => {
+    const idle = embed || kiosk ? null : board.ambient();
+    const idleText = idle ? (idle.detail ? detailText(t, idle.detail) : statusText(t, idle)) : "";
+    if (idleText !== shownAmbient) {
+      shownAmbient = idleText;
+      const label = document.createElement("span");
+      label.textContent = idleText;
+      ambient.replaceChildren(icon("music"), label);
+      ambient.hidden = !idleText;
+    }
     const message = embed ? board.fatal : kiosk ? board.kiosk(nowMs) : board.current(nowMs);
     const text = message ? statusText(t, message) : "";
     const level = message ? STATUS[message.id].level : "info";
-    if (text + level === shownStatus) return;
-    shownStatus = text + level;
-    status.textContent = text;
+    const action = message && chrome ? statusAction(message) : undefined;
+    const key = `${text}|${level}|${action ?? ""}`;
+    if (key === shownStatus) return;
+    shownStatus = key;
     status.dataset["level"] = level;
     status.hidden = !text;
+    status.replaceChildren();
+    if (!message) return;
+    const label = document.createElement("span");
+    label.className = "status-text";
+    label.textContent = text;
+    status.append(icon(level === "info" ? "info" : "alert", { className: "status-icon" }), label);
+    if (!action) return;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "status-action";
+    button.textContent = t.t(`status.action_${action}`);
+    button.addEventListener("click", () => runStatusAction(action, message));
+    status.append(button);
   };
   const fatal = (message: StatusMessage, report: string, glContext: WebGL2RenderingContext | null) => {
     board.set("app", message);
@@ -151,6 +178,14 @@ async function main(): Promise<void> {
     const [heading, hint] = [fallbackPage.querySelector("h1"), fallbackPage.querySelector("p")];
     if (heading) heading.textContent = t.t("status.no_webgl2");
     if (hint) hint.textContent = t.t("status.no_webgl2_hint");
+    if (!embed) {
+      const reload = document.createElement("button");
+      reload.type = "button";
+      reload.className = "fallback-reload";
+      reload.textContent = t.t("status.action_reload");
+      reload.addEventListener("click", () => location.reload());
+      fallbackPage.append(reload);
+    }
     fallbackPage.hidden = false;
     reportFailure("WebGL2 is not available", null);
     return;
@@ -361,15 +396,18 @@ async function main(): Promise<void> {
       void startFeed(t.t("token.refused"));
     }
   };
-  const switchPlayer = (next: string | null) => {
-    requested = choosePlayer(context.player, next);
-    storePlayerHint(storage, context.player ? null : next);
+  const restartFeed = () => {
     const previous = feed;
     feed = null;
     previous?.stop();
     player = null;
     resetStream();
     void startFeed();
+  };
+  const switchPlayer = (next: string | null) => {
+    requested = choosePlayer(context.player, next);
+    storePlayerHint(storage, context.player ? null : next);
+    restartFeed();
   };
   const connectStore = async (api: PresetApi) => {
     try {
@@ -404,9 +442,20 @@ async function main(): Promise<void> {
     const [firstProblem] = library.problems.values();
     if (firstProblem) board.notice({ id: "preset_rejected", detail: firstProblem }, performance.now());
   };
+  let askingToken = false;
   const startFeed = async (error?: string) => {
     const needsToken = source === "milkdrop" || context.mode === "route";
-    if (needsToken && !token) token = (!error && rememberedToken(storage)) || (await askForToken(overlay, storage, t, error));
+    if (needsToken && !token) {
+      if (askingToken) return;
+      askingToken = true;
+      token = (!error && rememberedToken(storage)) || (await askForToken(overlay, storage, t, error, true));
+      askingToken = false;
+      if (!token) {
+        if (!error) board.set("feed", { id: "token_required" });
+        showStatus();
+        return;
+      }
+    }
     if (feed) return;
     if (source === "physualizer") {
       let synced = false;
@@ -490,6 +539,15 @@ async function main(): Promise<void> {
     });
     feed = client;
     client.start();
+  };
+  runStatusAction = (action, message) => {
+    if (action === "reload") location.reload();
+    else if (action === "token") void startFeed(message.id === "auth_failed" ? t.t("token.refused") : undefined);
+    else if (message.id === "store_unavailable") {
+      board.dismiss(message.id);
+      showStatus();
+      if (store) void connectStore(store);
+    } else restartFeed();
   };
   if (source === "physualizer" || (source === "milkdrop" && context.mode === "route")) void startFeed();
 

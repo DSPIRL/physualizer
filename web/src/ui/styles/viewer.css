@@ -50,6 +50,64 @@ canvas {
   border-color: rgb(248 113 113 / 0.36);
 }
 
+#status:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  text-align: start;
+}
+
+#status .status-icon {
+  flex: none;
+  width: 1.1em;
+  height: 1.1em;
+}
+
+#status .status-action {
+  flex: none;
+  margin-inline-start: var(--sp-2);
+  padding: var(--sp-1) var(--sp-3);
+  border-radius: var(--r-pill);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  pointer-events: auto;
+}
+
+#ambient {
+  position: fixed;
+  z-index: 9;
+  top: calc(var(--sp-3) + env(safe-area-inset-top));
+  left: 0;
+  right: 0;
+  margin: 0 auto;
+  width: fit-content;
+  max-width: min(32rem, 80vw);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-3);
+  border-radius: var(--r-pill);
+  background: rgb(0 0 0 / 0.35);
+  color: var(--ink-secondary);
+  font-size: var(--text-xs);
+  white-space: pre-line;
+  opacity: 0.8;
+  pointer-events: none;
+}
+
+#ambient[hidden],
+body.embed #ambient,
+body.kiosk #ambient,
+body:has(#overlay.modal) #ambient {
+  display: none;
+}
+
+#ambient .icon {
+  flex: none;
+  width: 1em;
+  height: 1em;
+}
+
 body.controls-visible #status {
   bottom: 5.5rem;
 }
@@ -837,6 +895,15 @@ body.controls-visible .controls {
   margin: 0 auto;
   max-width: 32rem;
   color: var(--ink-secondary);
+}
+
+#fallback .fallback-reload {
+  justify-self: center;
+  padding: 0.6rem var(--sp-5);
+  border-color: transparent;
+  background: var(--accent-fill);
+  color: #fff;
+  font-weight: 600;
 }
 
 body.embed #fallback {

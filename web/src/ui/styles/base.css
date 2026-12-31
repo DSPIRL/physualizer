@@ -372,8 +372,34 @@ kbd {
   background: var(--err-soft);
 }
 
-.token-form input[type="password"] {
+.token-field {
+  display: flex;
+  gap: var(--sp-2);
+}
+
+.token-field input {
+  flex: 1;
+  min-width: 0;
   padding: 0.55rem 0.7rem;
+}
+
+.token-form .token-reveal {
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 0 var(--sp-3);
+  background: var(--surface-1);
+  color: var(--ink-secondary);
+  border-color: var(--border-default);
+  font-weight: 400;
+}
+
+.token-form .token-reveal[aria-pressed="true"] {
+  color: var(--ink-primary);
+}
+
+.token-form .token-reveal:hover:not(:disabled) {
+  background: var(--surface-3);
 }
 
 .token-form button {

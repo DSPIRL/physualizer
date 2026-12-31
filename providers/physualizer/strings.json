@@ -184,6 +184,7 @@
       "unreachable": "Cannot reach Music Assistant. Still trying to connect…",
       "waiting": "Waiting for playback",
       "auth_failed": "Music Assistant refused the token",
+      "token_required": "Music Assistant needs a token before this display can connect",
       "incompatible": "This display and the Physualizer plugin do not speak the same protocol",
       "stopped": "Disconnected",
       "no_feed": "No audio feed is enabled.",
@@ -203,7 +204,10 @@
       "context_restored": "Graphics restored; started a bundled preset.",
       "no_audio": "This source is not decoded by Music Assistant, so there is no audio to show.",
       "no_preset_in_safe_mode": "No preset is available in Safe Mode.",
-      "preset_saved": "Saved “{0}”"
+      "preset_saved": "Saved “{0}”",
+      "action_token": "Enter token",
+      "action_reload": "Reload",
+      "action_retry": "Retry"
     },
     "detail": {
       "idle": "Nothing is playing",
@@ -218,9 +222,12 @@
     },
     "token": {
       "heading": "Connect to Music Assistant",
-      "hint": "Paste a Music Assistant long-lived token (Profile → Tokens).",
+      "intro": "Physualizer turns the music playing in Music Assistant into live visuals.",
+      "hint": "Create a long-lived token on your Music Assistant profile page, then paste it here.",
       "placeholder": "Token",
       "label": "Music Assistant token",
+      "show": "Show token",
+      "hide": "Hide token",
       "remember": "Remember on this device",
       "connect": "Connect",
       "refused": "That token was refused. Check it and try again."

@@ -6,7 +6,7 @@ import { Activity, helpRows } from "./hud";
 import { actionForKey, SHORTCUTS, swipeAction } from "./input";
 import { choosePlayer } from "./player";
 import { eligibleEntries, initialSafeMode, safeEligible } from "./safety";
-import { feedStatus, STATUS, StatusBoard, statusText, SUSTAINED_MS } from "./status";
+import { feedStatus, STATUS, StatusBoard, statusAction, statusText, SUSTAINED_MS } from "./status";
 import { BeatHistory, clampOffset, tapOffset } from "./tapsync";
 
 const t = createTranslator({ url: "en", storage: null, languages: [] });
@@ -39,11 +39,11 @@ describe("status table", () => {
 
   it("shows errors over notices and notices over information", () => {
     const board = new StatusBoard();
-    board.set("feed", { id: "waiting" });
-    expect(board.current(0)?.id).toBe("waiting");
+    board.set("feed", { id: "connecting" });
+    expect(board.current(0)?.id).toBe("connecting");
     board.notice({ id: "preset_failed", args: ["x"] }, 0, 1000);
     expect(board.current(500)?.id).toBe("preset_failed");
-    expect(board.current(1500)?.id).toBe("waiting");
+    expect(board.current(1500)?.id).toBe("connecting");
     board.set("feed", { id: "auth_failed" });
     board.notice({ id: "preset_failed", args: ["x"] }, 2000, 1000);
     expect(board.current(2100)?.id).toBe("auth_failed");
@@ -51,6 +51,24 @@ describe("status table", () => {
     expect(board.current(5000)).toBeNull();
     board.set("app", { id: "no_presets" });
     expect(board.fatal?.id).toBe("no_presets");
+  });
+});
+
+describe("ambient status", () => {
+  it("keeps playback states out of toasts and names the toast action", () => {
+    const board = new StatusBoard();
+    board.set("feed", { id: "waiting", detail: "Paused" });
+    expect(board.current(0)).toBeNull();
+    expect(board.ambient()).toEqual({ id: "waiting", detail: "Paused" });
+    board.set("feed", { id: "no_audio" });
+    expect(board.ambient()?.id).toBe("no_audio");
+    board.set("feed", { id: "auth_failed" });
+    expect(board.ambient()).toBeNull();
+    expect(statusAction({ id: "auth_failed" })).toBe("token");
+    expect(statusAction({ id: "incompatible" })).toBe("reload");
+    expect(statusAction({ id: "default_failed" })).toBe("reload");
+    expect(statusAction({ id: "stopped" })).toBe("retry");
+    expect(statusAction({ id: "preset_saved", args: ["x"] })).toBeUndefined();
   });
 });
 
