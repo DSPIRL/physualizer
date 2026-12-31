@@ -8,7 +8,7 @@ import { LegacyRenderer } from "../legacy/renderer";
 import { DEFAULT_PALETTE } from "./bindings";
 import { BUNDLED } from "./bundled";
 import { FORMAT_MINOR, validatePreset } from "./format";
-import type { FrameContext, PresetEntry } from "./runtime";
+import { type FrameContext, type PresetEntry, PresetState } from "./runtime";
 import { Stage } from "./stage";
 
 function fakeGl(canvas = { width: 0, height: 0 }): WebGL2RenderingContext {
@@ -89,6 +89,29 @@ describe("Stage crossfade", () => {
     expect(result.incomingDraws).toBe(result.frames);
     expect(result.blends).toHaveLength(result.frames);
     expect(result.blends.every((mix, i) => i === 0 || mix > (result.blends[i - 1] ?? 0))).toBe(true);
+  });
+
+  it("drops the snapshot when the context is lost or the incoming preset fails", () => {
+    vi.spyOn(Renderer.prototype, "render").mockImplementation(() => {});
+    vi.spyOn(Compositor.prototype, "blend").mockImplementation(() => {});
+    const snapshot = (stage: Stage) => (stage as unknown as { snapshot: unknown }).snapshot;
+    const fading = () => {
+      const stage = new Stage(fakeGl(), { fallback: named("Waterfall"), importedShaders: false, onProblem: () => {}, lowPower: true });
+      stage.resize(320, 180, 1);
+      stage.activate(named("Waterfall"), undefined, false);
+      stage.activate(named("Kaleido Bars"));
+      stage.render(context(0));
+      expect(snapshot(stage)).not.toBeNull();
+      return stage;
+    };
+    const lost = fading();
+    lost.contextLost();
+    expect(snapshot(lost)).toBeNull();
+    const failed = fading();
+    vi.spyOn(PresetState.prototype, "frame").mockReturnValue({ ok: false, problem: { where: "code", message: "broken" } });
+    failed.render(context(1));
+    expect(failed.transitioning).toBe(false);
+    expect(snapshot(failed)).toBeNull();
   });
 
   it("takes a new snapshot when the layers are reallocated mid-fade", () => {

@@ -216,6 +216,7 @@ export class Stage {
   }
 
   contextLost(): void {
+    this.snapshot = null;
     this.dispose(this.current);
     this.dispose(this.incoming);
     this.current = null;
@@ -256,6 +257,7 @@ export class Stage {
   }
 
   private fail(slot: Slot): void {
+    this.snapshot = null;
     const failedId = slot.state.id;
     if (slot === this.incoming) {
       this.dispose(slot);
