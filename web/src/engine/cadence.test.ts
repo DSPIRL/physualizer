@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FrameCap, frameRate, QuietTimer } from "./cadence";
+import { FrameCap, frameRate, frameTimes, QuietTimer } from "./cadence";
 import { LOW_POWER } from "./limits";
 import { AdaptiveResolution } from "./resolution";
 
@@ -124,5 +124,34 @@ describe("FrameCap with AdaptiveResolution", () => {
     for (const draw of draws) if (draw.loadMs !== null) controller.observe(draw.loadMs);
     expect(draws.some((d) => d.intervalMs > 100)).toBe(true);
     expect(controller.scale).toBe(1);
+  });
+});
+
+describe("frameTimes", () => {
+  it("keeps the old bounded step as both clocks without low power", () => {
+    expect(frameTimes(16, false)).toEqual({ wallSec: 0.016, stepSec: 0.016 });
+    expect(frameTimes(250, false)).toEqual({ wallSec: 0.1, stepSec: 0.1 });
+    expect(frameTimes(-5, false)).toEqual({ wallSec: 0, stepSec: 0 });
+  });
+
+  it("advances the wall clock at real speed at the idle rate while the step stays bounded", () => {
+    const draws = drive(new FrameCap(), 60, 10, LOW_POWER.idleFps);
+    let wall = 0;
+    let step = 0;
+    let previous = 0;
+    for (const draw of draws) {
+      const times = frameTimes(draw.intervalMs, true);
+      wall += times.wallSec;
+      step += times.stepSec;
+      expect(times.stepSec).toBeLessThanOrEqual(0.1);
+      previous = draw.nowMs;
+    }
+    expect(wall).toBeCloseTo((previous + new FrameCap().expectedMs(LOW_POWER.idleFps)) / 1000, 3);
+    expect(step).toBeLessThan(wall * 0.9);
+  });
+
+  it("caps a single wall-clock jump", () => {
+    expect(frameTimes(5000, true).wallSec).toBe(1);
+    expect(frameTimes(Number.NaN, true)).toEqual({ wallSec: 0, stepSec: 0 });
   });
 });

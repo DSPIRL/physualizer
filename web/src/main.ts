@@ -9,7 +9,7 @@ import { spawnAnalysis } from "./analysis/host";
 import AnalysisWorker from "./analysis/worker?worker&inline";
 import { BeatPulse, BeatSourceSelector } from "./engine/beat";
 import { createContext } from "./gl/context";
-import { FrameCap, frameRate, QuietTimer } from "./engine/cadence";
+import { FrameCap, frameRate, frameTimes, QuietTimer } from "./engine/cadence";
 import { FixedStepLoop } from "./engine/loop";
 import { GpuTimer } from "./engine/gputimer";
 import { AdaptiveResolution } from "./engine/resolution";
@@ -756,8 +756,10 @@ async function main(): Promise<void> {
   });
 
   let resumed = true;
+  let hiddenSkipped = false;
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") resumed = true;
+    else if (lowPower) hiddenSkipped = true;
   });
 
   let lastMs = performance.now();
@@ -804,30 +806,39 @@ async function main(): Promise<void> {
     streamState() !== "playing" && features.levels.rms.fast < 0.01 && beat.pulse < 0.01 && beat.downbeat < 0.01 && !stage.transitioning;
   const frame = (nowMs: number) => {
     requestAnimationFrame(frame);
+    updateControls(nowMs);
+    const hidden = lowPower && document.visibilityState === "hidden";
     const tick =
       cap?.tick(
         nowMs,
         frameRate({
           lowPower,
           paused,
-          hidden: document.visibilityState === "hidden",
+          hidden,
           quiet: quiet.observe(isQuiet(), nowMs),
           engaged: controlsShown || panel !== null,
         }),
       ) ?? null;
     const intervalMs = tick ? tick.intervalMs : nowMs - lastMs;
     lastMs = nowMs;
-    updateControls(nowMs);
     showStatus(nowMs);
+    if (hidden) {
+      hiddenSkipped = true;
+      return;
+    }
     if (resumed) {
       resumed = false;
       loop.reset();
       resolution.reset();
       cap?.reset();
       quiet.reset();
+      if (hiddenSkipped) {
+        hiddenSkipped = false;
+        resetStream();
+      }
       return;
     }
-    const dt = Math.min(0.1, Math.max(0, intervalMs / 1000));
+    const { wallSec, stepSec: dt } = frameTimes(intervalMs, tick !== null);
     if (!tick || tick.draw) fps += (1000 / Math.max(1, intervalMs) - fps) * 0.05;
     const serverNow = feed?.clock.toServer(Math.round(nowMs * 1000)) ?? null;
     if (serverNow !== null) {
@@ -855,12 +866,12 @@ async function main(): Promise<void> {
       }
     }
     if (paused || (tick && !tick.draw)) return;
-    elapsedSec += dt;
-    beat.advance(dt);
+    elapsedSec += wallSec;
+    beat.advance(wallSec);
     loop.advance(dt);
     const downbeatHit = beat.downbeat > 0.95 && lastDownbeat <= 0.95;
     lastDownbeat = beat.downbeat;
-    if (policy.update(dt, { downbeat: downbeatHit, trackChanged }) && !stage.transitioning) {
+    if (policy.update(wallSec, { downbeat: downbeatHit, trackChanged }) && !stage.transitioning) {
       const next = policy.pick(ids(), stage.activeEntry?.id ?? null, library.favourites);
       if (next === stage.activeEntry?.id) policy.switched();
       else select(next);

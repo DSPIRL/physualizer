@@ -91,3 +91,17 @@ export class FrameCap {
     this.lastFps = 0;
   }
 }
+
+export interface FrameTimes {
+  readonly wallSec: number;
+  readonly stepSec: number;
+}
+
+const MAX_STEP_SEC = 0.1;
+const MAX_WALL_SEC = 1;
+
+export function frameTimes(intervalMs: number, wallClock: boolean): FrameTimes {
+  const sec = Number.isFinite(intervalMs) ? Math.max(0, intervalMs / 1000) : 0;
+  const stepSec = Math.min(MAX_STEP_SEC, sec);
+  return { wallSec: wallClock ? Math.min(MAX_WALL_SEC, sec) : stepSec, stepSec };
+}
