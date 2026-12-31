@@ -15,6 +15,7 @@ import { draftControls, ParamsView } from "./params";
 import { FUNCTION_ARGS, ReferencePanel, referenceEntries } from "./reference";
 import { leaveIsSafe } from "./session";
 import { TEMPLATES } from "./templates";
+import { presetAddress, UnloadGuard, untitledAtRisk } from "./untitled";
 
 const t = createTranslator({ url: "en", storage: null, languages: [] });
 
@@ -346,5 +347,38 @@ describe("leaving an untitled preset", () => {
     expect(leaveIsSafe("ok", { dirty: true, baseId: "bundled:orbit" })).toBe(true);
     expect(leaveIsSafe("conflict", { dirty: true, baseId: "bundled:orbit" })).toBe(false);
     expect(leaveIsSafe("failed", { dirty: true, baseId: "bundled:orbit" })).toBe(false);
+  });
+});
+
+describe("untitled presets", () => {
+  it("drops only the preset param from the address", () => {
+    const base = "http://x/studio.html?flags=-particles&preset=bundled%3Aorbit&lang=de#top";
+    const cleared = presetAddress(base, null);
+    expect(cleared.searchParams.has("preset")).toBe(false);
+    expect(cleared.searchParams.get("flags")).toBe("-particles");
+    expect(cleared.searchParams.get("lang")).toBe("de");
+    expect(cleared.hash).toBe("#top");
+    expect(presetAddress(base, "user:1").searchParams.get("preset")).toBe("user:1");
+  });
+
+  it("warns on unload only while an untitled preset has unsaved edits", () => {
+    expect(untitledAtRisk({ dirty: true, baseId: null })).toBe(true);
+    expect(untitledAtRisk({ dirty: false, baseId: null })).toBe(false);
+    expect(untitledAtRisk({ dirty: true, baseId: "user:1" })).toBe(false);
+    const target = new EventTarget();
+    const guard = new UnloadGuard(target);
+    const unload = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      target.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(unload()).toBe(false);
+    guard.sync(true);
+    guard.sync(true);
+    expect(guard.armed).toBe(true);
+    expect(unload()).toBe(true);
+    guard.sync(false);
+    expect(guard.armed).toBe(false);
+    expect(unload()).toBe(false);
   });
 });

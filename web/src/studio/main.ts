@@ -53,6 +53,7 @@ import { bindFileDrop, readImport } from "./importer";
 import { draftControls, draftParams, ParamsView } from "./params";
 import { ReferencePanel } from "./reference";
 import { TEMPLATES } from "./templates";
+import { presetAddress, UnloadGuard, untitledAtRisk } from "./untitled";
 import { DraftKeeper, ExternalDrafts, feedOutcome, leaveIsSafe, type PersistResult, StudioDocument } from "./session";
 import { applyBeatOverrides, applyFeatureOverrides, OVERRIDE_RANGES, type OverrideInput, type Overrides } from "./overrides";
 import { TestPlayback } from "./playback";
@@ -370,9 +371,11 @@ function start(
   const reference = guide ? new ReferencePanel(t, { editable: () => !editor.readOnly, insert: (text, caret) => editor.insert(text, caret) }) : null;
   if (reference) editors.append(reference.element);
 
+  const unloadGuard = guide ? new UnloadGuard(window) : null;
   const markDirty = (edited = true) => {
     if (edited) doc.touch();
     dirtyBadge.hidden = !doc.dirty;
+    unloadGuard?.sync(untitledAtRisk(doc));
   };
   const syncLocks = () => {
     editor.readOnly = doc.locked || (tab !== "json" && !doc.draft.editable);
@@ -560,11 +563,7 @@ function start(
     updateButtons();
     showTab(view);
     runCheck();
-    if (id && !options.keepUrl) {
-      const url = new URL(location.href);
-      url.searchParams.set("preset", id);
-      history.replaceState(null, "", url);
-    }
+    if ((id || guide) && !options.keepUrl) history.replaceState(null, "", presetAddress(location.href, id));
     if (!id || options.recover === false || doc.locked) return;
     const recovery = recoveryFor(drafts.get(id), doc.draft.json, (json) => fullCheck(json, `studio:${id}`).ok);
     if (recovery.kind === "none") {
