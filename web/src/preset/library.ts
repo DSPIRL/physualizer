@@ -14,12 +14,16 @@ export interface LibraryApi {
 
 export type EntryResult = { readonly ok: true; readonly entry: PresetEntry } | { readonly ok: false; readonly message: string };
 
-export function entryFromRecord(record: PresetRecord): EntryResult {
-  const migrated = migrate(record.preset);
+export function entryFromBody(id: string, body: unknown): EntryResult {
+  const migrated = migrate(body);
   if (!migrated.ok) return { ok: false, message: migrated.message };
   const result = validatePreset(migrated.value);
   if (!result.ok) return { ok: false, message: result.errors.slice(0, 3).map((e) => `${e.path} ${e.message}`).join("; ") };
-  return { ok: true, entry: { id: record.id, bundled: false, preset: result.preset } };
+  return { ok: true, entry: { id, bundled: false, preset: result.preset } };
+}
+
+export function entryFromRecord(record: PresetRecord): EntryResult {
+  return entryFromBody(record.id, record.preset);
 }
 
 interface Cached {

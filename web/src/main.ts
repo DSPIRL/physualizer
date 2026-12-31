@@ -21,7 +21,7 @@ import { capabilityReport } from "./feed/report";
 import { FrameScheduler } from "./feed/scheduler";
 import { FetchSocket, frameFeedUrl } from "./feed/stream";
 import { physualizerFeedUrl } from "./feed/url";
-import { adoptServerFlags, parseFlagParam, resolveFlags, storedServerFlags } from "./flags";
+import { adoptServerFlags, parseFlagParam, resolveFlags, storeDisplayFlag, storedDisplayFlags, storedServerFlags } from "./flags";
 import { createTranslator } from "./i18n";
 import { importPanel, LegacyAudio, legacyFactory } from "./legacy";
 import { DEFAULT_PALETTE, type PaletteColours, type StreamState } from "./preset/bindings";
@@ -29,12 +29,13 @@ import { BUNDLED, DEFAULT_PRESET_ID } from "./preset/bundled";
 import { ENGINE_CAPABILITIES } from "./preset/format";
 import type { TrackText } from "./preset/simulation";
 import { loadBundledFont } from "./text";
-import { PresetLibrary, switchFromDisplay } from "./preset/library";
+import { entryFromBody, PresetLibrary, switchFromDisplay } from "./preset/library";
 import { paletteFromServer } from "./preset/palette";
-import { sanitizeSwitch, step, SwitchPolicy } from "./preset/policy";
+import { sanitizeSwitch, step, SwitchPolicy, type SwitchSettings } from "./preset/policy";
 import type { PresetEntry, RuntimeProblem } from "./preset/runtime";
 import { Stage } from "./preset/stage";
 import { displayId, PresetApi } from "./presets/api";
+import { AutoSwitchControls } from "./ui/autoswitch";
 import { PresetBrowser } from "./ui/browser";
 import { CustomizerPanel } from "./ui/customizer";
 import { bundledShaderSet, ParamSession, usesOnlyBundledShaders } from "./ui/customizerModel";
@@ -84,10 +85,11 @@ async function main(): Promise<void> {
   const located = viewerContext(location);
   const storage = safeLocalStorage();
   const urlFlags = parseFlagParam(located.flagParam);
-  const flags = resolveFlags(storedServerFlags(storage), urlFlags);
+  const displayFlags = storedDisplayFlags(storage);
+  const flags = resolveFlags(storedServerFlags(storage), displayFlags, urlFlags);
   const context = withIngress(located, flags.enabled("ingress"));
   const onServerFlags = (received: unknown) => {
-    if (adoptServerFlags(storage, flags, urlFlags, received)) location.reload();
+    if (adoptServerFlags(storage, flags, urlFlags, received, displayFlags)) location.reload();
   };
   const t = createTranslator({ url: context.lang, storage, languages: navigator.languages ?? [navigator.language] });
   document.documentElement.lang = t.language;
@@ -419,6 +421,7 @@ async function main(): Promise<void> {
       displayLoaded = true;
       syncOffsetMs = clampOffset(settings.sync_offset_ms);
       if (!context.switching.mode) policy.settings = switchFromDisplay(settings, policy.settings);
+      refreshBrowser();
       if (context.preset && context.preset !== stage.activeEntry?.id && allowed(library.find(context.preset))) {
         select(context.preset);
       } else if (!context.preset && settings.last_preset_id && settings.last_preset_id !== stage.activeEntry?.id) {
@@ -684,6 +687,18 @@ async function main(): Promise<void> {
     });
     showPanel(customizer.element, "customize", { customizer });
   };
+  const requireStore = () => {
+    if (!store) throw new Error(t.t("status.store_unavailable"));
+    return store;
+  };
+  const setSwitching = (settings: SwitchSettings) => {
+    policy.settings = settings;
+    policy.switched();
+    if (displayLoaded) void saveDisplay({ mode: settings.mode, timer_seconds: settings.intervalSec, favourites_only: settings.favouritesOnly }).catch(() => undefined);
+  };
+  const setLowPower = (on: boolean) => {
+    if (storeDisplayFlag(storage, "low_power", on)) location.reload();
+  };
   const openBrowser = () => {
     const browser: PresetBrowser = new PresetBrowser({
       t,
@@ -697,6 +712,43 @@ async function main(): Promise<void> {
       onClose: () => {
         if (panel?.browser === browser) closePanel();
       },
+      canManage: () => store !== null && displayLoaded,
+      onImport: async (file) => {
+        const api = requireStore();
+        const saved = await api.import(file, (body) => {
+          const result = entryFromBody("user:import", body);
+          if (!result.ok) throw new Error(result.message);
+        });
+        await library.refresh(api, saved.id);
+        board.notice({ id: "preset_imported", args: [saved.meta.name] }, performance.now(), 4_000);
+        select(saved.id);
+        return saved.id;
+      },
+      onExport: async (id) => {
+        const file = await requireStore().export(id);
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(file.blob);
+        link.download = file.filename;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+      },
+      onDelete: async (id) => {
+        const name = library.find(id)?.preset.meta.name ?? id;
+        await requireStore().delete(id);
+        const rotation = ids();
+        sessionParams.forget(id);
+        library.remove(id);
+        leaveRemoved(rotation);
+        board.notice({ id: "preset_deleted", args: [name] }, performance.now(), 4_000);
+      },
+      footer: new AutoSwitchControls({
+        t,
+        settings: () => policy.settings,
+        onChange: setSwitching,
+        lowPower,
+        lowPowerLocked: urlFlags.low_power !== undefined || !storage,
+        onLowPower: setLowPower,
+      }),
     });
     showPanel(browser.element, "browser", { browser });
   };

@@ -11,7 +11,38 @@ export interface BrowserOptions {
   readonly activeId: () => string | null;
   readonly onSelect: (id: string) => void;
   readonly onClose: () => void;
+  readonly canManage?: () => boolean;
+  readonly onImport?: (file: File) => Promise<string>;
+  readonly onExport?: (id: string) => Promise<void>;
+  readonly onDelete?: (id: string) => Promise<void>;
+  readonly footer?: { readonly element: HTMLElement; refresh(): void };
 }
+
+export type PresetFilter = "all" | "favourites" | "bundled" | "custom";
+
+const FILTERS: readonly PresetFilter[] = ["all", "favourites", "bundled", "custom"];
+
+const FILTER_KEYS: Readonly<Record<PresetFilter, MessageKey>> = {
+  all: "browser.filter_all",
+  favourites: "browser.filter_favourites",
+  bundled: "browser.filter_bundled",
+  custom: "browser.filter_custom",
+};
+
+export function filterByKind(entries: readonly PresetEntry[], filter: PresetFilter, favourites: ReadonlySet<string>): readonly PresetEntry[] {
+  switch (filter) {
+    case "all":
+      return entries;
+    case "favourites":
+      return entries.filter((entry) => favourites.has(entry.id));
+    case "bundled":
+      return entries.filter((entry) => entry.bundled);
+    case "custom":
+      return entries.filter((entry) => !entry.bundled);
+  }
+}
+
+const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 const INTENSITY_KEYS: Readonly<Record<Intensity, MessageKey>> = {
   chill: "legacy.intensity_chill",
@@ -76,8 +107,15 @@ export class PresetBrowser {
   private readonly list: HTMLElement;
   private readonly count: HTMLElement;
   private readonly prefix = `preset-browser-${nextId++}`;
+  private readonly chips: HTMLButtonElement[] = [];
+  private readonly importButton: HTMLButtonElement;
+  private readonly actions: HTMLElement;
+  private readonly error: HTMLElement;
   private shown: PresetEntry[] = [];
   private active = -1;
+  private filter: PresetFilter = "all";
+  private confirming: string | null = null;
+  private busy = false;
 
   constructor(private readonly options: BrowserOptions) {
     const { t } = options;
@@ -101,7 +139,23 @@ export class PresetBrowser {
       event.stopPropagation();
       options.onClose();
     });
-    header.append(heading, close);
+    const file = document.createElement("input");
+    file.type = "file";
+    file.accept = ".json,application/json";
+    file.hidden = true;
+    file.addEventListener("change", () => {
+      const chosen = file.files?.[0];
+      file.value = "";
+      if (chosen) void this.importFile(chosen);
+    });
+    this.importButton = document.createElement("button");
+    this.importButton.type = "button";
+    this.importButton.className = "icon-button";
+    this.importButton.title = t.t("browser.import");
+    this.importButton.setAttribute("aria-label", t.t("browser.import"));
+    this.importButton.append(icon("upload"));
+    this.importButton.addEventListener("click", () => file.click());
+    header.append(heading, this.importButton, close);
     this.search = document.createElement("input");
     this.search.type = "search";
     this.search.className = "browser-search";
@@ -113,6 +167,20 @@ export class PresetBrowser {
     this.search.setAttribute("aria-controls", `${this.prefix}-list`);
     this.search.autocomplete = "off";
     this.search.addEventListener("input", () => this.render(null));
+    const chips = document.createElement("div");
+    chips.className = "browser-filters";
+    chips.setAttribute("role", "group");
+    chips.setAttribute("aria-label", t.t("browser.filters"));
+    for (const filter of FILTERS) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "chip-toggle";
+      chip.dataset["filter"] = filter;
+      chip.textContent = t.t(FILTER_KEYS[filter]);
+      chip.addEventListener("click", () => this.setFilter(filter));
+      this.chips.push(chip);
+      chips.append(chip);
+    }
     this.count = document.createElement("p");
     this.count.className = "browser-count";
     this.count.setAttribute("aria-live", "polite");
@@ -121,7 +189,15 @@ export class PresetBrowser {
     this.list.className = "browser-list";
     this.list.setAttribute("role", "listbox");
     this.list.setAttribute("aria-label", t.t("browser.title"));
-    panel.append(header, this.search, this.count, this.list);
+    this.actions = document.createElement("div");
+    this.actions.className = "browser-actions";
+    this.error = document.createElement("p");
+    this.error.className = "browser-error";
+    this.error.setAttribute("role", "alert");
+    this.error.hidden = true;
+    panel.append(header, this.search, chips, this.count, this.list, this.actions, this.error);
+    if (options.footer) panel.append(options.footer.element);
+    panel.append(file);
     this.element = panel;
     this.render(options.activeId());
     queueMicrotask(() => (coarsePointer() ? panel : this.search).focus());
@@ -135,12 +211,127 @@ export class PresetBrowser {
     return this.shown[this.active]?.id ?? null;
   }
 
+  get filterKind(): PresetFilter {
+    return this.filter;
+  }
+
   refresh(): void {
+    this.options.footer?.refresh();
     this.render(this.highlighted);
+  }
+
+  setFilter(filter: PresetFilter): void {
+    this.filter = filter;
+    this.render(this.highlighted);
+  }
+
+  private manageable(entry: PresetEntry | undefined): entry is PresetEntry {
+    return !!entry && !entry.bundled && this.options.canManage?.() === true;
+  }
+
+  private showError(error: unknown): void {
+    this.error.textContent = error === null ? "" : errorText(error);
+    this.error.hidden = error === null;
+  }
+
+  private async run(task: () => Promise<void>): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    this.showError(null);
+    this.renderActions();
+    try {
+      await task();
+    } catch (error) {
+      this.showError(error);
+    } finally {
+      this.busy = false;
+      this.renderActions();
+    }
+  }
+
+  private async importFile(file: File): Promise<void> {
+    const onImport = this.options.onImport;
+    if (!onImport) return;
+    await this.run(async () => {
+      const id = await onImport(file);
+      this.filter = "all";
+      this.search.value = "";
+      this.render(id);
+    });
+  }
+
+  private button(text: string, onClick: () => void, className = ""): HTMLButtonElement {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = className;
+    button.textContent = text;
+    button.disabled = this.busy;
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      onClick();
+    });
+    return button;
+  }
+
+  private renderActions(focus: "confirm" | "delete" | null = null): void {
+    const { t } = this.options;
+    const entry = this.shown[this.active];
+    this.importButton.hidden = !this.options.onImport || this.options.canManage?.() !== true;
+    if (!this.manageable(entry)) {
+      this.confirming = null;
+      this.actions.hidden = true;
+      this.actions.replaceChildren();
+      return;
+    }
+    this.actions.hidden = false;
+    const name = entry.preset.meta.name;
+    if (this.confirming === entry.id) {
+      const question = document.createElement("span");
+      question.className = "browser-actions-text";
+      question.textContent = t.t("browser.delete_confirm", name);
+      const cancel = this.button(t.t("browser.cancel"), () => {
+        this.confirming = null;
+        this.renderActions("delete");
+      });
+      const remove = this.button(
+        t.t("browser.delete"),
+        () => {
+          const onDelete = this.options.onDelete;
+          if (!onDelete) return;
+          void this.run(async () => {
+            await onDelete(entry.id);
+            this.confirming = null;
+            this.search.focus();
+          });
+        },
+        "danger",
+      );
+      this.actions.replaceChildren(question, cancel, remove);
+      if (focus === "confirm") cancel.focus();
+      return;
+    }
+    const label = document.createElement("span");
+    label.className = "browser-actions-text";
+    label.textContent = name;
+    const buttons: HTMLButtonElement[] = [];
+    const onExport = this.options.onExport;
+    if (onExport) buttons.push(this.button(t.t("browser.export"), () => void this.run(() => onExport(entry.id))));
+    let remove: HTMLButtonElement | null = null;
+    if (this.options.onDelete) {
+      remove = this.button(t.t("browser.delete"), () => {
+        this.confirming = entry.id;
+        this.renderActions("confirm");
+      });
+      buttons.push(remove);
+    }
+    this.actions.replaceChildren(label, ...buttons);
+    if (focus === "delete") remove?.focus();
   }
 
   private onKey(event: KeyboardEvent): void {
     const inSearch = event.target === this.search;
+    if (!inSearch && (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement)) return;
+    if (this.options.footer?.element.contains(event.target as Node)) return;
     if (event.target instanceof HTMLButtonElement && (event.key === "Enter" || event.key === " ")) return;
     if (!inSearch && event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
       this.search.focus();
@@ -165,6 +356,7 @@ export class PresetBrowser {
   }
 
   private highlight(index: number): void {
+    if (this.shown[index]?.id !== this.confirming) this.confirming = null;
     this.active = index;
     const items = this.list.children;
     for (let i = 0; i < items.length; i++) items[i]?.setAttribute("aria-selected", String(i === index));
@@ -173,12 +365,14 @@ export class PresetBrowser {
       this.search.setAttribute("aria-activedescendant", item.id);
       item.scrollIntoView?.({ block: "nearest" });
     } else this.search.removeAttribute("aria-activedescendant");
+    this.renderActions();
   }
 
   private render(keep: string | null): void {
     const { t } = this.options;
-    this.shown = filterPresets(this.options.entries(), this.search.value);
     const favourites = this.options.favourites();
+    this.shown = filterPresets(filterByKind(this.options.entries(), this.filter, favourites), this.search.value);
+    for (const chip of this.chips) chip.setAttribute("aria-pressed", String(chip.dataset["filter"] === this.filter));
     const activeId = this.options.activeId();
     this.list.replaceChildren(
       ...this.shown.map((entry, index) => {

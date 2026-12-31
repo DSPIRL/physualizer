@@ -207,7 +207,9 @@
       "preset_saved": "Saved “{0}”",
       "action_token": "Enter token",
       "action_reload": "Reload",
-      "action_retry": "Retry"
+      "action_retry": "Retry",
+      "preset_imported": "Imported “{0}”",
+      "preset_deleted": "Deleted “{0}”"
     },
     "detail": {
       "idle": "Nothing is playing",
@@ -391,7 +393,27 @@
       "favourite": "Favourite",
       "current": "Showing now",
       "count_one": "{0} preset",
-      "count_other": "{0} presets"
+      "count_other": "{0} presets",
+      "filters": "Show",
+      "filter_all": "All",
+      "filter_favourites": "Favourites",
+      "filter_bundled": "Bundled",
+      "filter_custom": "Custom",
+      "import": "Import preset",
+      "export": "Export",
+      "delete": "Delete",
+      "delete_confirm": "Delete “{0}”? This cannot be undone.",
+      "cancel": "Cancel",
+      "settings": "Auto-switch and power",
+      "mode": "Switch presets",
+      "mode_manual": "Manually",
+      "mode_timer": "On a timer",
+      "mode_track": "When the track changes",
+      "mode_downbeat": "On a downbeat after the interval",
+      "interval": "Interval in seconds",
+      "favourites_only": "Favourites only",
+      "low_power": "Low power on this display",
+      "low_power_hint": "Lower frame rate and resolution. The page reloads to apply it."
     }
   }
 }

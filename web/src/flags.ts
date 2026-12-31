@@ -149,6 +149,7 @@ export function resolveFlags(...layers: FlagOverrides[]): Flags {
 }
 
 export const SERVER_FLAGS_KEY = "physualizer.server_flags";
+export const DISPLAY_FLAGS_KEY = "physualizer.display_flags";
 
 type FlagStorage = Pick<Storage, "getItem" | "setItem">;
 
@@ -162,15 +163,34 @@ function knownFlags(value: unknown): FlagOverrides {
   return known;
 }
 
-export function storedServerFlags(storage: Pick<Storage, "getItem"> | null): FlagOverrides {
+function storedFlags(storage: Pick<Storage, "getItem"> | null, key: string): FlagOverrides {
   try {
-    return knownFlags(JSON.parse(storage?.getItem(SERVER_FLAGS_KEY) ?? "{}"));
+    return knownFlags(JSON.parse(storage?.getItem(key) ?? "{}"));
   } catch {
     return {};
   }
 }
 
-export function adoptServerFlags(storage: FlagStorage | null, applied: Flags, url: FlagOverrides, received: unknown): boolean {
+export function storedServerFlags(storage: Pick<Storage, "getItem"> | null): FlagOverrides {
+  return storedFlags(storage, SERVER_FLAGS_KEY);
+}
+
+export function storedDisplayFlags(storage: Pick<Storage, "getItem"> | null): FlagOverrides {
+  return storedFlags(storage, DISPLAY_FLAGS_KEY);
+}
+
+export function storeDisplayFlag(storage: FlagStorage | null, name: FlagName, on: boolean): boolean {
+  const text = JSON.stringify({ ...storedDisplayFlags(storage), [name]: on });
+  try {
+    if (!storage) return false;
+    storage.setItem(DISPLAY_FLAGS_KEY, text);
+    return storage.getItem(DISPLAY_FLAGS_KEY) === text;
+  } catch {
+    return false;
+  }
+}
+
+export function adoptServerFlags(storage: FlagStorage | null, applied: Flags, url: FlagOverrides, received: unknown, display: FlagOverrides = {}): boolean {
   const flags = knownFlags(received);
   const text = JSON.stringify(flags);
   try {
@@ -180,6 +200,6 @@ export function adoptServerFlags(storage: FlagStorage | null, applied: Flags, ur
   } catch {
     return false;
   }
-  const next = resolveFlags(flags, url).values;
+  const next = resolveFlags(flags, display, url).values;
   return (Object.keys(next) as FlagName[]).some((name) => next[name] !== applied.values[name]);
 }

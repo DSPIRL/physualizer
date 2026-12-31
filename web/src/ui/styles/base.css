@@ -117,6 +117,7 @@ button.primary:hover:not(:disabled) {
 input[type="text"],
 input[type="password"],
 input[type="search"],
+input[type="number"],
 select,
 textarea {
   border-radius: var(--r-sm);
@@ -129,6 +130,7 @@ textarea {
 input[type="text"]:hover:not(:disabled),
 input[type="password"]:hover:not(:disabled),
 input[type="search"]:hover:not(:disabled),
+input[type="number"]:hover:not(:disabled),
 select:hover:not(:disabled),
 textarea:hover:not(:disabled) {
   border-color: var(--border-strong);

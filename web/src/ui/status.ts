@@ -44,6 +44,8 @@ export const STATUS = {
   no_preset_in_safe_mode: { key: "status.no_preset_in_safe_mode", level: "warning", kiosk: "always" },
   sync_saved: { key: "sync.saved", level: "info" },
   preset_saved: { key: "status.preset_saved", level: "info" },
+  preset_imported: { key: "status.preset_imported", level: "info" },
+  preset_deleted: { key: "status.preset_deleted", level: "info" },
 } as const satisfies Record<string, StatusEntry>;
 
 export type StatusId = keyof typeof STATUS;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adoptServerFlags, parseFlagParam, resolveFlags, resolveValues, SERVER_FLAGS_KEY, storedServerFlags } from "./flags";
+import { adoptServerFlags, parseFlagParam, resolveFlags, resolveValues, SERVER_FLAGS_KEY, storeDisplayFlag, storedDisplayFlags, storedServerFlags } from "./flags";
 
 describe("parseFlagParam", () => {
   it("reads enabled and disabled flags", () => {
@@ -88,6 +88,18 @@ describe("server flags", () => {
     expect(storedServerFlags(storage)).toEqual({ particles: false });
     const reloaded = resolveFlags(storedServerFlags(storage), url);
     expect(adoptServerFlags(storage, reloaded, url, { particles: false })).toBe(false);
+  });
+
+  it("sit beneath a per-display override such as low power", () => {
+    const storage = memory();
+    expect(storeDisplayFlag(storage, "low_power", true)).toBe(true);
+    const display = storedDisplayFlags(storage);
+    expect(display).toEqual({ low_power: true });
+    const applied = resolveFlags({ low_power: false }, display, {});
+    expect(applied.enabled("low_power")).toBe(true);
+    expect(adoptServerFlags(storage, applied, {}, { low_power: false }, display)).toBe(false);
+    expect(resolveFlags({}, display, parseFlagParam("-low_power")).enabled("low_power")).toBe(false);
+    expect(storeDisplayFlag(null, "low_power", true)).toBe(false);
   });
 
   it("never ask for a reload when they cannot be kept", () => {
