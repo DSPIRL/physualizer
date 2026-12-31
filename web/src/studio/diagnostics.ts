@@ -7,6 +7,9 @@ import { type PresetEntry, preparePreset, type RuntimeProblem } from "../preset/
 
 export const EDITOR_TABS = ["code", "background", "feedback", "post", "json"] as const;
 export type EditorTab = (typeof EDITOR_TABS)[number];
+export const WORKSPACE_TABS = ["code", "params", "background", "feedback", "post", "json"] as const;
+export type WorkspaceTab = (typeof WORKSPACE_TABS)[number];
+export const isParamPath = (path: string): boolean => path === "params" || path.startsWith("params.") || path.startsWith("params[");
 export const SHADER_TABS = ["background", "feedback", "post"] as const;
 export type ShaderTab = (typeof SHADER_TABS)[number];
 

@@ -371,6 +371,7 @@
       "tab_feedback": "Feedback",
       "tab_post": "Post",
       "tab_json": "JSON",
+      "tab_params": "Params",
       "editor_label": "{0} editor",
       "no_layer": "This preset has no {0} layer. Type a shader to add one.",
       "ok": "No problems. The preview runs this version.",
@@ -620,7 +621,10 @@
           "velocity": "Velocity to set.",
           "other": "Field of {0}."
         }
-      }
+      },
+      "params_intro": "Changing a control sets that param's default in the preset.",
+      "params_empty": "This preset has no params. Declare them under \"params\" in the JSON tab.",
+      "params_unavailable": "Fix the problems first to edit params here."
     },
     "browser": {
       "title": "Presets",

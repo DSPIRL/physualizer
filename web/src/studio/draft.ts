@@ -78,6 +78,15 @@ export class Draft {
     return true;
   }
 
+  setParamDefault(id: string, value: unknown): boolean {
+    const params = this.parsed?.["params"];
+    const decl = isObject(params) ? params[id] : undefined;
+    if (!isObject(decl) || !this.parsed) return false;
+    decl["default"] = Array.isArray(value) ? [...value] : value;
+    this.jsonText = draftText(this.parsed);
+    return true;
+  }
+
   private layer(tab: ShaderTab): Json | null {
     const layers = this.parsed?.["layers"];
     const layer = isObject(layers) ? layers[tab] : undefined;

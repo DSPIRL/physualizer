@@ -1,16 +1,16 @@
 import type { Translator } from "../i18n";
 import { icon } from "../ui/icons";
-import { type EditorTab, SHADER_TABS, type ShaderTab } from "./diagnostics";
+import { SHADER_TABS, type ShaderTab, type WorkspaceTab } from "./diagnostics";
 
 export interface TabState {
   readonly layer: boolean | null;
   readonly errors: number;
 }
 
-export const isShaderTab = (tab: EditorTab): tab is ShaderTab => (SHADER_TABS as readonly string[]).includes(tab);
+export const isShaderTab = (tab: WorkspaceTab): tab is ShaderTab => (SHADER_TABS as readonly string[]).includes(tab);
 
-export function tabState(tab: EditorTab, hasLayer: (tab: ShaderTab) => boolean, counts: Readonly<Record<EditorTab, number>>): TabState {
-  return { layer: isShaderTab(tab) ? hasLayer(tab) : null, errors: counts[tab] };
+export function tabState(tab: WorkspaceTab, hasLayer: (tab: ShaderTab) => boolean, counts: Readonly<Partial<Record<WorkspaceTab, number>>>): TabState {
+  return { layer: isShaderTab(tab) ? hasLayer(tab) : null, errors: counts[tab] ?? 0 };
 }
 
 function span(className: string, text?: string): HTMLSpanElement {

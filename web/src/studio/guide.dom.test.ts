@@ -1,13 +1,15 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createTranslator } from "../i18n";
-import { checkDraft } from "./diagnostics";
+import { checkDraft, isParamPath, WORKSPACE_TABS, type WorkspaceTab } from "./diagnostics";
 import { chooseTemplate, confirmDialog } from "./dialogs";
-import { draftText } from "./draft";
+import { Draft, draftText } from "./draft";
+import { TabStrip, tabState } from "./layout";
 import { AudioMeters, BEAT_RECENT_MS, meterFill } from "./meters";
 import { BUILTINS, CONSTANTS } from "../expr/builtins";
 import { BUNDLED } from "../preset/bundled";
 import type { Preset } from "../preset/format";
 import { CodeEditor } from "./editor";
+import { draftControls, ParamsView } from "./params";
 import { FUNCTION_ARGS, ReferencePanel, referenceEntries } from "./reference";
 import { TEMPLATES } from "./templates";
 
@@ -220,5 +222,66 @@ describe("quick reference", () => {
     editor.insert("cos()", 4);
     expect(editor.value).toBe("frame {\n  x = sin()\n}");
     expect(seen).toHaveLength(1);
+  });
+});
+
+describe("params view", () => {
+  const preset = () => TEMPLATES.find((tpl) => tpl.id === "feedback_trails")?.build("x", "y") as unknown as Preset & Record<string, unknown>;
+
+  it("sets a param default through the draft", () => {
+    const draft = new Draft(preset());
+    expect(draft.setParamDefault("spin", 0.5)).toBe(true);
+    expect((JSON.parse(draft.json) as { params: { spin: { default: number } } }).params.spin.default).toBe(0.5);
+    expect(draft.setParamDefault("missing", 1)).toBe(false);
+    const broken = new Draft(preset());
+    broken.setText("json", "{");
+    expect(broken.setParamDefault("spin", 1)).toBe(false);
+  });
+
+  it("builds controls only for params the draft still declares with the same type", () => {
+    const valid = preset();
+    const value = structuredClone(valid) as Record<string, unknown>;
+    expect(draftControls(valid, value).map((c) => c.id)).toEqual(["spin", "trails"]);
+    (value["params"] as Record<string, unknown>)["trails"] = { type: "number", min: 0, max: 1, default: 0 };
+    expect(draftControls(valid, value).map((c) => c.id)).toEqual(["spin"]);
+    expect(draftControls(null, value)).toEqual([]);
+  });
+
+  it("renders controls, reports edits and keeps the focused control", () => {
+    const changes: [string, unknown][] = [];
+    const view = new ParamsView(t, (id, value) => changes.push([id, value]));
+    document.body.append(view.element);
+    const valid = preset();
+    const values = structuredClone(valid.params) as Record<string, unknown>;
+    view.render({ kind: "controls", controls: draftControls(valid, valid as unknown as Record<string, unknown>), values, disabled: false });
+    const range = view.element.querySelector("input[type='range']") as HTMLInputElement;
+    const toggle = view.element.querySelector("input[type='checkbox']") as HTMLInputElement;
+    expect(view.element.querySelectorAll(".param-row")).toHaveLength(2);
+    expect(view.element.textContent).toContain("params.spin");
+    range.value = "0.7";
+    range.dispatchEvent(new Event("input"));
+    toggle.checked = !toggle.checked;
+    toggle.dispatchEvent(new Event("change"));
+    expect(changes).toEqual([["spin", 0.7], ["trails", toggle.checked]]);
+    range.focus();
+    (values["spin"] as Record<string, unknown>)["default"] = 0.2;
+    view.render({ kind: "controls", controls: draftControls(valid, valid as unknown as Record<string, unknown>), values, disabled: true });
+    expect(view.element.querySelector("input[type='range']")).toBe(range);
+    expect(range.value).toBe("0.7");
+    expect(range.disabled).toBe(true);
+    expect(toggle.disabled).toBe(true);
+    view.render({ kind: "message", message: "studio.params_unavailable" });
+    expect(view.element.querySelectorAll(".param-row")).toHaveLength(0);
+    expect(view.element.textContent).toBe(t.t("studio.params_unavailable"));
+    view.render({ kind: "controls", controls: [], values: {}, disabled: false });
+    expect(view.element.textContent).toBe(t.t("studio.params_empty"));
+  });
+
+  it("adds a Params tab with its own error count", () => {
+    expect(tabState("params", () => true, { params: 2 })).toEqual({ layer: null, errors: 2 });
+    expect(isParamPath("params.spin.default")).toBe(true);
+    expect(isParamPath("paramsx")).toBe(false);
+    const strip = new TabStrip<WorkspaceTab>(WORKSPACE_TABS, "t", () => undefined);
+    expect([...strip.element.querySelectorAll("[role='tab']")].map((b) => b.id)).toContain("t-params");
   });
 });

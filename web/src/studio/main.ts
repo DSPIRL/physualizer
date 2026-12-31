@@ -35,10 +35,13 @@ import {
   countByTab,
   EDITOR_TABS,
   type EditorTab,
+  isParamPath,
   problemDiagnostic,
   SHADER_TABS,
   shaderDiagnostics,
   type StudioDiagnostic,
+  WORKSPACE_TABS,
+  type WorkspaceTab,
 } from "./diagnostics";
 import { DRAFT_KEY_PREFIX, DraftStore, recoveryFor, type StoredDraft } from "./draft";
 import { CodeEditor, marksFor } from "./editor";
@@ -46,6 +49,7 @@ import { bindSaveShortcut } from "./keys";
 import { Banner, isShaderTab, PreviewFrame, TabStrip, tabState, waitingBanner } from "./layout";
 import { chooseTemplate, confirmDialog } from "./dialogs";
 import { AudioMeters } from "./meters";
+import { draftControls, draftParams, ParamsView } from "./params";
 import { ReferencePanel } from "./reference";
 import { TEMPLATES } from "./templates";
 import { DraftKeeper, ExternalDrafts, feedOutcome, type PersistResult, StudioDocument } from "./session";
@@ -57,8 +61,9 @@ type AudioChoice = "live" | TestSignal;
 
 const DESKTOP_QUERY = "(pointer: fine) and (min-width: 1024px)";
 const CHECK_DELAY_MS = 300;
-const TAB_KEYS: Readonly<Record<EditorTab, MessageKey>> = {
+const TAB_KEYS: Readonly<Record<WorkspaceTab, MessageKey>> = {
   code: "studio.tab_code",
+  params: "studio.tab_params",
   background: "studio.tab_background",
   feedback: "studio.tab_feedback",
   post: "studio.tab_post",
@@ -200,11 +205,12 @@ function start(
 
   const editors = element("section", "studio-editors");
   const frameBox = element("div", "editor-frame");
-  const tabs = new TabStrip<EditorTab>(EDITOR_TABS, "studio-tab", (name) => showTab(name));
+  const tabList: readonly WorkspaceTab[] = guide ? WORKSPACE_TABS : EDITOR_TABS;
+  const tabs = new TabStrip<WorkspaceTab>(tabList, "studio-tab", (name) => showTab(name));
   const editorHost = element("div", "editor-host");
   editorHost.id = "studio-tabpanel";
   editorHost.setAttribute("role", "tabpanel");
-  for (const name of EDITOR_TABS) tabs.button(name)?.setAttribute("aria-controls", editorHost.id);
+  for (const name of tabList) tabs.button(name)?.setAttribute("aria-controls", editorHost.id);
   const layerHint = element("p", "layer-hint");
   const editorFoot = element("div", "editor-foot");
   const editorHint = element("span", "editor-hint", t.t("studio.editor_hint"));
@@ -293,6 +299,7 @@ function start(
   let editable = new Set<string>();
   const doc = new StudioDocument(fallback.preset);
   let tab: EditorTab = "code";
+  let view: WorkspaceTab = "code";
   let lastGood: Preset | null = null;
   const drafts = new DraftStore(storage);
   drafts.sweep();
@@ -326,6 +333,31 @@ function start(
   );
   editor.textarea.setAttribute("aria-describedby", editorHint.id);
   editorHost.append(editor.element);
+  const paramsView = guide
+    ? new ParamsView(t, (id, value) => {
+        if (doc.locked || !doc.draft.setParamDefault(id, value)) {
+          renderParams();
+          return;
+        }
+        if (tab === "json") editor.value = doc.draft.json;
+        markDirty();
+        updateTabs();
+        scheduleCheck();
+      })
+    : null;
+  if (paramsView) {
+    paramsView.element.hidden = true;
+    editorHost.append(paramsView.element);
+  }
+  const renderParams = () => {
+    if (!paramsView || view !== "params") return;
+    const value = doc.draft.value;
+    if (!doc.draft.editable || (lastGood === null && draftParams(value) !== null)) {
+      paramsView.render({ kind: "message", message: "studio.params_unavailable" });
+      return;
+    }
+    paramsView.render({ kind: "controls", controls: draftControls(lastGood, value), values: draftParams(value) ?? {}, disabled: doc.locked });
+  };
   const reference = guide ? new ReferencePanel(t, { editable: () => !editor.readOnly, insert: (text, caret) => editor.insert(text, caret) }) : null;
   if (reference) editors.append(reference.element);
 
@@ -337,26 +369,33 @@ function start(
     editor.readOnly = doc.locked || (tab !== "json" && !doc.draft.editable);
     nameInput.readOnly = !doc.editable;
     reference?.syncEditable();
+    renderParams();
   };
-  const showTab = (name: EditorTab) => {
-    tab = name;
+  const showTab = (name: WorkspaceTab) => {
+    view = name;
+    if (name !== "params") tab = name;
     tabs.select(name);
+    editor.element.hidden = name === "params";
+    editorFoot.hidden = name === "params";
+    if (paramsView) paramsView.element.hidden = name !== "params";
     editorHost.setAttribute("aria-labelledby", tabs.id(name));
-    editor.textarea.setAttribute("aria-label", t.t("studio.editor_label", t.t(TAB_KEYS[name])));
-    editor.value = doc.draft.text(name);
+    editor.textarea.setAttribute("aria-label", t.t("studio.editor_label", t.t(TAB_KEYS[tab])));
+    editor.value = doc.draft.text(tab);
     syncLocks();
     showDiagnostics();
   };
   const all = () => [...checkProblems, ...runtimeProblems];
   const updateTabs = () => {
-    const counts = countByTab(all());
-    for (const key of EDITOR_TABS) tabs.render(key, t.t(TAB_KEYS[key]), tabState(key, (layer) => doc.draft.hasLayer(layer), counts), t);
-    layerHint.hidden = !(isShaderTab(tab) && doc.draft.editable && !doc.draft.hasLayer(tab));
+    const diagnostics = all();
+    const counts = { ...countByTab(diagnostics), params: diagnostics.filter((d) => isParamPath(d.where)).length };
+    for (const key of tabList) tabs.render(key, t.t(TAB_KEYS[key]), tabState(key, (layer) => doc.draft.hasLayer(layer), counts), t);
+    layerHint.hidden = !(isShaderTab(view) && doc.draft.editable && !doc.draft.hasLayer(view));
     layerHint.textContent = t.t("studio.no_layer", t.t(TAB_KEYS[tab]));
   };
   const showDiagnostics = () => {
     const diagnostics = all();
     updateTabs();
+    renderParams();
     const blocked = lastGood !== null && !shadersAllowed(lastGood);
     previewFrame.setStale(checkProblems.length > 0 || runtimeProblems.length > 0 || blocked);
     editor.setMarks(marksFor(diagnostics.filter((d) => d.tab === tab)));
@@ -368,7 +407,7 @@ function start(
         const place = d.line !== null ? `${t.t(TAB_KEYS[d.tab])} ${d.line}:${d.column ?? 1}` : `${t.t(TAB_KEYS[d.tab])} · ${d.where}`;
         link.append(element("span", "where", place), element("span", "message", d.message));
         link.addEventListener("click", () => {
-          if (tab !== d.tab) showTab(d.tab);
+          if (view !== d.tab) showTab(d.tab);
           if (d.line !== null) editor.reveal(d.line, d.column, d.length);
         });
         item.append(link);
@@ -452,8 +491,8 @@ function start(
     doc.draft.setText("json", json);
     nameInput.value = doc.draft.name;
     markDirty();
-    if (!doc.draft.editable) tab = "json";
-    showTab(tab);
+    if (!doc.draft.editable) tab = view = "json";
+    showTab(view);
     runCheck();
   };
   const revertTo = (id: string | null) => {
@@ -510,7 +549,7 @@ function start(
     lastGood = null;
     reference?.setPreset(null);
     updateButtons();
-    showTab(tab);
+    showTab(view);
     runCheck();
     if (id && !options.keepUrl) {
       const url = new URL(location.href);

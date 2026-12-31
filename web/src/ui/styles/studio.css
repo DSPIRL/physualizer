@@ -811,3 +811,59 @@ button, select, input[type="text"] {
   color: var(--ink-primary);
   font-size: var(--text-xs);
 }
+
+.params-view {
+  height: 100%;
+  overflow: auto;
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--surface-editor);
+}
+
+.params-intro {
+  margin: 0 0 var(--sp-3);
+  color: var(--ink-muted);
+  font-size: var(--text-sm);
+}
+
+.params-list {
+  display: grid;
+  gap: var(--sp-2);
+}
+
+.param-row {
+  display: grid;
+  grid-template-columns: minmax(8rem, 1fr) minmax(8rem, 2fr) auto;
+  grid-template-areas: "label input value" "name name name";
+  align-items: center;
+  gap: 2px var(--sp-3);
+  padding: var(--sp-2) 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.param-row > label {
+  grid-area: label;
+  color: var(--ink-primary);
+}
+
+.param-row > .param-input {
+  grid-area: input;
+  justify-self: start;
+}
+
+.param-row > input[type="range"] {
+  justify-self: stretch;
+}
+
+.param-row > output {
+  grid-area: value;
+  min-width: 4ch;
+  text-align: right;
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.4 var(--font-mono);
+}
+
+.param-row > .param-id {
+  grid-area: name;
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.4 var(--font-mono);
+}
