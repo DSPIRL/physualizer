@@ -1,0 +1,410 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import fixtures from "../../../tests/fixtures/protocol_v1.json";
+import { AUTH_FAILED_CODE, type SocketLike } from "./client";
+import { idleStreamState, PhysualizerFeed, type PhysualizerFeedState, RequestFailure } from "./physualizer";
+import { PROTOCOL_MISMATCH_CODE } from "./protocol";
+import { physualizerFeedUrl } from "./url";
+
+class FakeSocket implements SocketLike {
+  binaryType: BinaryType = "blob";
+  onopen: ((event: Event) => void) | null = null;
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  onclose: ((event: CloseEvent) => void) | null = null;
+  onerror: ((event: Event) => void) | null = null;
+  sent: Record<string, unknown>[] = [];
+  closed = false;
+
+  constructor(readonly url: string) {}
+
+  send(data: string): void {
+    this.sent.push(JSON.parse(data) as Record<string, unknown>);
+  }
+
+  close(): void {
+    this.closed = true;
+  }
+
+  open(): void {
+    this.onopen?.(new Event("open"));
+  }
+
+  text(message: unknown): void {
+    this.onmessage?.({ data: JSON.stringify(message) } as MessageEvent);
+  }
+
+  binary(hex: string): void {
+    const bytes = new Uint8Array(hex.length / 2);
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+    this.onmessage?.({ data: bytes.buffer } as MessageEvent);
+  }
+
+  remoteClose(code: number, reason = ""): void {
+    this.onclose?.({ code, reason } as CloseEvent);
+  }
+}
+
+const server = Object.fromEntries(fixtures.server.map((entry) => [entry.name, entry.message]));
+const binary = Object.fromEntries(fixtures.binary.map((entry) => [entry.name, entry.hex]));
+
+function setup(token: string | null = "secret", player: string | null = null) {
+  const sockets: FakeSocket[] = [];
+  const states: [PhysualizerFeedState, string | undefined][] = [];
+  const pcm: number[] = [];
+  const beats: boolean[] = [];
+  const resets: (number | null)[] = [];
+  const flags: Readonly<Record<string, boolean>>[] = [];
+  const artwork: (string | null)[] = [];
+  const feed = new PhysualizerFeed({
+    url: "ws://ma/physualizer/ws",
+    token,
+    player,
+    createSocket: (url) => {
+      const socket = new FakeSocket(url);
+      sockets.push(socket);
+      return socket;
+    },
+    nowUs: () => 1_000,
+    random: () => 0.5,
+    handlers: {
+      onState: (state, detail) => states.push([state, detail]),
+      onPcm: (frame) => pcm.push(frame.sequence),
+      onBeat: (frame) => beats.push(frame.downbeat),
+      onStreamReset: (generation) => resets.push(generation),
+      onFlags: (value) => flags.push(value),
+      onArtwork: (frame) => artwork.push(frame.format),
+    },
+  });
+  return { feed, sockets, states, pcm, beats, resets, flags, artwork };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("PhysualizerFeed", () => {
+  it("authenticates, says hello and syncs the clock", () => {
+    const { feed, sockets } = setup("secret", "kitchen");
+    feed.start();
+    sockets[0]!.open();
+    expect(sockets[0]!.binaryType).toBe("arraybuffer");
+    expect(sockets[0]!.sent.slice(0, 3)).toEqual([
+      { type: "auth", token: "secret", player: "kitchen" },
+      { type: "client/hello", protocol: [1], player: "kitchen" },
+      { type: "client/time", client_us: 1_000 },
+    ]);
+    sockets[0]!.text({ type: "server/time", client_us: 1_000, received_us: 6_000, sent_us: 6_000 });
+    expect(feed.clock.offsetUs).toBe(5_000);
+  });
+
+  it("skips auth on an authenticated page", () => {
+    const { feed, sockets } = setup(null);
+    feed.start();
+    sockets[0]!.open();
+    expect(sockets[0]!.sent[0]).toEqual({ type: "client/hello", protocol: [1] });
+  });
+
+  it("passes the flags of the server's hello on", () => {
+    const { feed, sockets, flags } = setup();
+    feed.start();
+    sockets[0]!.open();
+    sockets[0]!.text(server["hello with flags"]);
+    expect(flags).toEqual([{ imported_shaders: true, debug_hud: false }]);
+  });
+
+  it("only passes frames of the current generation on", () => {
+    const { feed, sockets, pcm, beats, resets, states } = setup();
+    feed.start();
+    sockets[0]!.open();
+    sockets[0]!.text(server["hello"]);
+    expect(states.at(-1)?.[0]).toBe("waiting");
+    sockets[0]!.binary(binary["stereo pcm"]!);
+    expect(pcm).toEqual([]);
+
+    sockets[0]!.text(server["stream start"]);
+    sockets[0]!.binary(binary["stereo pcm"]!);
+    sockets[0]!.binary(binary["downbeat"]!);
+    sockets[0]!.binary(binary["beat"]!);
+    expect(pcm).toEqual([42]);
+    expect(beats).toEqual([true]);
+    expect(states.at(-1)?.[0]).toBe("streaming");
+
+    sockets[0]!.text(server["stream clear"]);
+    sockets[0]!.binary(binary["stereo pcm"]!);
+    expect(pcm).toEqual([42]);
+    expect(resets).toEqual([7, 8]);
+
+    sockets[0]!.text({ type: "stream/end", generation: 7 });
+    expect(feed.generation).toBe(8);
+    sockets[0]!.text(server["stream end"]);
+    expect(feed.generation).toBeNull();
+    expect(resets).toEqual([7, 8, null]);
+    expect(states.at(-1)).toEqual(["waiting", "Playback stopped"]);
+    expect(feed.stats.stale).toBe(3);
+  });
+
+  it("passes artwork on whatever the stream generation", () => {
+    const { feed, sockets, artwork } = setup();
+    feed.start();
+    sockets[0]!.open();
+    sockets[0]!.text(server["hello"]);
+    sockets[0]!.binary(binary["artwork jpeg"]!);
+    sockets[0]!.text(server["stream start"]);
+    sockets[0]!.binary(binary["artwork cleared"]!);
+    expect(artwork).toEqual(["jpeg", null]);
+    expect(feed.stats.malformed).toBe(0);
+  });
+
+  it("counts sequence gaps and malformed frames", () => {
+    const { feed, sockets } = setup();
+    feed.start();
+    sockets[0]!.open();
+    sockets[0]!.text(server["hello"]);
+    sockets[0]!.text(server["stream start"]);
+    sockets[0]!.binary(binary["stereo pcm"]!);
+    const later = binary["stereo pcm"]!.slice(0, 16) + "2c000000" + binary["stereo pcm"]!.slice(24);
+    sockets[0]!.binary(later);
+    sockets[0]!.binary(fixtures.malformed[2]!.hex);
+    expect(feed.stats).toMatchObject({ received: 2, gaps: 1, malformed: 1 });
+  });
+
+  it("explains why there is no audio", () => {
+    const { feed, sockets, states } = setup();
+    feed.start();
+    sockets[0]!.open();
+    sockets[0]!.text(server["hello"]);
+    sockets[0]!.text(server["status"]);
+    expect(states.at(-1)).toEqual(["waiting", "This source is not decoded by Music Assistant"]);
+  });
+
+  it("refuses a server without a common protocol and does not reconnect", () => {
+    const { feed, sockets, states } = setup();
+    feed.start();
+    sockets[0]!.open();
+    sockets[0]!.text(fixtures.future_hello);
+    expect(states.at(-1)?.[0]).toBe("incompatible");
+    expect(states.at(-1)?.[1]).toContain("protocol 2, 3");
+    expect(states.at(-1)?.[1]).toContain("3.0.0");
+    expect(sockets[0]!.closed).toBe(true);
+    sockets[0]!.remoteClose(1000);
+    vi.advanceTimersByTime(60_000);
+    expect(sockets).toHaveLength(1);
+  });
+
+  it("stops when the server refuses its protocol", () => {
+    const { feed, sockets, states } = setup();
+    feed.start();
+    sockets[0]!.open();
+    sockets[0]!.text(server["protocol error"]);
+    sockets[0]!.remoteClose(PROTOCOL_MISMATCH_CODE, "Unsupported protocol");
+    expect(states.at(-1)?.[0]).toBe("incompatible");
+    expect(states.at(-1)?.[1]).toContain("protocol 1");
+    vi.advanceTimersByTime(60_000);
+    expect(sockets).toHaveLength(1);
+  });
+
+  it("reports auth failure without reconnecting", () => {
+    const { feed, sockets, states } = setup();
+    feed.start();
+    sockets[0]!.open();
+    sockets[0]!.remoteClose(AUTH_FAILED_CODE, "Invalid or expired token");
+    expect(states.at(-1)).toEqual(["auth_failed", "Invalid or expired token"]);
+    vi.advanceTimersByTime(60_000);
+    expect(sockets).toHaveLength(1);
+  });
+
+  it("reconnects after a drop and ends the stream it had", () => {
+    const { feed, sockets, resets } = setup();
+    feed.start();
+    sockets[0]!.open();
+    sockets[0]!.text(server["hello"]);
+    sockets[0]!.text(server["stream start"]);
+    sockets[0]!.remoteClose(1006);
+    expect(resets).toEqual([7, null]);
+    vi.advanceTimersByTime(1_000);
+    expect(sockets).toHaveLength(2);
+  });
+
+  it("holds reports until the server has said hello", () => {
+    const { feed, sockets } = setup(null);
+    feed.report({ kind: "capability", webgl2: true });
+    feed.start();
+    sockets[0]!.open();
+    expect(sockets[0]!.sent.some((m) => m["type"] === "client/report")).toBe(false);
+    sockets[0]!.text(server["hello"]);
+    feed.report({ kind: "error", error: "shader" });
+    const reports = sockets[0]!.sent.filter((m) => m["type"] === "client/report");
+    expect(reports).toEqual([
+      { type: "client/report", report: { kind: "capability", webgl2: true } },
+      { type: "client/report", report: { kind: "error", error: "shader" } },
+    ]);
+  });
+
+  it("never puts the token in the address", () => {
+    const { feed, sockets } = setup("secret", "kitchen");
+    feed.start();
+    expect(sockets[0]!.url).not.toContain("secret");
+  });
+});
+
+function requestSetup(timeoutMs = 1_000) {
+  const sockets: FakeSocket[] = [];
+  const changes: [string, string][] = [];
+  const favourites: (readonly string[])[] = [];
+  const feed = new PhysualizerFeed({
+    url: "ws://ma/physualizer/ws",
+    token: null,
+    player: null,
+    requestTimeoutMs: timeoutMs,
+    createSocket: (url) => {
+      const socket = new FakeSocket(url);
+      sockets.push(socket);
+      return socket;
+    },
+    nowUs: () => 1_000,
+    random: () => 0.5,
+    handlers: {
+      onPresetsChanged: (change, id) => changes.push([change, id]),
+      onFavouritesChanged: (ids) => favourites.push(ids),
+    },
+  });
+  const requests = (socket: FakeSocket) => socket.sent.filter((m) => typeof m["id"] === "string");
+  return { feed, sockets, changes, favourites, requests };
+}
+
+async function failure(promise: Promise<unknown>): Promise<RequestFailure> {
+  try {
+    await promise;
+  } catch (error) {
+    expect(error).toBeInstanceOf(RequestFailure);
+    return error as RequestFailure;
+  }
+  throw new Error("expected the request to fail");
+}
+
+describe("PhysualizerFeed requests", () => {
+  it("holds requests until hello and resolves them by id", async () => {
+    const { feed, sockets, requests } = requestSetup();
+    feed.start();
+    const listed = feed.request("presets/list");
+    const got = feed.request("presets/get", { preset_id: "bundled:demo" });
+    sockets[0]!.open();
+    expect(requests(sockets[0]!)).toEqual([]);
+    sockets[0]!.text(server["hello"]);
+    expect(feed.supportsPresets).toBe(true);
+    expect(requests(sockets[0]!)).toEqual([
+      { type: "presets/list", id: "r1" },
+      { type: "presets/get", id: "r2", preset_id: "bundled:demo" },
+    ]);
+    sockets[0]!.text(server["result get"]);
+    sockets[0]!.text(server["result list"]);
+    expect(await listed).toEqual((server["result list"] as { data: unknown }).data);
+    expect(await got).toMatchObject({ id: "bundled:demo", preset: { format: 1 } });
+  });
+
+  it("rejects with the server's error", async () => {
+    const { feed, sockets } = requestSetup();
+    feed.start();
+    sockets[0]!.open();
+    sockets[0]!.text(server["hello"]);
+    for (let i = 0; i < 3; i++) void feed.request("presets/list").catch(() => undefined);
+    const saving = feed.request("presets/save", { preset_id: "user:x", preset: {} });
+    sockets[0]!.text(server["result error"]);
+    const error = await failure(saving);
+    expect(error.code).toBe("forbidden");
+    expect(error.message).toContain("administrator");
+  });
+
+  it("times out without an answer and ignores a late one", async () => {
+    const { feed, sockets } = requestSetup(500);
+    feed.start();
+    sockets[0]!.open();
+    sockets[0]!.text(server["hello"]);
+    const pending = feed.request("presets/list");
+    vi.advanceTimersByTime(500);
+    expect((await failure(pending)).code).toBe("timeout");
+    sockets[0]!.text(server["result list"]);
+  });
+
+  it("fails sent requests when the connection drops and resends held ones after reconnecting", async () => {
+    const { feed, sockets, requests } = requestSetup(60_000);
+    feed.start();
+    sockets[0]!.open();
+    sockets[0]!.text(server["hello"]);
+    const sent = feed.request("presets/list");
+    sockets[0]!.remoteClose(1006);
+    expect((await failure(sent)).code).toBe("disconnected");
+    const held = feed.request("display/get", { display_id: "wall-1" });
+    vi.advanceTimersByTime(1_000);
+    sockets[1]!.open();
+    sockets[1]!.text(server["hello"]);
+    expect(requests(sockets[1]!)).toEqual([{ type: "display/get", id: "r2", display_id: "wall-1" }]);
+    sockets[1]!.text({ ...server["result display"], id: "r2" });
+    expect(await held).toMatchObject({ display_id: "wall-1" });
+  });
+
+  it("refuses requests to a server without the preset store", async () => {
+    const { feed, sockets } = requestSetup();
+    feed.start();
+    const held = feed.request("presets/list");
+    sockets[0]!.open();
+    const { extensions: _, ...older } = server["hello"] as Record<string, unknown>;
+    sockets[0]!.text(older);
+    expect(feed.supportsPresets).toBe(false);
+    expect((await failure(held)).code).toBe("unsupported");
+    expect((await failure(feed.request("presets/list"))).code).toBe("unsupported");
+  });
+
+  it("fails everything when stopped", async () => {
+    const { feed } = requestSetup();
+    expect((await failure(feed.request("presets/list"))).code).toBe("stopped");
+    feed.start();
+    const held = feed.request("presets/list");
+    feed.stop();
+    expect((await failure(held)).code).toBe("stopped");
+  });
+
+  it("passes preset and favourite changes on", () => {
+    const { feed, sockets, changes, favourites } = requestSetup();
+    feed.start();
+    sockets[0]!.open();
+    sockets[0]!.text(server["hello"]);
+    sockets[0]!.text(server["presets changed"]);
+    sockets[0]!.text(server["presets deleted"]);
+    sockets[0]!.text(server["favourites changed"]);
+    expect(changes.map(([change]) => change)).toEqual(["saved", "deleted"]);
+    expect(favourites).toEqual([["bundled:demo"]]);
+  });
+});
+
+describe("physualizerFeedUrl", () => {
+  it("uses the provider route", () => {
+    expect(physualizerFeedUrl({ protocol: "https:", host: "ma:8095", pathname: "/physualizer/" }, "route")).toBe(
+      "wss://ma:8095/physualizer/ws",
+    );
+  });
+
+  it("stays under the Home Assistant Ingress path", () => {
+    const location = { protocol: "https:", host: "ha.example", pathname: "/api/hassio_ingress/AbC-123/physualizer/" };
+    expect(physualizerFeedUrl(location, "ingress")).toBe("wss://ha.example/api/hassio_ingress/AbC-123/physualizer/ws");
+  });
+
+  it("stays under the provider page", () => {
+    const location = { protocol: "http:", host: "ma:8095", pathname: "/provider_page/physualizer--abc/index.html" };
+    expect(physualizerFeedUrl(location, "page")).toBe("ws://ma:8095/provider_page/physualizer--abc/ws");
+    expect(physualizerFeedUrl({ ...location, pathname: "/provider_page/x/" }, "page")).toBe("ws://ma:8095/provider_page/x/ws");
+  });
+});
+
+describe("idleStreamState", () => {
+  it("tells pause, end and undecoded sources apart from waiting", () => {
+    expect(idleStreamState("paused")).toBe("paused");
+    expect(idleStreamState("idle")).toBe("ended");
+    expect(idleStreamState("external")).toBe("no_audio");
+    expect(idleStreamState("no_item")).toBe("waiting");
+    expect(idleStreamState(null)).toBe("waiting");
+  });
+});

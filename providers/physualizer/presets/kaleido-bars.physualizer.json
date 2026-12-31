@@ -1,0 +1,86 @@
+{
+  "format": 1,
+  "meta": {
+    "name": "Kaleido Bars",
+    "author": "Physualizer",
+    "licence": "Apache-2.0",
+    "intensity": "energetic",
+    "tags": [
+      "spectrum",
+      "kaleidoscope",
+      "feedback"
+    ],
+    "description": "Spectrum bars folded into a turning kaleidoscope that kicks on every beat."
+  },
+  "requires": [
+    "feedback",
+    "scene",
+    "expressions",
+    "params"
+  ],
+  "params": {
+    "segments": {
+      "type": "choice",
+      "options": [
+        "4",
+        "6",
+        "8",
+        "12"
+      ],
+      "default": "6",
+      "label": "Mirror segments"
+    },
+    "hue": {
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "step": 0.01,
+      "label": "Hue shift"
+    }
+  },
+  "code": "state spin = 0\nframe {\n  spin += time.dt * (0.08 + 0.5 * beat.pulse * beat.pulse)\n  let hue = params.hue + time.t * 0.03 + audio.centroid_slow * 0.4\n  feedback.zoom = 1.012 + 0.012 * beat.pulse\n  feedback.rotation = 0.004 + 0.01 * beat.pulse\n  feedback.decay = 0.72\n  feedback.warp = 0.1\n  bars.color = hsv(hue, 0.85, 0.6)\n  bars.y = -0.02\n  bars.height = 0.35 + 0.15 * min(2, audio.bass_fast)\n  bars.span = vec2(0.02, 0.95)\n  ring.color = hsv(hue + 0.5, 0.7, 0.55)\n  ring.ring_radius = 0.25 + 0.08 * min(2, audio.bass_fast)\n  ring.rotation = -spin * 2\n  shader.q1 = spin\n}\n",
+  "layers": {
+    "background": {
+      "shader": "void main() {\n  vec2 p = (v_uv - 0.5) * vec2(u_aspect, 1.0);\n  float glow = exp(-length(p) * 4.0) * (0.03 + 0.08 * u_beat_pulse);\n  fragColor = vec4(vec3(glow) * vec3(0.6, 0.5, 1.0), 1.0);\n}\n"
+    },
+    "feedback": {
+      "defaults": {
+        "decay": 0.72
+      }
+    },
+    "scene": {
+      "elements": [
+        {
+          "type": "spectrum",
+          "id": "bars",
+          "bars": 24,
+          "x0": 0.02,
+          "x1": 0.95,
+          "y": -0.02,
+          "height": 0.5,
+          "gap": 0.75,
+          "corner": 0.004,
+          "alpha": 0.3,
+          "additive": true
+        },
+        {
+          "type": "wave",
+          "id": "ring",
+          "mode": "ring",
+          "channel": 0,
+          "points": 128,
+          "ring_radius": 0.3,
+          "amplitude": 0.12,
+          "thickness": 0.004,
+          "alpha": 0.3,
+          "glow": 0.006,
+          "additive": true
+        }
+      ]
+    },
+    "post": {
+      "shader": "uniform sampler2D u_scene;\nvoid main() {\n  float segments = u_param_segments < 0.5 ? 4.0 : u_param_segments < 1.5 ? 6.0 : u_param_segments < 2.5 ? 8.0 : 12.0;\n  vec2 p = (v_uv - 0.5) * vec2(u_aspect, 1.0);\n  float r = length(p);\n  float a = atan(p.y, p.x) + u_q[0];\n  float wedge = 6.28318 / segments;\n  a = mod(a, wedge);\n  a = abs(a - wedge * 0.5);\n  vec2 q = vec2(cos(a), sin(a)) * r;\n  vec2 uv = q / vec2(u_aspect, 1.0) + 0.5;\n  vec3 color = texture(u_scene, clamp(uv, 0.0, 1.0)).rgb;\n  color *= 1.0 - r * r * 0.6;\n  fragColor = vec4(color, 1.0);\n}\n"
+    }
+  }
+}

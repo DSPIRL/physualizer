@@ -1,0 +1,39 @@
+# Physualizer
+
+A music visualizer plugin for [Music Assistant](https://www.music-assistant.io/) with a WebGL2 preset engine. See [SPEC.md](SPEC.md).
+
+## Setup
+
+Requires [mise](https://mise.jdx.dev/) and ffmpeg 8 or newer.
+
+```sh
+mise install
+mise run setup
+```
+
+## Run
+
+```sh
+mise run web:build   # build the web app into providers/physualizer/www
+mise run run         # dev-mode Music Assistant on http://localhost:8095 with the provider loaded
+```
+
+## Release
+
+```sh
+mise run release-dry   # build the release into dist/ and check it as the community catalog will
+```
+
+Pushing a tag `vX.Y.Z` that names the version in `pyproject.toml` runs `.github/workflows/release.yml`: it lints, tests, builds the web app, points the tag and the `release` branch at a release commit that adds `www/`, `LICENSE` and `THIRD_PARTY_NOTICES.txt` to the provider folder, and publishes the GitHub release the community catalog installs from. The web app is never committed on main, so the Music Assistant DEV SERVER add-on needs a ref that holds it: set its `provider_repo` option to `DSPIRL/physualizer@release` for the newest release or `DSPIRL/physualizer@vX.Y.Z` for one release. `dist/physualizer-X.Y.Z/` holds the same `providers/physualizer` tree.
+
+The server keeps its data in `.data/`; delete it to start over. On first start, create the admin user, add a music source and a player, then enable **Physualizer** under Settings > Plugins.
+
+The visualizer opens from Music Assistant's menu (Physualizer page), or at `http://localhost:8095/physualizer/` with a Music Assistant token.
+
+## Develop
+
+```sh
+mise run web:dev   # web app dev server
+mise run test      # Python and web tests
+mise run lint      # ruff, mypy, codespell, tsc
+```

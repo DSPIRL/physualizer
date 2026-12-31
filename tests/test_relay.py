@@ -1,0 +1,380 @@
+"""The relay WebSocket on a real server: auth, handshake, clock sync and reports."""
+
+import logging
+import sys
+from collections.abc import AsyncGenerator
+from pathlib import Path
+from typing import Any, cast
+
+import aiohttp
+import numpy as np
+import pytest
+from music_assistant_models.auth import Scope, UserRole
+from orjson import dumps, loads
+from physualizer.protocol import (
+    AUTH_FAILED_CODE,
+    PROTOCOL_MISMATCH_CODE,
+    SAMPLE_RATE,
+    PcmFrame,
+    unpack,
+)
+
+from music_assistant.controllers.webserver.helpers.auth_middleware import user_auth_context
+from music_assistant.mass import MusicAssistant
+from tests import DOMAIN
+
+FIXTURES = loads((Path(__file__).parent / "fixtures" / "protocol_v1.json").read_bytes())
+CLIENT = {entry["name"]: entry["message"] for entry in FIXTURES["client"]}
+
+FIXTURE_PRESETS = Path(__file__).parent / "fixtures" / "presets"
+REFUSED = "nope"
+
+
+@pytest.fixture
+async def relay_url(mass: MusicAssistant) -> str:
+    """Add the provider and return the address of its relay."""
+    await mass.config.setup_provider(DOMAIN)
+    store = cast("Any", mass.get_provider(DOMAIN)).store
+    store.bundled_dir = FIXTURE_PRESETS
+    await store.load()
+    return mass.webserver.base_url.replace("http", "ws", 1) + "/physualizer/ws"
+
+
+@pytest.fixture
+async def token(mass: MusicAssistant) -> str:
+    """Return a long-lived token of a new user."""
+    user = await mass.webserver.auth.create_user("viewer")
+    return await mass.webserver.auth.create_token(user, "physualizer test", is_long_lived=True)
+
+
+@pytest.fixture
+async def session() -> AsyncGenerator[aiohttp.ClientSession]:
+    """Return an HTTP client."""
+    async with aiohttp.ClientSession() as client:
+        yield client
+
+
+async def _receive(ws: aiohttp.ClientWebSocketResponse) -> dict[str, Any]:
+    """Return the next text message."""
+    msg = await ws.receive(timeout=5)
+    assert msg.type == aiohttp.WSMsgType.TEXT, msg
+    result: dict[str, Any] = loads(msg.data)
+    return result
+
+
+async def _send(ws: aiohttp.ClientWebSocketResponse, **data: Any) -> None:
+    """Send a text message."""
+    await ws.send_str(dumps(data).decode())
+
+
+async def test_bad_token_is_refused(relay_url: str, session: aiohttp.ClientSession) -> None:
+    """A wrong token closes the connection with the auth failure code."""
+    async with session.ws_connect(relay_url) as ws:
+        await _send(ws, type="auth", token=REFUSED)
+        msg = await ws.receive(timeout=5)
+        assert msg.type == aiohttp.WSMsgType.CLOSE
+        assert ws.close_code == AUTH_FAILED_CODE
+
+
+def _relay_module(mass: MusicAssistant) -> Any:
+    """Return the relay module as the running provider imported it."""
+    provider = cast("Any", mass.get_provider(DOMAIN))
+    return sys.modules[type(provider._relay).__module__]
+
+
+async def test_ingress_needs_no_auth_message(
+    mass: MusicAssistant,
+    relay_url: str,
+    session: aiohttp.ClientSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An Ingress connection is signed in by Home Assistant and gets hello without auth_ok."""
+    user = await mass.webserver.auth.create_user("ha person")
+
+    async def signed_in(_request: Any) -> Any:
+        return user
+
+    relay = _relay_module(mass)
+    monkeypatch.setattr(relay, "is_request_from_ingress", lambda _request: True)
+    monkeypatch.setattr(relay, "get_authenticated_user", signed_in)
+    async with session.ws_connect(relay_url) as ws:
+        greeting = await _receive(ws)
+        assert greeting["type"] == "hello"
+        assert greeting["user"] == "ha person"
+
+
+async def test_ingress_without_user_is_refused(
+    mass: MusicAssistant,
+    relay_url: str,
+    session: aiohttp.ClientSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An Ingress connection that Home Assistant did not sign in is closed with the auth code."""
+
+    async def nobody(_request: Any) -> None:
+        return None
+
+    relay = _relay_module(mass)
+    monkeypatch.setattr(relay, "is_request_from_ingress", lambda _request: True)
+    monkeypatch.setattr(relay, "get_authenticated_user", nobody)
+    async with session.ws_connect(relay_url) as ws:
+        msg = await ws.receive(timeout=5)
+        assert msg.type == aiohttp.WSMsgType.CLOSE
+        assert ws.close_code == AUTH_FAILED_CODE
+
+
+async def test_handshake_and_clock(
+    relay_url: str, session: aiohttp.ClientSession, token: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """After auth the server says hello, answers clock pings and logs reports."""
+    caplog.set_level(logging.INFO)
+    async with session.ws_connect(relay_url) as ws:
+        await _send(ws, type="auth", token=token)
+        assert await _receive(ws) == {"type": "auth_ok"}
+        greeting = await _receive(ws)
+        assert greeting["type"] == "hello"
+        assert greeting["protocol"] == 1
+        assert greeting["user"] == "viewer"
+        assert greeting["audio"] == {"sample_rate": 22050, "channels": 2, "frame_samples": 1024}
+        assert "flags" not in greeting
+
+        await _send(ws, type="client/hello", protocol=[1])
+        assert await _receive(ws) == {"type": "status", "state": "no_player"}
+
+        await _send(ws, type="client/time", client_us=1234)
+        reply = await _receive(ws)
+        assert reply["type"] == "server/time"
+        assert reply["client_us"] == 1234
+        assert reply["sent_us"] >= reply["received_us"] >= greeting["server_us"]
+
+        await _send(ws, type="client/report", report={"webgl2": True, "token": token})
+        await _send(ws, type="client/time", client_us=1)
+        await _receive(ws)
+    reports = [r.getMessage() for r in caplog.records if "Viewer report" in r.getMessage()]
+    assert reports == ["Viewer report from viewer@127.0.0.1: webgl2=True"]
+    assert token not in caplog.text
+
+
+async def test_unsupported_protocol(
+    relay_url: str, session: aiohttp.ClientSession, token: str
+) -> None:
+    """A client without a common protocol version is told which ones the server speaks."""
+    async with session.ws_connect(relay_url) as ws:
+        await _send(ws, type="auth", token=token)
+        await _receive(ws)
+        await _receive(ws)
+        await _send(ws, type="client/hello", protocol=[99])
+        error = await _receive(ws)
+        assert error["code"] == "protocol"
+        assert error["supported"] == [1]
+        msg = await ws.receive(timeout=5)
+        assert msg.type == aiohttp.WSMsgType.CLOSE
+        assert ws.close_code == PROTOCOL_MISMATCH_CODE
+
+
+async def test_unknown_player(relay_url: str, session: aiohttp.ClientSession, token: str) -> None:
+    """Naming a player that does not exist is an error, not a silent wait."""
+    async with session.ws_connect(relay_url) as ws:
+        await _send(ws, type="auth", token=token, player="nobody")
+        await _receive(ws)
+        await _receive(ws)
+        await _send(ws, type="client/hello", protocol=[1])
+        assert (await _receive(ws))["code"] == "no_player"
+
+
+@pytest.mark.usefixtures("playing")
+async def test_streams_pcm(relay_url: str, session: aiohttp.ClientSession, token: str) -> None:
+    """A viewer of a playing player gets metadata, a stream and timed stereo PCM frames."""
+    async with session.ws_connect(relay_url) as ws:
+        await _send(ws, type="auth", token=token)
+        await _receive(ws)
+        greeting = await _receive(ws)
+        await _send(ws, type="client/hello", protocol=[1], player="fake")
+        texts: list[dict[str, Any]] = []
+        frames: list[PcmFrame] = []
+        while len(frames) < 40:
+            msg = await ws.receive(timeout=10)
+            if msg.type == aiohttp.WSMsgType.TEXT:
+                texts.append(loads(msg.data))
+            elif isinstance(frame := unpack(msg.data), PcmFrame):
+                frames.append(frame)
+    kinds = [text["type"] for text in texts]
+    assert kinds[0] == "player"
+    assert "track" in kinds
+    assert "palette" in kinds
+    start = next(text for text in texts if text["type"] == "stream/start")
+    assert {frame.generation for frame in frames} == {start["generation"]}
+    assert [frame.sequence for frame in frames] == list(range(40))
+    assert {(frame.sample_rate, frame.channels) for frame in frames} == {(SAMPLE_RATE, 2)}
+    step = 1024 / SAMPLE_RATE * 1_000_000
+    gaps = np.diff([frame.timestamp_us for frame in frames])
+    assert np.allclose(gaps, step, atol=2)
+    assert abs(frames[0].timestamp_us - greeting["server_us"]) < 2_000_000
+    audio = np.frombuffer(b"".join(frame.samples for frame in frames), dtype="<i2")
+    left = audio[0::2].astype(np.float32)
+    spectrum = np.abs(np.fft.rfft(left * np.hanning(left.size)))
+    peak = np.fft.rfftfreq(left.size, 1 / SAMPLE_RATE)[int(np.argmax(spectrum))]
+    assert abs(peak - 440) < 2
+
+
+@pytest.mark.usefixtures("relay_url")
+async def test_page_mode(mass: MusicAssistant, session: aiohttp.ClientSession) -> None:
+    """The provider page's socket needs no auth message: the page session already has a user."""
+    user = await mass.webserver.auth.create_user("pager")
+    provider = next(p for p in mass.providers if p.domain == DOMAIN)
+    address = mass.webserver.provider_pages.create_address(
+        user.user_id, provider, Scope.PLAYERS_READ
+    )
+    url = f"{mass.webserver.base_url}/{address}ws".replace("http", "ws", 1)
+    async with session.ws_connect(url) as ws:
+        greeting = await _receive(ws)
+        assert greeting["type"] == "hello"
+        assert greeting["user"] == "pager"
+        await _send(ws, type="client/hello", protocol=[1])
+        assert await _receive(ws) == {"type": "status", "state": "no_player"}
+
+
+async def _viewer(
+    session: aiohttp.ClientSession, relay_url: str, token: str
+) -> aiohttp.ClientWebSocketResponse:
+    """Return a greeted viewer connection."""
+    ws = await session.ws_connect(relay_url)
+    await _send(ws, type="auth", token=token)
+    assert await _receive(ws) == {"type": "auth_ok"}
+    assert (await _receive(ws))["extensions"] == ["presets", "artwork"]
+    await _send(ws, type="client/hello", protocol=[1])
+    assert (await _receive(ws))["type"] == "status"
+    return ws
+
+
+async def _ask(ws: aiohttp.ClientWebSocketResponse, **request: Any) -> dict[str, Any]:
+    """Send a request and return its result, skipping other messages."""
+    await _send(ws, **request)
+    while True:
+        reply = await _receive(ws)
+        if reply["type"] == "result" and reply["id"] == request["id"]:
+            return reply
+
+
+async def _user_token(mass: MusicAssistant, name: str, role: str = UserRole.USER) -> str:
+    """Return a long-lived token of a new user."""
+    user = await mass.webserver.auth.create_user(name, role=role)
+    return await mass.webserver.auth.create_token(user, "physualizer test", is_long_lived=True)
+
+
+async def test_preset_requests(
+    mass: MusicAssistant,
+    relay_url: str,
+    session: aiohttp.ClientSession,
+    token: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The fixtures' requests run against a real server, with ownership and broadcasts."""
+    other = await _user_token(mass, "other")
+    admin = await _user_token(mass, "boss", UserRole.ADMIN)
+    viewer = await _viewer(session, relay_url, token)
+    watcher = await _viewer(session, relay_url, other)
+    boss = await _viewer(session, relay_url, admin)
+    try:
+        listed = await _ask(viewer, **CLIENT["presets list"])
+        assert listed["ok"] is True
+        assert [p["id"] for p in listed["data"]["presets"]] == ["bundled:demo"]
+        got = await _ask(viewer, **CLIENT["presets get"])
+        assert got["data"]["preset"]["meta"]["name"] == "Demo"
+
+        created = await _ask(viewer, **CLIENT["presets create"])
+        assert created["ok"] is True
+        preset_id = created["data"]["id"]
+        assert created["data"]["owner"]["name"] == "viewer"
+        assert await _receive(watcher) == {
+            "type": "presets/changed",
+            "change": "saved",
+            "id": preset_id,
+        }
+
+        refused = await _ask(watcher, **{**CLIENT["presets update"], "preset_id": preset_id})
+        assert refused == {
+            "type": "result",
+            "id": "r4",
+            "ok": False,
+            "error": {
+                "code": "forbidden",
+                "message": "Only its author or an administrator may change it",
+            },
+        }
+        refused = await _ask(watcher, **{**CLIENT["presets delete"], "preset_id": preset_id})
+        assert refused["error"]["code"] == "forbidden"
+        listed = await _ask(watcher, **CLIENT["presets list"])
+        assert listed["data"]["presets"][-1]["editable"] is False
+
+        updated = await _ask(boss, **{**CLIENT["presets update"], "preset_id": preset_id})
+        assert updated["data"]["owner"]["name"] == "viewer"
+        assert updated["data"]["editable"] is True
+
+        favourite = await _ask(viewer, **CLIENT["favourites set"])
+        assert favourite["data"] == {"favourites": ["bundled:demo"]}
+        listed = await _ask(watcher, **CLIENT["presets list"])
+        assert listed["data"]["favourites"] == []
+
+        display = await _ask(watcher, **CLIENT["display set"])
+        assert display["data"]["settings"] == CLIENT["display set"]["settings"]
+        display = await _ask(viewer, **CLIENT["display get"])
+        assert display["data"]["settings"]["timer_seconds"] == 90
+
+        deleted = await _ask(viewer, **{**CLIENT["presets delete"], "preset_id": preset_id})
+        assert deleted["data"] == {"id": preset_id}
+        future = {**CLIENT["presets create"], "preset": {"format": 2, "meta": {"name": "F"}}}
+        assert (await _ask(viewer, **future))["error"]["code"] == "unsupported_format"
+        bundled = {**CLIENT["presets update"], "preset_id": "bundled:demo"}
+        assert (await _ask(boss, **bundled))["error"]["code"] == "read_only"
+
+        await _send(viewer, type="presets/list")
+        assert await _receive(viewer) == {
+            "type": "result",
+            "id": None,
+            "ok": False,
+            "error": {"code": "bad_request", "message": "A request needs an id"},
+        }
+    finally:
+        for ws in (viewer, watcher, boss):
+            await ws.close()
+    stored = Path(mass.storage_path) / "physualizer"
+    assert (stored / "displays.json").exists()
+    assert token not in caplog.text
+    for path in stored.rglob("*"):
+        if path.is_file():
+            assert token.encode() not in path.read_bytes()
+
+
+async def test_disabled_user_cannot_change_presets(
+    mass: MusicAssistant, relay_url: str, session: aiohttp.ClientSession
+) -> None:
+    """A request after the account was disabled is refused, not run with a stale role."""
+    user = await mass.webserver.auth.create_user("leaver")
+    token = await mass.webserver.auth.create_token(user, "physualizer test", is_long_lived=True)
+    ws = await _viewer(session, relay_url, token)
+    try:
+        admin = await mass.webserver.auth.create_user("remover", role=UserRole.ADMIN)
+        with user_auth_context(admin):
+            await mass.webserver.auth.disable_user(user.user_id)
+        refused = await _ask(ws, **CLIENT["presets create"])
+        assert refused["error"]["code"] == "forbidden"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.usefixtures("relay_url")
+async def test_page_mode_presets(mass: MusicAssistant, session: aiohttp.ClientSession) -> None:
+    """A provider page connection acts as the page's user."""
+    user = await mass.webserver.auth.create_user("pageowner")
+    provider = next(p for p in mass.providers if p.domain == DOMAIN)
+    address = mass.webserver.provider_pages.create_address(
+        user.user_id, provider, Scope.PLAYERS_READ
+    )
+    url = f"{mass.webserver.base_url}/{address}ws".replace("http", "ws", 1)
+    async with session.ws_connect(url) as ws:
+        await _receive(ws)
+        await _send(ws, type="client/hello", protocol=[1])
+        await _receive(ws)
+        created = await _ask(ws, **CLIENT["presets create"])
+        assert created["data"]["owner"] == {"id": user.user_id, "name": "pageowner"}

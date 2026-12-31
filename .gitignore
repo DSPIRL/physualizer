@@ -1,0 +1,18 @@
+__pycache__/
+*.py[co]
+.venv/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.coverage
+# the data of the server that `scripts/run.sh` starts
+.data/
+.DS_Store
+node_modules/
+web/dist/
+web/coverage/
+# the built web app, written by `mise run web:build`
+providers/physualizer/www/
+*.log
+# the release that `mise run release-dry` assembles
+dist/

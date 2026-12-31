@@ -1,0 +1,349 @@
+{
+  "manifest": {
+    "name": "Physualizer",
+    "description": "A music visualizer with a preset engine: shaders, feedback, shapes and simple physics that react to what a player is playing. The audio is read from the PCM Music Assistant already decodes for playback, so it works whatever protocol the player renders over."
+  },
+  "config_entries": {
+    "flag_beat_estimation": {
+      "label": "Beat estimation",
+      "description": "Estimate beats from the audio when Music Assistant sends none. A display's flags address parameter still wins.",
+      "options": {
+        "default": "Default",
+        "on": "On",
+        "off": "Off"
+      }
+    },
+    "flag_imported_shaders": {
+      "label": "Imported shaders",
+      "description": "Let presets that were not bundled run their own shaders. A display's flags address parameter still wins.",
+      "options": {
+        "default": "Default",
+        "on": "On",
+        "off": "Off"
+      }
+    },
+    "flag_legacy_milkdrop": {
+      "label": "Legacy MilkDrop presets",
+      "description": "Play imported MilkDrop (Butterchurn) presets in an isolated worker and offer their import. Needs the preset store. A display's flags address parameter still wins.",
+      "options": {
+        "default": "Default",
+        "on": "On",
+        "off": "Off"
+      }
+    },
+    "flag_preset_store": {
+      "label": "Preset store",
+      "description": "Keep presets, favourites and display settings in the server's shared preset store. A display's flags address parameter still wins.",
+      "options": {
+        "default": "Default",
+        "on": "On",
+        "off": "Off"
+      }
+    },
+    "flag_particles": {
+      "label": "Particles",
+      "description": "Run particle emitters in presets. A display's flags address parameter still wins.",
+      "options": {
+        "default": "Default",
+        "on": "On",
+        "off": "Off"
+      }
+    },
+    "flag_text_labels": {
+      "label": "Text labels",
+      "description": "Show text labels, such as the track title, in presets. A display's flags address parameter still wins.",
+      "options": {
+        "default": "Default",
+        "on": "On",
+        "off": "Off"
+      }
+    },
+    "flag_spectrogram": {
+      "label": "Spectrum history for presets",
+      "description": "Give preset shaders the last few seconds of the spectrum, for waterfall views. A display's flags address parameter still wins.",
+      "options": {
+        "default": "Default",
+        "on": "On",
+        "off": "Off"
+      }
+    },
+    "flag_hud": {
+      "label": "Controls",
+      "description": "Show the auto-hiding controls, keyboard shortcuts, help and swipe gestures. A display's flags address parameter still wins.",
+      "options": {
+        "default": "Default",
+        "on": "On",
+        "off": "Off"
+      }
+    },
+    "flag_embed_mode": {
+      "label": "Embed mode",
+      "description": "Honour embed=1: a compact, transparent page without controls, for dashboard cards. A display's flags address parameter still wins.",
+      "options": {
+        "default": "Default",
+        "on": "On",
+        "off": "Off"
+      }
+    },
+    "flag_safe_mode": {
+      "label": "Safe Mode",
+      "description": "Offer Safe Mode: bundled presets only, flash limiting and no camera shake; on when the device asks for reduced motion. A display's flags address parameter still wins.",
+      "options": {
+        "default": "Default",
+        "on": "On",
+        "off": "Off"
+      }
+    },
+    "flag_tap_sync": {
+      "label": "Tap to sync",
+      "description": "Offer the tap-to-sync helper for a display's sync offset. Needs the controls. A display's flags address parameter still wins.",
+      "options": {
+        "default": "Default",
+        "on": "On",
+        "off": "Off"
+      }
+    },
+    "flag_customizer": {
+      "label": "Customizer",
+      "description": "Offer the Customizer for a preset's settings, with live preview and Save as. Needs the controls. A display's flags address parameter still wins.",
+      "options": {
+        "default": "Default",
+        "on": "On",
+        "off": "Off"
+      }
+    },
+    "flag_studio": {
+      "label": "Studio",
+      "description": "Offer the authoring Studio on desktop browsers. A display's flags address parameter still wins.",
+      "options": {
+        "default": "Default",
+        "on": "On",
+        "off": "Off"
+      }
+    },
+    "flag_ingress": {
+      "label": "Home Assistant Ingress",
+      "description": "Connect through Home Assistant Ingress, signed in by Home Assistant, when the page is opened there. A display's flags address parameter still wins.",
+      "options": {
+        "default": "Default",
+        "on": "On",
+        "off": "Off"
+      }
+    },
+    "flag_frame_feed": {
+      "label": "Live audio in the app's page",
+      "description": "Stream live audio and the preset store to the page Music Assistant shows in its own frame, over the app's relayed requests. A display's flags address parameter still wins.",
+      "options": {
+        "default": "Default",
+        "on": "On",
+        "off": "Off"
+      }
+    },
+    "flag_studio_listen": {
+      "label": "Listen to Studio test loops",
+      "description": "Let the Studio play its test loops aloud. A display's flags address parameter still wins.",
+      "options": {
+        "default": "Default",
+        "on": "On",
+        "off": "Off"
+      }
+    },
+    "flag_debug_hud": {
+      "label": "Diagnostics overlay",
+      "description": "Show feed, clock and audio diagnostics on screen. A display's flags address parameter still wins.",
+      "options": {
+        "default": "Default",
+        "on": "On",
+        "off": "Off"
+      }
+    }
+  },
+  "viewer": {
+    "title": "Physualizer",
+    "status": {
+      "connecting": "Connecting to Music Assistant…",
+      "reconnecting": "Lost the connection to Music Assistant. Reconnecting…",
+      "unreachable": "Cannot reach Music Assistant. Still trying to connect…",
+      "waiting": "Waiting for playback",
+      "auth_failed": "Music Assistant refused the token",
+      "incompatible": "This display and the Physualizer plugin do not speak the same protocol",
+      "stopped": "Disconnected",
+      "no_feed": "No audio feed is enabled.",
+      "dev_feed_page": "The development audio feed needs the /physualizer/ page with a token.",
+      "framed": "Live audio needs this page in its own window: choose “Open in its own window” from the page menu above.",
+      "frame_feed_failed": "Live audio could not reach this page through the app. Choose “Open in its own window” from the page menu above.",
+      "no_webgl2": "This browser cannot show Physualizer: it does not support WebGL2.",
+      "no_webgl2_hint": "Try a current version of Firefox, Chrome, Edge or Safari, and check that hardware acceleration is turned on.",
+      "no_presets": "No bundled presets could be loaded.",
+      "default_failed": "The default preset could not start.",
+      "preset_failed": "“{0}” could not run",
+      "preset_quarantined": "“{0}” was set aside after the graphics context was lost",
+      "preset_rejected": "Some saved presets cannot run on this display",
+      "store_unavailable": "The preset store is unavailable; showing bundled presets only.",
+      "storage_failed": "Could not save to Music Assistant: {0}. Nothing was changed.",
+      "context_lost": "The graphics context was lost. Restarting…",
+      "context_restored": "Graphics restored; started a bundled preset.",
+      "no_audio": "This source is not decoded by Music Assistant, so there is no audio to show.",
+      "no_preset_in_safe_mode": "No preset is available in Safe Mode.",
+      "preset_saved": "Saved “{0}”"
+    },
+    "detail": {
+      "idle": "Nothing is playing",
+      "paused": "Paused",
+      "no_queue": "The player has no queue",
+      "no_item": "Nothing is loaded",
+      "external": "This source is not decoded by Music Assistant",
+      "no_player": "No player is playing",
+      "starting": "Starting",
+      "waiting_for_playback": "Waiting for playback",
+      "playback_stopped": "Playback stopped"
+    },
+    "token": {
+      "heading": "Connect to Music Assistant",
+      "hint": "Paste a Music Assistant long-lived token (Profile → Tokens).",
+      "placeholder": "Token",
+      "label": "Music Assistant token",
+      "remember": "Remember on this device",
+      "connect": "Connect",
+      "refused": "That token was refused. Check it and try again."
+    },
+    "hud": {
+      "previous": "Previous preset",
+      "next": "Next preset",
+      "pause": "Pause",
+      "resume": "Resume",
+      "favourite": "Add to favourites",
+      "unfavourite": "Remove from favourites",
+      "safe_mode": "Safe Mode",
+      "safe_on": "Safe Mode on",
+      "safe_off": "Safe Mode off",
+      "fullscreen": "Fullscreen",
+      "sync": "Sync",
+      "help": "Keyboard shortcuts",
+      "player": "Player: {0}",
+      "player_auto": "Following whichever player is playing",
+      "player_pinned": "Staying on this player",
+      "pin_player": "Stay on this player",
+      "follow_player": "Follow whichever player is playing",
+      "no_player": "No player",
+      "paused": "Paused",
+      "offset": "Sync offset {0} ms",
+      "import_milkdrop": "Import a MilkDrop preset",
+      "customize": "Customize this preset",
+      "studio": "Open in the Studio"
+    },
+    "help": {
+      "title": "Keyboard shortcuts",
+      "close": "Close",
+      "next": "Next preset",
+      "previous": "Previous preset",
+      "pause": "Pause or resume",
+      "fullscreen": "Fullscreen",
+      "hud": "Show or hide the controls",
+      "safe": "Safe Mode on or off",
+      "favourite": "Favourite the preset",
+      "sync": "Tap to sync",
+      "player": "Stay on this player or follow the playing one",
+      "help": "Show this help",
+      "swipe": "Swipe left or right to change presets",
+      "customize": "Customize this preset",
+      "studio": "Open this preset in the Studio"
+    },
+    "sync": {
+      "title": "Tap to sync",
+      "hint": "Tap the button, Space or T on the beat you hear, at least {0} times.",
+      "tap": "Tap",
+      "taps": "{0} taps",
+      "no_beats": "No beats are coming from the music yet. Play something with a clear beat.",
+      "result": "Measured offset: {0} ms",
+      "uncertain": "The taps did not line up with the beats. Try again.",
+      "current": "Current offset: {0} ms",
+      "save": "Save",
+      "reset": "Reset to 0",
+      "cancel": "Cancel",
+      "earlier": "−10 ms",
+      "later": "+10 ms",
+      "saved": "Sync offset saved: {0} ms"
+    },
+    "legacy": {
+      "title": "Import a MilkDrop preset",
+      "hint": "Choose or drop a Butterchurn preset (.json), or paste its JSON. MilkDrop presets run their own code, kept apart from this page. Safe Mode never shows them.",
+      "file": "Preset file",
+      "drop": "Drop a Butterchurn .json file here",
+      "paste": "Or paste the preset JSON",
+      "name": "Name",
+      "intensity": "Intensity",
+      "intensity_chill": "Chill",
+      "intensity_energetic": "Energetic",
+      "intensity_high_flash": "High flash",
+      "import": "Import",
+      "cancel": "Cancel",
+      "saving": "Saving…",
+      "imported": "Imported “{0}”",
+      "empty": "Choose a file or paste a preset first.",
+      "too_large": "The preset is larger than 256 KiB.",
+      "milk_text": ".milk files are not supported yet. Convert the preset to Butterchurn JSON first.",
+      "invalid_json": "This is not valid JSON.",
+      "not_butterchurn": "This does not look like a Butterchurn preset.",
+      "invalid": "The preset cannot be used:",
+      "save_failed": "The preset was not saved: {0}"
+    },
+    "customizer": {
+      "title": "Customize “{0}”",
+      "no_params": "This preset has no settings to change.",
+      "name": "Name of the copy",
+      "copy_name": "{0} (custom)",
+      "save_as": "Save as new preset",
+      "saving": "Saving…",
+      "reset": "Reset",
+      "close": "Close",
+      "no_store": "Saving needs the preset store on the Music Assistant server.",
+      "name_required": "Give the copy a name.",
+      "save_failed": "Could not save: {0}. Nothing was changed."
+    },
+    "studio": {
+      "title": "Physualizer Studio",
+      "desktop_only": "The Studio needs a desktop browser with a mouse and a window at least 1024 pixels wide.",
+      "back": "Back to the visualizer",
+      "preset": "Preset",
+      "name": "Name",
+      "tab_code": "Code",
+      "tab_background": "Background",
+      "tab_feedback": "Feedback",
+      "tab_post": "Post",
+      "tab_json": "JSON",
+      "editor_label": "{0} editor",
+      "no_layer": "This preset has no {0} layer. Type a shader to add one.",
+      "ok": "No problems. The preview runs this version.",
+      "problems": "Problems: {0}. The preview keeps the last working version.",
+      "checking": "Checking…",
+      "shaders_off": "Imported shaders are turned off, so the preview cannot run these shaders. They were still compiled to check them.",
+      "audio": "Audio",
+      "audio_live": "Live from Music Assistant",
+      "audio_kick": "Test loop: 120 BPM kick and hat",
+      "audio_sweep": "Test loop: sine sweep",
+      "audio_noise": "Test loop: noise bursts",
+      "audio_silence": "Silence",
+      "listen": "Listen",
+      "test_album": "Test Album",
+      "volume": "Volume",
+      "inputs": "Input overrides",
+      "override": "Override {0}",
+      "beat": "Beat",
+      "downbeat": "Downbeat",
+      "save": "Save",
+      "save_as": "Save as new",
+      "export": "Export file",
+      "saved": "Saved “{0}”",
+      "save_failed": "Could not save: {0}. Your edits are still here; export them to keep a copy.",
+      "no_store": "Not connected to the preset store; you can still export a file.",
+      "read_only": "Bundled presets are read-only; use Save as new.",
+      "unsaved": "Unsaved changes",
+      "runtime": "While running: {0}",
+      "disabled": "The Studio is turned off.",
+      "connect": "Connect to Music Assistant",
+      "connected": "Connected to the preset store",
+      "discard": "Discard your unsaved changes?"
+    }
+  }
+}

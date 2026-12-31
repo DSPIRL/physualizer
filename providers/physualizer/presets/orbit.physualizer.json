@@ -1,0 +1,94 @@
+{
+  "format": 1,
+  "meta": {
+    "name": "Orbit",
+    "author": "Physualizer",
+    "licence": "Apache-2.0",
+    "intensity": "energetic",
+    "tags": [
+      "waveform",
+      "feedback"
+    ],
+    "description": "Waveform rings orbiting in a warped feedback trail, with ripples on downbeats."
+  },
+  "requires": [
+    "feedback",
+    "scene",
+    "expressions"
+  ],
+  "params": {
+    "hue": {
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "step": 0.01,
+      "label": "Hue shift"
+    },
+    "shake": {
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 1,
+      "step": 0.05,
+      "label": "Downbeat shake"
+    }
+  },
+  "code": "state zoom = 1\nstate zv = 0\nstate spawn = 0\nstate last_db = 0\nstate spawned_at = -100\n\nframe {\n  let bass = min(2.5, audio.bass_fast)\n  let target = 1 + 0.08 * beat.downbeat + 0.03 * min(2, audio.bass_fast)\n  zv += (90 * (target - zoom) - 14 * zv) * time.dt\n  zoom += zv * time.dt\n  camera.zoom = zoom\n  camera.rotation = 0.12 * sin(time.t * 0.15) + 0.04 * sin(time.t * 0.37)\n  camera.shake = 0.5 * beat.downbeat * beat.downbeat * params.shake\n\n  let fire = beat.downbeat > 0.95 && last_db <= 0.95\n  spawn = if(fire, mod(spawn + 1, 8), spawn)\n  spawned_at = if(fire, time.t, spawned_at)\n  last_db = beat.downbeat\n\n  let hue = time.t * 0.04 + audio.centroid_slow * 0.6 + params.hue\n  feedback.zoom = 1.006 + 0.01 * min(2, audio.bass_fast)\n  feedback.rotation = 0.002 + 0.004 * (audio.mid_slow - 1)\n  feedback.warp = 0.25 + 0.4 * min(2, audio.treb_fast)\n\n  ring.ring_radius = 0.36 + 0.06 * bass\n  ring.rotation = time.t * 0.3\n  ring.color = hsv(hue, 0.8, 0.8)\n  echo.ring_radius = 0.36 + 0.06 * bass\n  echo.rotation = -time.t * 0.3\n  echo.color = hsv(hue + 0.5, 0.7, 0.8)\n  core.active = 1\n}\n\neach core {\n  core.radius = 0.04 + 0.08 * beat.pulse\n  core.color = hsv(time.t * 0.04 + 0.15 + params.hue, 0.5, 0.7)\n  core.alpha = 0.25 + 0.35 * beat.pulse\n  core.glow = 0.02 + 0.03 * beat.pulse\n}\n\neach ripples {\n  state born = -100\n  born = if(ripples.index == spawn && spawned_at == time.t, time.t, born)\n  let age = time.t - born\n  ripples.radius = 0.1 + age * 0.9 + age * age * 0.45\n  ripples.alpha = clamp(1 - age * 0.9, 0, 1) * 0.4\n  ripples.color = hsv(born * 0.05 + params.hue, 0.6, 0.8)\n}\n",
+  "layers": {
+    "background": {
+      "shader": "void main() {\n  vec2 p = (v_uv - 0.5) * vec2(u_aspect, 1.0);\n  float r = length(p);\n  float hue = u_time * 0.02 + u_audio_centroid_slow * 0.5;\n  vec3 tint = 0.5 + 0.5 * cos(6.28318 * (vec3(0.0, 0.33, 0.67) + hue));\n  float rings = smoothstep(0.7, 1.0, sin(r * 24.0 - u_time * 2.0 - u_audio_bass_fast * 2.5));\n  vec3 color = tint * (0.012 + 0.05 * rings * clamp(u_audio_bass_slow, 0.0, 2.0));\n  color += tint * 0.04 * u_beat_downbeat * exp(-r * 3.0);\n  fragColor = vec4(color, 1.0);\n}\n"
+    },
+    "feedback": {
+      "defaults": {
+        "decay": 0.88,
+        "warp_speed": 0.8,
+        "warp_scale": 1.2
+      }
+    },
+    "scene": {
+      "elements": [
+        {
+          "type": "shapes",
+          "id": "ripples",
+          "shape": "circle",
+          "count": 8,
+          "stroke": 0.008,
+          "glow": 0.02,
+          "additive": true
+        },
+        {
+          "type": "wave",
+          "id": "ring",
+          "mode": "ring",
+          "channel": 0,
+          "points": 160,
+          "amplitude": 0.22,
+          "thickness": 0.0045,
+          "alpha": 0.55,
+          "glow": 0.006,
+          "additive": true
+        },
+        {
+          "type": "wave",
+          "id": "echo",
+          "mode": "ring",
+          "channel": 1,
+          "points": 160,
+          "amplitude": -0.22,
+          "thickness": 0.003,
+          "alpha": 0.35,
+          "glow": 0.004,
+          "additive": true
+        },
+        {
+          "type": "shapes",
+          "id": "core",
+          "shape": "circle",
+          "count": 1,
+          "additive": true
+        }
+      ]
+    }
+  }
+}

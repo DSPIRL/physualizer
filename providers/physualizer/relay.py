@@ -1,0 +1,573 @@
+"""
+Relay of the audio taps to Physualizer viewers over WebSocket, protocol version 1.
+
+A connection opens with ``{"type": "auth", "token": ...}`` on the provider's own route; a
+provider page or Home Assistant Ingress connection is already authenticated and skips it.
+The server then sends ``hello``; the client answers ``client/hello`` with the protocol
+versions it speaks and, optionally, the player to show. Audio follows as binary frames.
+Preset requests (``presets/*``, ``favourites/set``, ``display/*``) carry an ``id`` and are
+answered with a ``result`` of the same id.
+
+The provider page also serves the same session over a streamed response and posts, for the
+app's frame, which can not open a WebSocket (see transport.py).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import secrets
+from contextlib import suppress
+from typing import TYPE_CHECKING, Any
+
+from aiohttp import WSMsgType, web
+from music_assistant_models.auth import Scope
+from music_assistant_models.enums import PlaybackState
+from orjson import JSONDecodeError, loads
+
+from music_assistant.controllers.webserver.helpers.auth_middleware import (
+    get_authenticated_user,
+    has_scope,
+    is_request_from_ingress,
+)
+
+from .protocol import (
+    AUTH_FAILED_CODE,
+    PROTOCOL_MISMATCH_CODE,
+    REQUEST_TYPES,
+    SUPPORTED_PROTOCOLS,
+    accepts,
+    hello,
+    message,
+    request_id,
+    result_error,
+    result_ok,
+)
+from .store import Actor, PresetStore, StoreError
+from .tap import TapManager, ViewerQueue, server_now_us
+from .transport import (
+    NORMAL_CLOSE,
+    STREAM_CONTENT_TYPE,
+    Channel,
+    StreamChannel,
+    WebSocketChannel,
+    parse_message,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from music_assistant_models.auth import User
+
+    from music_assistant.mass import MusicAssistant
+
+    from .tap import Tap
+
+HANDSHAKE_TIMEOUT = 10
+HEARTBEAT_SECONDS = 30
+AUTO_PLAYER_POLL_SECONDS = 2.0
+MAX_REPORTS = 20
+MAX_REPORT_FIELDS = 16
+MAX_REPORT_VALUE = 300
+MAX_PENDING_REQUESTS = 8
+REPORT_KEY = re.compile(r"[a-z][a-z0-9_]{0,31}")
+SECRET_KEYS = ("token", "auth", "password", "secret", "cookie")
+KEEPALIVE_SECONDS = 15
+MAX_STREAMS_PER_USER = 8
+MAX_POST_BYTES = 512 * 1024
+MAX_POST_MESSAGES = 32
+
+
+def trim(value: object) -> str:
+    """Cap a viewer-reported value and flatten newlines, so it cannot forge log lines."""
+    return str(value).replace("\n", " ").replace("\r", " ")[:MAX_REPORT_VALUE]
+
+
+def report_fields(report: Any) -> dict[str, str]:
+    """
+    Return the loggable fields of a client report.
+
+    Keys must be short identifiers, values scalars; anything that might carry a secret is
+    dropped.
+
+    :param report: The ``report`` field of a ``client/report`` message.
+    """
+    if not isinstance(report, dict):
+        return {}
+    fields: dict[str, str] = {}
+    for key, value in report.items():
+        if len(fields) >= MAX_REPORT_FIELDS:
+            break
+        if not isinstance(key, str) or not REPORT_KEY.fullmatch(key):
+            continue
+        if any(secret in key for secret in SECRET_KEYS):
+            continue
+        if value is None or isinstance(value, bool | int | float | str):
+            fields[key] = trim(value)
+    return fields
+
+
+class Relay:
+    """Serves viewer connections from the shared audio taps."""
+
+    def __init__(
+        self,
+        mass: MusicAssistant,
+        logger: logging.Logger,
+        store: PresetStore,
+        flags: Callable[[], dict[str, bool]] = dict,
+    ) -> None:
+        """
+        Initialize the relay.
+
+        :param mass: The Music Assistant instance.
+        :param logger: The provider's logger.
+        :param store: The preset store the viewers share.
+        :param flags: Returns the feature flags the settings turn on or off.
+        """
+        self.mass = mass
+        self.logger = logger.getChild("relay")
+        self.taps = TapManager(mass, logger)
+        self.store = store
+        self.flags = flags
+        self._sessions: set[Session] = set()
+        self._streams: dict[str, tuple[str, Session]] = {}
+
+    async def close(self) -> None:
+        """Close every viewer and tear down the taps."""
+        for session in list(self._sessions):
+            with suppress(Exception):
+                await session.channel.close()
+        await self.taps.close()
+
+    async def serve(self, request: web.Request, user: User | None) -> web.WebSocketResponse:
+        """
+        Run one viewer connection.
+
+        :param request: The upgrade request.
+        :param user: The user of an already authenticated page session, else None.
+        """
+        ws = web.WebSocketResponse(heartbeat=HEARTBEAT_SECONDS)
+        await ws.prepare(request)
+        auth: dict[str, Any] = {}
+        if user is None and is_request_from_ingress(request):
+            user = await get_authenticated_user(request)
+            if user is None:
+                await self._reject(request, ws, "Ingress authentication failed")
+                return ws
+        if user is None:
+            authed = await self._authenticate(request, ws)
+            if authed is None:
+                return ws
+            user, auth = authed
+        session = Session(self, WebSocketChannel(ws), request, auth, user)
+        self._sessions.add(session)
+        try:
+            await ws.send_str(
+                hello(server_now_us(), session.username, self.mass.version, self.flags())
+            )
+            await session.run()
+        finally:
+            self._sessions.discard(session)
+            if not ws.closed:
+                await ws.close()
+        return ws
+
+    async def serve_stream(self, request: web.Request, user: User, page: str) -> web.StreamResponse:
+        """
+        Run one viewer connection over a streamed response, for the app's frame.
+
+        :param request: The streamed GET.
+        :param user: The user of the page session.
+        :param page: The page address the stream belongs to; posts must come through it too.
+        """
+        user_id = str(user.user_id)
+        open_streams = sum(1 for _, other in self._streams.values() if other.user_id == user_id)
+        if open_streams >= MAX_STREAMS_PER_USER:
+            return web.Response(status=429, text="Too many open displays")
+        response = web.StreamResponse(
+            headers={"Content-Type": STREAM_CONTENT_TYPE, "Cache-Control": "no-store"}
+        )
+        await response.prepare(request)
+        channel = StreamChannel(response, request)
+        stream_id = secrets.token_urlsafe(24)
+        session = Session(self, channel, request, {}, user)
+        self._streams[stream_id] = (page, session)
+        self._sessions.add(session)
+        keepalive = asyncio.create_task(_keep_alive(channel))
+        try:
+            await channel.send_open(stream_id)
+            await channel.send_text(
+                hello(server_now_us(), session.username, self.mass.version, self.flags())
+            )
+            await session.run()
+        except ConnectionError:
+            pass
+        finally:
+            keepalive.cancel()
+            with suppress(asyncio.CancelledError):
+                await keepalive
+            self._streams.pop(stream_id, None)
+            self._sessions.discard(session)
+            await channel.close()
+        return response
+
+    async def deliver(self, request: web.Request, user: User, page: str) -> web.Response:
+        """
+        Hand the messages a frame posts to its stream's session.
+
+        :param request: The POST, naming its stream in the ``stream`` parameter.
+        :param user: The user of the page session.
+        :param page: The page address the post came through.
+        """
+        entry = self._streams.get(request.query.get("stream", ""))
+        if entry is None or entry[0] != page or entry[1].user_id != str(user.user_id):
+            return web.Response(status=404, text="No such stream")
+        length = request.content_length
+        if length is None or length > MAX_POST_BYTES:
+            return web.Response(status=413, text="The post is too large")
+        try:
+            batch = loads(await request.read())
+        except JSONDecodeError:
+            return web.Response(status=400, text="The post is not JSON")
+        if not isinstance(batch, list) or not 0 < len(batch) <= MAX_POST_MESSAGES:
+            return web.Response(status=400, text="The post must be a list of messages")
+        messages = [item if isinstance(item, dict) else {} for item in batch]
+        channel = entry[1].channel
+        if not isinstance(channel, StreamChannel) or not channel.accept(messages):
+            return web.Response(status=429, text="The display sends too fast")
+        return web.Response(status=204)
+
+    async def actor(self, user_id: str) -> Actor:
+        """
+        Return who a request acts for, with the user's current role.
+
+        :param user_id: The connected user's id.
+        :raises StoreError: If the account was removed or disabled since it connected.
+        """
+        user = await self.mass.webserver.auth.get_user(user_id)
+        if user is None:
+            raise StoreError("forbidden", "Your Music Assistant account is disabled or removed")
+        return Actor(
+            user_id=str(user.user_id),
+            name=str(user.display_name or user.username),
+            admin=has_scope(user, Scope.ALL),
+        )
+
+    async def answer(self, actor: Actor, kind: str, data: dict[str, Any]) -> Any:
+        """
+        Run one preset request and return its reply's payload.
+
+        :param actor: The user the request acts for.
+        :param kind: The request type.
+        :param data: The request.
+        :raises StoreError: If the request fails.
+        """
+        store = self.store
+        preset_id = data.get("preset_id")
+        display_id = data.get("display_id")
+        if kind == "presets/list":
+            result: Any = store.list_presets(actor)
+        elif kind == "presets/get":
+            result = await store.get(actor, preset_id)
+        elif kind == "presets/save":
+            result = await store.save(actor, preset_id, data.get("preset"))
+            self.broadcast(message("presets/changed", change="saved", id=result["id"]))
+        elif kind == "presets/delete":
+            await store.delete(actor, preset_id)
+            self.broadcast(message("presets/changed", change="deleted", id=preset_id))
+            result = {"id": preset_id}
+        elif kind == "favourites/set":
+            favourites = await store.set_favourite(actor, preset_id, data.get("favourite"))
+            self.broadcast(message("favourites/changed", favourites=favourites), actor.user_id)
+            result = {"favourites": favourites}
+        elif kind == "display/get":
+            result = {"display_id": display_id, "settings": store.display(display_id)}
+        else:
+            settings = await store.set_display(display_id, data.get("settings"))
+            result = {"display_id": display_id, "settings": settings}
+        return result
+
+    def broadcast(self, text: str, user_id: str | None = None) -> None:
+        """
+        Send a message to every greeted viewer, or to one user's viewers.
+
+        :param text: The message.
+        :param user_id: Only viewers of this user, when given.
+        """
+        for session in self._sessions:
+            if session.greeted and (user_id is None or session.user_id == user_id):
+                session.queue.push(text)
+
+    async def _reject(self, request: web.Request, ws: web.WebSocketResponse, reason: str) -> None:
+        """Log and close a connection that failed authentication."""
+        self.logger.warning("Rejected viewer from %s: %s", request.remote, reason)
+        await ws.close(code=AUTH_FAILED_CODE, message=reason.encode())
+
+    async def _authenticate(
+        self, request: web.Request, ws: web.WebSocketResponse
+    ) -> tuple[User, dict[str, Any]] | None:
+        """
+        Read the auth message and validate its token.
+
+        :param request: The upgrade request.
+        :param ws: The prepared WebSocket.
+        :return: The user and auth message, or None after closing the connection.
+        """
+        try:
+            msg = await ws.receive(timeout=HANDSHAKE_TIMEOUT)
+        except TimeoutError:
+            await self._reject(request, ws, "Authentication timed out")
+            return None
+        data = parse_message(msg.data) if msg.type == WSMsgType.TEXT else {}
+        token = data.get("token") if data.get("type") == "auth" else None
+        if not isinstance(token, str) or not token:
+            await self._reject(request, ws, "First message must be auth with a token")
+            return None
+        user = await self.mass.webserver.auth.authenticate_with_token(token)
+        if user is None:
+            await self._reject(request, ws, "Invalid or expired token")
+            return None
+        await ws.send_str(message("auth_ok"))
+        return user, data
+
+    def resolve_player(self, query: str | None) -> str | None:
+        """
+        Return the id of the player to show.
+
+        :param query: The player the viewer asked for; without one, whichever player is playing.
+        """
+        if query:
+            player = self.mass.players.get_player(query)
+            return player.player_id if player is not None else None
+        for player in self.mass.players:
+            queue = self.mass.player_queues.get_active_queue(player.player_id)
+            if queue is not None and queue.state == PlaybackState.PLAYING:
+                return str(player.player_id)
+        return None
+
+    def player_name(self, player_id: str) -> str:
+        """Return a player's display name."""
+        player = self.mass.players.get_player(player_id)
+        return str(player.name) if player is not None else player_id
+
+    def log_report(self, source: str, fields: dict[str, str]) -> None:
+        """
+        Write a viewer's capability or error report to the server log.
+
+        :param source: Who sent it, for telling displays apart.
+        :param fields: The trimmed report fields.
+        """
+        failed = bool(fields.get("error")) or fields.get("webgl2") == "False"
+        summary = " ".join(f"{key}={value}" for key, value in sorted(fields.items()))
+        self.logger.log(
+            logging.WARNING if failed else logging.INFO,
+            "Viewer report from %s: %s",
+            trim(source),
+            summary,
+        )
+
+
+class Session:
+    """One viewer's connection after authentication."""
+
+    def __init__(
+        self,
+        relay: Relay,
+        channel: Channel,
+        request: web.Request,
+        auth: dict[str, Any],
+        user: User,
+    ) -> None:
+        """
+        Initialize the session.
+
+        :param relay: The relay serving it.
+        :param channel: The viewer's transport.
+        :param request: The upgrade request.
+        :param auth: The auth message, empty when the connection skipped it.
+        :param user: The connected user.
+        """
+        self.relay = relay
+        self.channel = channel
+        self.request = request
+        self.auth = auth
+        self.username = str(user.username)
+        self.user_id = str(user.user_id)
+        self.requests: set[asyncio.Task[None]] = set()
+        self.queue = ViewerQueue()
+        self.tap: Tap | None = None
+        self.auto = False
+        self.reports = 0
+        self.greeted = False
+        self._tasks: list[asyncio.Task[None]] = []
+
+    async def run(self) -> None:
+        """Answer the viewer's messages until it leaves, streaming once it has said hello."""
+        self._tasks.append(asyncio.create_task(self._pump()))
+        self._tasks.append(asyncio.create_task(self._expect_hello()))
+        try:
+            async for data in self.channel.messages():
+                kind = data.get("type")
+                if kind == "client/goodbye":
+                    break
+                await self._handle(kind, data)
+        finally:
+            for task in [*self._tasks, *self.requests]:
+                task.cancel()
+            for task in [*self._tasks, *self.requests]:
+                with suppress(asyncio.CancelledError, ConnectionError, RuntimeError):
+                    await task
+            await self._detach()
+
+    async def _handle(self, kind: Any, data: dict[str, Any]) -> None:
+        """Answer one text message."""
+        if kind == "client/time":
+            received = server_now_us()
+            client_us = data.get("client_us")
+            if isinstance(client_us, int | float):
+                self.queue.push(
+                    message(
+                        "server/time",
+                        client_us=client_us,
+                        received_us=received,
+                        sent_us=server_now_us(),
+                    )
+                )
+        elif kind == "client/hello" and not self.greeted:
+            await self._greet(data)
+        elif kind == "client/report":
+            self._report(data.get("report"))
+        elif kind in REQUEST_TYPES:
+            self._start_request(kind, data)
+
+    def _start_request(self, kind: str, data: dict[str, Any]) -> None:
+        """Answer a preset request in the background, a bounded number at a time."""
+        rid = request_id(data.get("id"))
+        if rid is None:
+            self.queue.push(result_error(None, "bad_request", "A request needs an id"))
+            return
+        if len(self.requests) >= MAX_PENDING_REQUESTS:
+            self.queue.push(result_error(rid, "busy", "Too many requests at once"))
+            return
+        task = asyncio.create_task(self._request(rid, kind, data))
+        self.requests.add(task)
+        task.add_done_callback(self.requests.discard)
+
+    async def _request(self, rid: str | int, kind: str, data: dict[str, Any]) -> None:
+        """Run one preset request and queue its result."""
+        try:
+            actor = await self.relay.actor(self.user_id)
+            payload = await asyncio.shield(self.relay.answer(actor, kind, data))
+        except StoreError as err:
+            self.queue.push(result_error(rid, err.code, err.message))
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            self.relay.logger.exception("Preset request %s failed", kind)
+            self.queue.push(result_error(rid, "internal", "The server failed to answer"))
+        else:
+            self.queue.push(result_ok(rid, payload))
+
+    async def _expect_hello(self) -> None:
+        """Close a connection that does not say hello in time."""
+        await asyncio.sleep(HANDSHAKE_TIMEOUT)
+        if not self.greeted:
+            await self.channel.close(PROTOCOL_MISMATCH_CODE, "No client/hello")
+
+    async def _greet(self, data: dict[str, Any]) -> None:
+        """Agree on a protocol version and attach the viewer to its player."""
+        version = accepts(data.get("protocol"))
+        if version is None:
+            supported = list(SUPPORTED_PROTOCOLS)
+            self.relay.logger.warning(
+                "Viewer speaks protocol %s, the provider speaks %s",
+                trim(data.get("protocol")),
+                supported,
+            )
+            await self.channel.send_text(
+                message(
+                    "error",
+                    code="protocol",
+                    supported=supported,
+                    server_version=self.relay.mass.version,
+                    message="Unsupported protocol version",
+                )
+            )
+            await self.channel.close(PROTOCOL_MISMATCH_CODE, "Unsupported protocol")
+            return
+        self.greeted = True
+        query = self.request.query.get("player") or data.get("player") or self.auth.get("player")
+        query = query if isinstance(query, str) and query else None
+        self.auto = query is None
+        player_id = self.relay.resolve_player(query)
+        if player_id is None and not self.auto:
+            self.queue.push(message("error", code="no_player", message="No such player"))
+            return
+        if player_id is not None:
+            await self._attach(player_id)
+        else:
+            self.queue.push(message("status", state="no_player"))
+        if self.auto:
+            self._tasks.append(asyncio.create_task(self._follow_playing()))
+
+    async def _attach(self, player_id: str) -> None:
+        """Move the viewer onto a player's tap."""
+        await self._detach()
+        tap = await self.relay.taps.acquire(player_id)
+        self.tap = tap
+        self.queue.push(
+            message("player", player_id=player_id, name=self.relay.player_name(player_id))
+        )
+        for item in tap.snapshot(server_now_us()):
+            self.queue.push(item)
+        tap.queues.add(self.queue)
+
+    async def _detach(self) -> None:
+        """Leave the current tap, ending the viewer's stream on it."""
+        tap = self.tap
+        if tap is None:
+            return
+        self.tap = None
+        tap.queues.discard(self.queue)
+        if tap.streaming:
+            self.queue.push(message("stream/end", generation=tap.generation))
+        self.relay.taps.schedule_release(tap.player_id)
+
+    async def _follow_playing(self) -> None:
+        """Without a named player, switch to whichever player plays once the current one stops."""
+        while True:
+            await asyncio.sleep(AUTO_PLAYER_POLL_SECONDS)
+            if self.tap is not None and self.tap.state == "playing":
+                continue
+            player_id = self.relay.resolve_player(None)
+            if player_id is not None and (self.tap is None or player_id != self.tap.player_id):
+                await self._attach(player_id)
+
+    def _report(self, report: Any) -> None:
+        """Log a client report, a bounded number of times per connection."""
+        self.reports += 1
+        if self.reports > MAX_REPORTS:
+            return
+        fields = report_fields(report)
+        if fields:
+            self.relay.log_report(f"{self.username}@{self.request.remote}", fields)
+
+    async def _pump(self) -> None:
+        """Send queued items to the viewer."""
+        while True:
+            item = await self.queue.get()
+            if isinstance(item, str):
+                await self.channel.send_text(item)
+            else:
+                await self.channel.send_bytes(item)
+
+
+async def _keep_alive(channel: StreamChannel) -> None:
+    """Write a keepalive now and then, which ends the stream once the viewer has gone."""
+    with suppress(ConnectionError):
+        while not channel.closed:
+            await asyncio.sleep(KEEPALIVE_SECONDS)
+            await channel.keepalive()
+    await channel.close(NORMAL_CLOSE)

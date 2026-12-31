@@ -1,0 +1,229 @@
+{
+  "format": 1,
+  "format_minor": 5,
+  "meta": {
+    "name": "Tube Guy",
+    "author": "Physualizer",
+    "licence": "Apache-2.0",
+    "intensity": "energetic",
+    "tags": [
+      "simulation",
+      "character",
+      "fun"
+    ],
+    "description": "An inflatable tube dancer on a blower that flails to the music."
+  },
+  "requires": [
+    "scene",
+    "expressions",
+    "params",
+    "simulation"
+  ],
+  "params": {
+    "colour": {
+      "type": "colour",
+      "default": [
+        0.86,
+        0.12,
+        0.1
+      ],
+      "label": "Colour"
+    },
+    "stripe": {
+      "type": "colour",
+      "default": [
+        1.0,
+        0.82,
+        0.12
+      ],
+      "label": "Stripe colour"
+    },
+    "height": {
+      "type": "number",
+      "default": 1,
+      "min": 0.75,
+      "max": 1.1,
+      "step": 0.05,
+      "label": "Height"
+    },
+    "troupe": {
+      "type": "number",
+      "default": 1,
+      "min": 1,
+      "max": 3,
+      "step": 1,
+      "label": "Troupe size"
+    },
+    "flail": {
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 2,
+      "step": 0.1,
+      "label": "Flail"
+    },
+    "shake": {
+      "type": "number",
+      "default": 0.5,
+      "min": 0,
+      "max": 1,
+      "step": 0.05,
+      "label": "Camera shake"
+    },
+    "face": {
+      "type": "boolean",
+      "default": true,
+      "label": "Face"
+    },
+    "follow_album": {
+      "type": "boolean",
+      "default": false,
+      "label": "Follow album colours"
+    },
+    "microphone": {
+      "type": "boolean",
+      "default": true,
+      "label": "Microphone"
+    }
+  },
+  "code": "state air = 0\nstate inflate = 0\nstate burst = 0\nstate last_db = 0\nstate blink_at = 2\nstate blink_t = -10\n\nframe {\n  let live = if(stream.state < 1.5, 1, 0)\n  let rel = clamp(audio.rms_fast / max(audio.rms_slow, 0.2), 0, 2)\n  let fire = beat.downbeat > 0.95 && last_db <= 0.95\n  last_db = beat.downbeat\n  burst = max(burst * exp(-time.dt * 3), if(fire, 1, 0))\n  let target = live * max(0.6, 0.8 * rel - 0.15 + 0.3 * min(2, audio.flux_fast) + 0.7 * burst)\n  air += (target - air) * min(1, time.dt * if(target > air, 9, 3))\n  inflate += (live - inflate) * min(1, time.dt * if(live > inflate, 1.1, 0.45))\n  let blink_now = time.t > blink_at\n  blink_t = if(blink_now, time.t, blink_t)\n  blink_at = if(blink_now, time.t + 1.5 + 4 * rand(), blink_at)\n  camera.zoom = params.height\n  camera.pos = vec2(0, 1 / params.height - 1)\n  camera.shake = 0.35 * params.shake * beat.downbeat * beat.downbeat * inflate\n  shader.q1 = 0.11 * params.height\n  shader.q2 = params.height\n  shader.q3 = air\n}\n\neach blower {\n  let vis = if(blower.index == 1, 1, if(blower.index == 0, step(1.5, params.troupe), step(2.5, params.troupe)))\n  blower.pos = vec2((blower.index - 1) * 0.95, -0.885)\n  blower.color = colour(0.16, 0.18, 0.22) * (1 + 0.25 * air * vis)\n  blower.alpha = vis\n}\n\neach tube {\n  let b = tube.body\n  let t = tube.t\n  let vis = if(b == 1, 1, if(b == 0, step(1.5, params.troupe), step(2.5, params.troupe)))\n  let band = if(b == 1, audio.bass_fast, if(b == 0, audio.mid_fast, audio.treb_fast))\n  let flail = params.flail\n  let swing = clamp(0.8 + 0.2 * min(2, band), 0.8, 1.25)\n  let wobble = 0.2 * noise(vec2(time.t * 0.9, b * 7 + 3))\n  let blow = air * swing\n  tube.air = max(0, 0.35 + 0.95 * blow + flail * (0.45 * (blow - 0.8) + wobble))\n  let main = tube.branch < 0.5\n  let flow = clamp(tube.flow, 0, 2)\n  let gust = noise(vec2(time.t * 2.6 + b * 13, t * 1.7 + tube.branch * 7))\n  let side = if(tube.branch == 1, 1, -1)\n  let jet = flow * flail * (0.2 + t)\n  let centre = ((b - 1) * 0.95 - tube.pos.x) * 0.6 * t * flow\n  let fx = if(main, centre + gust * 2.4 * jet, (gust * 3 + side * 3 * burst) * jet)\n  let fy = if(main, 0, 3 * burst * flail * flow * t)\n  tube.force = vec2(fx, fy)\n  let full = smoothstep(0.05, 0.8, flow)\n  tube.radius = (0.5 + 0.5 * full) * if(main, 0.072 - 0.01 * t, 0.028 - 0.01 * t)\n  let base = if(params.follow_album, palette.primary, params.colour)\n  let stripe = if(params.follow_album, palette.secondary, params.stripe)\n  let band_t = if(main, fract(t * 6 + 0.15), fract(t * 2 + 0.6))\n  let paint = mix(base, stripe, step(0.72, band_t) * if(main, step(t, 0.8), step(0.5, t)))\n  let crease = 1 - if(main, clamp(abs(tube.bend) * 1.2, 0, 0.4), 0)\n  tube.color = paint * crease * (0.75 + 0.15 * t + 0.1 * full)\n  tube.alpha = vis\n}\n\neach hair {\n  state lag = 0\n  state spin = 0\n  let b = floor(hair.index / 3)\n  let k = mod(hair.index, 3) - 1\n  let vis = if(b == 1, 1, if(b == 0, step(1.5, params.troupe), step(2.5, params.troupe)))\n  let a = tube.tip[b * 3 + 2]\n  let turn = atan2(sin(a - lag), cos(a - lag))\n  spin += (turn * 90 - spin * 7) * time.dt\n  lag += spin * time.dt\n  let d = a + k * 0.5 - 0.6 * atan2(sin(a - lag), cos(a - lag))\n  let root = vec2(tube.tip[b * 3], tube.tip[b * 3 + 1])\n  let base = if(params.follow_album, palette.secondary, params.stripe)\n  hair.pos = root - vec2(cos(a), sin(a)) * 0.02\n  hair.end = root + vec2(cos(d), sin(d)) * (0.075 - 0.01 * abs(k))\n  hair.radius = 0.013\n  hair.color = base\n  hair.alpha = vis * smoothstep(0.2, 0.6, inflate)\n}\n\neach eyes {\n  let b = floor(eyes.index / 2)\n  let side = mod(eyes.index, 2) * 2 - 1\n  let vis = if(b == 1, 1, if(b == 0, step(1.5, params.troupe), step(2.5, params.troupe)))\n  let a = tube.tip[b * 3 + 2]\n  let d = vec2(cos(a), sin(a))\n  let n = vec2(-d.y, d.x)\n  let blinking = 1 - smoothstep(0.08, 0.16, time.t - blink_t)\n  eyes.pos = vec2(tube.tip[b * 3], tube.tip[b * 3 + 1]) - d * 0.075 + n * side * 0.028\n  eyes.radius = (0.019 + 0.004 * air) * mix(1, 0.2, blinking)\n  eyes.color = colour(1, 1, 1)\n  eyes.alpha = vis * params.face * smoothstep(0.4, 0.8, inflate)\n}\n\neach pupils {\n  state ox = 0\n  state oy = 0\n  state vx = 0\n  state vy = 0\n  let b = floor(pupils.index / 2)\n  let side = mod(pupils.index, 2) * 2 - 1\n  let vis = if(b == 1, 1, if(b == 0, step(1.5, params.troupe), step(2.5, params.troupe)))\n  let a = tube.tip[b * 3 + 2]\n  let d = vec2(cos(a), sin(a))\n  let n = vec2(-d.y, d.x)\n  let jitter = max(0, audio.flux_fast - 1.1) * 0.012\n  let tx = clamp(cos(a) * 2.5, -1, 1) * 0.008 + jitter * noise(vec2(time.t * 30, pupils.index * 3))\n  let ty = -0.004 + jitter * noise(vec2(pupils.index * 3, time.t * 30))\n  vx += ((tx - ox) * 260 - vx * 9) * time.dt\n  vy += ((ty - oy) * 260 - vy * 9) * time.dt\n  ox += vx * time.dt\n  oy += vy * time.dt\n  let blinking = 1 - smoothstep(0.08, 0.16, time.t - blink_t)\n  pupils.pos = vec2(tube.tip[b * 3], tube.tip[b * 3 + 1]) - d * 0.075 + n * side * 0.028 + vec2(ox, oy)\n  pupils.radius = 0.0085\n  pupils.color = colour(0.05, 0.04, 0.06)\n  pupils.alpha = vis * params.face * smoothstep(0.4, 0.8, inflate) * (1 - blinking)\n}\n\neach mouth {\n  let b = mouth.index\n  let vis = if(b == 1, 1, if(b == 0, step(1.5, params.troupe), step(2.5, params.troupe)))\n  let a = tube.tip[b * 3 + 2]\n  let d = vec2(cos(a), sin(a))\n  let open = clamp(audio.mid_fast - 0.6, 0, 1.6)\n  mouth.pos = vec2(tube.tip[b * 3], tube.tip[b * 3 + 1]) - d * 0.135\n  mouth.size = vec2(0.022, 0.003 + 0.011 * open)\n  mouth.radius = 0.003 + 0.008 * open\n  mouth.angle = a - 1.5708\n  mouth.color = colour(0.18, 0.02, 0.04)\n  mouth.alpha = vis * params.face * smoothstep(0.4, 0.8, inflate)\n}\n\neach mic_handle {\n  let b = mic_handle.index\n  let vis = if(b == 1, 1, if(b == 0, step(1.5, params.troupe), step(2.5, params.troupe))) * params.microphone * smoothstep(0.3, 0.7, inflate)\n  let hand = vec2(tube.hands[b * 6], tube.hands[b * 6 + 1])\n  let ha = tube.hands[b * 6 + 2]\n  let ta = tube.tip[b * 3 + 2]\n  let face = vec2(tube.tip[b * 3], tube.tip[b * 3 + 1]) - vec2(cos(ta), sin(ta)) * 0.15\n  let toward = face - hand\n  let aim = toward / max(length(toward), 0.0001) * 0.7 + vec2(cos(ha), sin(ha)) * 0.3\n  let dir = aim / max(length(aim), 0.0001)\n  mic_handle.pos = hand - dir * 0.02\n  mic_handle.end = hand + dir * 0.08\n  mic_handle.radius = 0.013\n  mic_handle.color = colour(0.26, 0.27, 0.3)\n  mic_handle.alpha = vis\n}\n\neach mic_head {\n  let b = mic_head.index\n  let vis = if(b == 1, 1, if(b == 0, step(1.5, params.troupe), step(2.5, params.troupe))) * params.microphone * smoothstep(0.3, 0.7, inflate)\n  let hand = vec2(tube.hands[b * 6], tube.hands[b * 6 + 1])\n  let ha = tube.hands[b * 6 + 2]\n  let ta = tube.tip[b * 3 + 2]\n  let face = vec2(tube.tip[b * 3], tube.tip[b * 3 + 1]) - vec2(cos(ta), sin(ta)) * 0.15\n  let toward = face - hand\n  let aim = toward / max(length(toward), 0.0001) * 0.7 + vec2(cos(ha), sin(ha)) * 0.3\n  let dir = aim / max(length(aim), 0.0001)\n  mic_head.pos = hand + dir * 0.112\n  mic_head.radius = 0.031\n  mic_head.color = colour(0.62, 0.64, 0.68) * (0.9 + 0.2 * min(1, audio.mid_fast))\n  mic_head.alpha = vis\n}\n\neach mic_grille {\n  let b = mic_grille.index\n  let vis = if(b == 1, 1, if(b == 0, step(1.5, params.troupe), step(2.5, params.troupe))) * params.microphone * smoothstep(0.3, 0.7, inflate)\n  let hand = vec2(tube.hands[b * 6], tube.hands[b * 6 + 1])\n  let ha = tube.hands[b * 6 + 2]\n  let ta = tube.tip[b * 3 + 2]\n  let face = vec2(tube.tip[b * 3], tube.tip[b * 3 + 1]) - vec2(cos(ta), sin(ta)) * 0.15\n  let toward = face - hand\n  let aim = toward / max(length(toward), 0.0001) * 0.7 + vec2(cos(ha), sin(ha)) * 0.3\n  let dir = aim / max(length(aim), 0.0001)\n  mic_grille.pos = hand + dir * 0.112\n  mic_grille.radius = 0.021\n  mic_grille.color = colour(0.3, 0.31, 0.34)\n  mic_grille.alpha = vis\n}\n\neach mic_shine {\n  let b = mic_shine.index\n  let vis = if(b == 1, 1, if(b == 0, step(1.5, params.troupe), step(2.5, params.troupe))) * params.microphone * smoothstep(0.3, 0.7, inflate)\n  let hand = vec2(tube.hands[b * 6], tube.hands[b * 6 + 1])\n  let ha = tube.hands[b * 6 + 2]\n  let ta = tube.tip[b * 3 + 2]\n  let face = vec2(tube.tip[b * 3], tube.tip[b * 3 + 1]) - vec2(cos(ta), sin(ta)) * 0.15\n  let toward = face - hand\n  let aim = toward / max(length(toward), 0.0001) * 0.7 + vec2(cos(ha), sin(ha)) * 0.3\n  let dir = aim / max(length(aim), 0.0001)\n  mic_shine.pos = hand + dir * 0.112 + vec2(-0.01, 0.011)\n  mic_shine.radius = 0.007\n  mic_shine.color = colour(1, 1, 1)\n  mic_shine.alpha = vis * 0.8\n}\n",
+  "layers": {
+    "background": {
+      "shader": "void main() {\n  vec2 p = (v_uv - 0.5) * vec2(u_aspect, 1.0) * 2.0;\n  float ground = u_q[0] * 2.0 - 1.0;\n  float z = u_q[1];\n  vec3 sky = mix(vec3(0.05, 0.06, 0.11), vec3(0.12, 0.10, 0.18), smoothstep(-1.0, 1.0, p.y));\n  sky += vec3(0.05, 0.03, 0.02) * clamp(u_audio_rms_slow, 0.0, 2.0) * smoothstep(0.6, -0.4, p.y);\n  float below = smoothstep(ground + 0.004, ground - 0.004, p.y);\n  vec3 floorColour = mix(vec3(0.09, 0.08, 0.10), vec3(0.04, 0.04, 0.05), clamp((ground - p.y) * 3.0, 0.0, 1.0));\n  vec3 color = mix(sky, floorColour, below);\n  float shadow = 0.0;\n  for (int i = 0; i < 3; i++) {\n    float on = i == 1 ? 1.0 : (i == 0 ? step(1.5, u_param_troupe) : step(2.5, u_param_troupe));\n    vec2 c = vec2(float(i - 1) * 0.95 * z, ground - 0.005);\n    vec2 d = (p - c) / vec2(0.26 * z, 0.035 * z);\n    shadow = max(shadow, on * exp(-dot(d, d) * 1.5));\n  }\n  color *= 1.0 - 0.6 * shadow * below;\n  fragColor = vec4(color, 1.0);\n}\n"
+    },
+    "scene": {
+      "ground": -0.78,
+      "elements": [
+        {
+          "type": "shapes",
+          "id": "blower",
+          "shape": "box",
+          "count": 3,
+          "size": [
+            0.15,
+            0.105
+          ],
+          "radius": 0.02
+        },
+        {
+          "type": "shapes",
+          "id": "hair",
+          "shape": "capsule",
+          "count": 9,
+          "radius": 0.013
+        },
+        {
+          "type": "chain",
+          "id": "tube",
+          "count": 3,
+          "spacing": [
+            0.95,
+            0
+          ],
+          "points": 16,
+          "from": [
+            0,
+            -0.78
+          ],
+          "to": [
+            0,
+            0.62
+          ],
+          "radius": [
+            0.072,
+            0.062
+          ],
+          "stiffness": 1,
+          "bend": 0.01,
+          "mass": 1,
+          "damping": 1.1,
+          "pin": "start",
+          "joints": true,
+          "pressure": {
+            "lift": 2.5,
+            "stiffness": 0.1,
+            "kink": 0.6,
+            "leak": 0.1,
+            "fill": 30,
+            "vent": 8,
+            "surge": 2.5,
+            "hold": 0.5,
+            "thrust": 6,
+            "fold": 1.4
+          },
+          "branches": [
+            {
+              "at": 0.8,
+              "points": 6,
+              "length": 0.34,
+              "angle": 0.5,
+              "radius": [
+                0.028,
+                0.018
+              ],
+              "bend": 0.004
+            },
+            {
+              "at": 0.8,
+              "points": 6,
+              "length": 0.34,
+              "angle": 2.64,
+              "radius": [
+                0.028,
+                0.018
+              ],
+              "bend": 0.004
+            }
+          ]
+        },
+        {
+          "type": "shapes",
+          "id": "mic_handle",
+          "shape": "capsule",
+          "count": 3,
+          "radius": 0.013
+        },
+        {
+          "type": "shapes",
+          "id": "mic_head",
+          "shape": "circle",
+          "count": 3
+        },
+        {
+          "type": "shapes",
+          "id": "mic_grille",
+          "shape": "circle",
+          "count": 3,
+          "stroke": 0.004
+        },
+        {
+          "type": "shapes",
+          "id": "mic_shine",
+          "shape": "circle",
+          "count": 3
+        },
+        {
+          "type": "shapes",
+          "id": "eyes",
+          "shape": "circle",
+          "count": 6
+        },
+        {
+          "type": "shapes",
+          "id": "pupils",
+          "shape": "circle",
+          "count": 6
+        },
+        {
+          "type": "shapes",
+          "id": "mouth",
+          "shape": "box",
+          "count": 3
+        }
+      ]
+    },
+    "post": {
+      "shader": "uniform sampler2D u_scene;\nvoid main() {\n  vec2 px = 1.5 / u_resolution;\n  vec3 c = texture(u_scene, v_uv).rgb;\n  vec3 l = texture(u_scene, v_uv - vec2(px.x, 0.0)).rgb;\n  vec3 r = texture(u_scene, v_uv + vec2(px.x, 0.0)).rgb;\n  vec3 u = texture(u_scene, v_uv + vec2(0.0, px.y)).rgb;\n  float edge = clamp(dot(c - l, vec3(0.333)) * 2.0 + dot(c - u, vec3(0.333)) * 1.5, 0.0, 1.0);\n  vec3 color = c + edge * vec3(1.0, 0.92, 0.8) * (0.35 + 0.25 * u_q[2]);\n  vec2 v = v_uv - 0.5;\n  color *= 1.0 - dot(v, v) * 0.5;\n  fragColor = vec4(color, 1.0);\n}\n"
+    }
+  }
+}

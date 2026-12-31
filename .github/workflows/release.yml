@@ -1,0 +1,98 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  catalog:
+    name: Catalog checks
+    if: github.server_url == 'https://github.com'
+    uses: music-assistant/community-catalog/.github/workflows/check-provider.yml@main
+    with:
+      folder: providers/physualizer
+      channel: nightly
+
+  release:
+    name: Test, build and publish
+    needs: catalog
+    if: ${{ !cancelled() && (needs.catalog.result == 'success' || needs.catalog.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Refuse a tag that is not on main or is already a release commit
+        run: |
+          git fetch origin main
+          if git ls-tree -d --name-only HEAD providers/physualizer/ | grep -qx providers/physualizer/www; then
+            echo "$TAG already points at a release commit"; exit 1
+          fi
+          git merge-base --is-ancestor HEAD origin/main || { echo "$TAG is not on main"; exit 1; }
+
+      - uses: jdx/mise-action@v2
+        with:
+          install: true
+          cache: true
+
+      - name: Install dependencies
+        run: |
+          uv sync --locked
+          pnpm --dir web install --frozen-lockfile
+
+      - name: Check the tag names the version
+        run: uv run python scripts/release.py version --tag "$TAG"
+
+      - name: Lint
+        run: mise run lint
+
+      - name: Test
+        run: mise run test
+
+      - name: Build and check the release
+        run: mise run release-dry
+
+      - name: Make the release commit
+        run: |
+          VERSION=$(uv run python scripts/release.py version)
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --detach
+          rsync -a --delete "dist/physualizer-$VERSION/providers/physualizer/" providers/physualizer/
+          git add -f providers/physualizer
+          git commit -m "Release $TAG" -m "Built from $(git rev-parse HEAD^) by the release workflow."
+          rm -rf "$RUNNER_TEMP/archive"
+          mkdir -p "$RUNNER_TEMP/archive"
+          git archive HEAD providers/physualizer | tar -x -C "$RUNNER_TEMP/archive"
+          uv run python scripts/release.py check "$RUNNER_TEMP/archive/providers/physualizer" | tee "$RUNNER_TEMP/check.txt"
+          grep -q "$(sed -n 2p dist/SHA256SUMS.txt | cut -d' ' -f1)" "$RUNNER_TEMP/check.txt"
+
+      - name: Point the tag and the release branch at the release commit
+        if: github.server_url == 'https://github.com'
+        run: |
+          git tag -f -a "$TAG" -m "Physualizer $TAG"
+          git push -f origin "refs/tags/$TAG" "HEAD:refs/heads/release"
+
+      - name: Publish the release
+        if: github.server_url == 'https://github.com'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(uv run python scripts/release.py version)
+          gh release create "$TAG" --verify-tag --title "Physualizer $VERSION" --generate-notes \
+            "dist/physualizer-$VERSION.zip" dist/SHA256SUMS.txt

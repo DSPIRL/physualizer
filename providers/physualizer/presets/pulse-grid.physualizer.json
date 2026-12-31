@@ -1,0 +1,60 @@
+{
+  "format": 1,
+  "meta": {
+    "name": "Pulse Grid",
+    "author": "Physualizer",
+    "licence": "Apache-2.0",
+    "intensity": "energetic",
+    "tags": [
+      "spectrum",
+      "grid",
+      "shapes"
+    ],
+    "description": "A grid of tiles where each column is a frequency band and each row lights with the beat."
+  },
+  "requires": [
+    "feedback",
+    "scene",
+    "expressions",
+    "params"
+  ],
+  "params": {
+    "colour": {
+      "type": "colour",
+      "default": [
+        0.13,
+        0.88,
+        0.69
+      ],
+      "label": "Colour"
+    },
+    "round": {
+      "type": "number",
+      "default": 0.3,
+      "min": 0,
+      "max": 1,
+      "step": 0.05,
+      "label": "Tile rounding"
+    }
+  },
+  "code": "frame {\n  feedback.zoom = 1.01 + 0.02 * beat.pulse\n  feedback.decay = 0.65\n  feedback.warp = 0\n  camera.zoom = 1 + 0.03 * beat.downbeat\n}\n\neach tiles {\n  let cols = 16\n  let rows = 9\n  let col = mod(tiles.index, cols)\n  let row = floor(tiles.index / cols)\n  let cell = 1.8 / rows\n  let level = min(1.5, audio.bands_fast[floor(col * 7 / cols)])\n  let reach = clamp((level - 0.7) * 3.5, 0, (rows + 1) / 2)\n  let lit = clamp(reach - abs(row - (rows - 1) / 2), 0, 1)\n  let s = cell * 0.5 * (0.25 + 0.6 * lit)\n  tiles.pos = vec2((col - (cols - 1) / 2) * cell, (row - (rows - 1) / 2) * cell)\n  tiles.size = vec2(s, s)\n  tiles.radius = s * params.round\n  tiles.color = mix(params.colour, palette.secondary, row / rows)\n  tiles.alpha = 0.03 + 0.28 * lit + 0.04 * beat.pulse\n}\n",
+  "layers": {
+    "feedback": {
+      "defaults": {
+        "decay": 0.65
+      }
+    },
+    "scene": {
+      "elements": [
+        {
+          "type": "shapes",
+          "id": "tiles",
+          "shape": "box",
+          "count": 144,
+          "glow": 0.006,
+          "additive": true
+        }
+      ]
+    }
+  }
+}

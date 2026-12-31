@@ -1,0 +1,258 @@
+# Physualizer — Specification (draft 2)
+
+Physualizer is a music visualizer plugin for [Music Assistant](https://www.music-assistant.io/) (MA). It is a modern WebGL2/TypeScript successor to MA's MilkDrop (Butterchurn) visualizer: a layered rendering engine with simulation primitives, driven by presets that users can import, tweak and author.
+
+Status: draft. Items marked **[on hold]** wait on something outside the spec.
+
+## 1. Goals and non-goals
+
+### Goals (v1)
+- An MA server plugin that taps decoded playback audio and serves the Physualizer web app.
+- A preset engine supporting expressions, user GLSL shaders, a fixed layer stack, and simulation primitives.
+- Preset import/export, server-side preset storage, a bundled starter pack, and an in-app authoring Studio.
+- Playback of user-imported legacy MilkDrop presets through bundled Butterchurn (behind a flag).
+- Runs on current desktop browsers. Tablet / wall-panel targets are **[on hold]** until reference devices are available.
+
+### Non-goals (v1)
+- JavaScript in presets (a sandboxed tier may be added in a later format version).
+- Preset image assets, multi-pass render graphs, hosted preset gallery, URL/QR sharing.
+- Google Cast receivers, TV browsers, MA remote access over WebRTC.
+- Pointer and touch input to presets.
+- Identical animation across several displays showing the same player (displays share audio timing only).
+- Conversion of `.milk` presets into the Physualizer format.
+
+## 2. Delivery path
+
+1. **Local**: develop and test on a local MA server running from source, loading the Physualizer provider from this repository with `--dev-providers-dir`.
+2. **Community catalog**: publish as an MA community provider (a public GitHub repository with tagged releases), installable from the MA Marketplace, including the Home Assistant add-on.
+3. **Upstream**: MA does not accept core-frontend UI for community plugins and requires shown user demand before accepting enhancements. Gather demand through an MA feature request (swappable visualizer renderers, with Physualizer as the demonstration), then propose either a renderer extension point or Physualizer itself to the main repository. Physualizer coexists with the MilkDrop plugin.
+
+### 2.1 Repository layout
+- One repository (on GitHub, with tagged releases for the catalog) holds:
+  - the engine and web app (TypeScript), with a development harness and tests;
+  - the Python provider in `providers/physualizer/`, which bundles the built web app.
+- A fork of `music-assistant/frontend` is only needed later, for the now-playing integration.
+
+### 2.2 v1 done when
+- A bundled physics preset (an inflatable air dancer) looks and feels right.
+- At least 5 MilkDrop-style starter presets exist in the Physualizer format.
+- It works through Home Assistant Ingress on a Home Assistant OS install.
+
+The visualizer ships first as its own fullscreen page served by the plugin. Integration behind MA's now-playing views follows via an upstream frontend change.
+
+## 3. Architecture
+
+```mermaid
+flowchart LR
+  subgraph MA server
+    P[Playback decode] --> T[Physualizer audio tap]
+    T --> R[Relay WebSocket]
+    M[Player / queue state] --> R
+    S[Preset store] --> API[Preset API]
+    W[Static web app]
+  end
+  subgraph Browser
+    R --> C[Feed client + clock sync]
+    C --> A[Audio analysis]
+    A --> E[Engine]
+    API --> PM[Preset manager]
+    PM --> E
+    E --> G[WebGL2 canvas]
+    UI[HUD / Studio] --> PM
+  end
+```
+
+### 3.1 Server plugin (Python MA provider)
+- Taps the audio MA already decodes for a player (same approach as `milkdrop_visualizer/tap.py`).
+- Serves a WebSocket relay route and the static web app on the MA webserver.
+- Provides track metadata (title, artist, album), the artwork palette and the artwork itself for the viewed player.
+- Stores presets server-side, shared by all displays.
+- Exposes plugin configuration (feature flags, defaults).
+- Writes capability and error reports from displays to the MA server log (like the MilkDrop plugin's `report_capability`). Nothing leaves the local network.
+- Operates independently of the MilkDrop plugin. A development mode may connect the web app to the MilkDrop relay before the Physualizer tap exists.
+
+### 3.2 Audio feed protocol
+- Transport: WebSocket on the MA webserver; also reachable through Home Assistant Ingress.
+- Auth: first message `{"type":"auth","token":...,"player":...}` → `auth_ok`; close code 4001 on failure. Ingress connections are authenticated by HA headers and **do not** receive `auth_ok`; the client must not block on it.
+- Content:
+  - Continuous PCM frames: stereo int16 at 22.05 kHz (~88 KB/s), each carrying a server-clock timestamp (µs) and a sequence number.
+  - Downbeat schedule entries.
+  - Artwork palette updates.
+  - Artwork (extension `artwork`): binary kind 3, an 8-byte header (kind u8, format u8: 0 none, 1 JPEG, 2 PNG, 3 WebP; reserved u16; artwork id u32 LE, rising with each change) and the encoded image, at most 512 KiB; format 0 with no image clears it. The provider sends a 512 px JPEG thumbnail whenever the player's image changes and replays the current one to viewers that join; a full viewer queue never drops it. Artwork frames belong to no stream generation.
+  - Track metadata updates (title, artist, album, duration).
+  - Stream lifecycle: `start`, `clear`, `end`, each carrying a stream generation id.
+  - Clock sync request/reply.
+- The protocol carries an explicit version. The client rejects incompatible versions with a visible message naming supported MA/plugin versions.
+- Frame lengths, types and message sizes are validated; malformed frames are dropped.
+
+#### 3.2.1 Frame transport
+The MA app shows the provider page in a sandboxed frame whose policy forbids WebSockets (`connect-src 'none'`); the app relays the page's `fetch` calls to the page's own paths, streamed responses included. In that frame the viewer speaks the same protocol v1 messages over a stream pair under the page address (flag `frame_feed`, default on; also a plugin setting that turns the endpoints off):
+- **`GET stream`** — one long streamed response (`application/vnd.physualizer.stream`) of records: kind (u8), payload length (u32 LE, at most 1 MiB), payload.
+  - `4` open: the stream id (ASCII), always the first record.
+  - `1` text: one protocol text message (UTF-8 JSON), starting with `hello`.
+  - `2` binary: one protocol binary frame (PCM or beat).
+  - `3` close: close code (u16 LE) then a UTF-8 reason, as a WebSocket close frame would carry; the stream then ends. 4001 and 4002 mean what they mean on the WebSocket.
+  - `0` keepalive: empty, sent every 15 s; unknown kinds are skipped.
+- **`POST send?stream=<id>`** — a JSON array of 1–32 client messages (`client/hello`, `client/time`, `client/report`, requests), at most 512 KiB, answered `204`. The viewer posts one batch at a time, in order.
+- Auth: the page session is the credential. MA re-checks the address, user and scope on every request; the stream and its posts must come through the same page address and user (else `404`), and a request without a page user gets `401`. No `auth` message is sent.
+- Bounds: at most 8 open streams per user (`429`), an inbox of 64 posted messages (`429` when a post does not fit), the same bounded outbound queue as the WebSocket. A stream without `client/hello` within 10 s is closed with 4002; a viewer that has gone is noticed at the next write and its session, tap and posts are dropped.
+- Client: anything but `204` from a post, an end of stream without a close record, or no open record within 10 s counts as close code 1006 and reconnects with the usual backoff. If the stream never opens, the page shows that live audio needs the page in its own window.
+
+### 3.3 Web app
+- TypeScript, raw WebGL2, Vite. Tool versions managed by mise.
+- No CDN or network dependencies at runtime; all code and bundled presets ship with the plugin.
+- All UI strings are translatable from day one using MA's translation setup.
+- Same-origin page; authentication reuses the MA web session token when available, otherwise prompts. "Remember on this device" is opt-in. Tokens never appear in URLs, presets, exports or logs.
+
+## 4. Audio analysis (browser)
+
+Derived from the PCM feed per display in a Web Worker, after clock-synchronised scheduling; results are posted to the render loop:
+
+| Input | Description |
+|---|---|
+| `audio.rms` | Overall level |
+| `audio.bass`, `audio.mid`, `audio.treb` | Three-band energies |
+| `audio.bands[n]` | Perceptual bands (sub-bass … air) |
+| `audio.flux`, `audio.centroid` | Spectral flux and centroid |
+| `audio.balance` | Stereo balance (0 when mono) |
+| `*_fast`, `*_slow` | Fast and slow envelopes for each of the above |
+| `audio.waveform`, `audio.spectrum` | Textures available to shaders |
+| `beat.downbeat`, `beat.pulse`, `beat.source` | Beat events; `source` is `ma` or `estimated` |
+
+- Auto-gain normalises levels against a rolling slow envelope, with a gain floor so silence is not amplified into noise.
+- When MA downbeats are unavailable, a client-side onset estimator provides beat events with `beat.source = "estimated"`.
+- Silence, pause, stream end, and "no decoded audio" (external sources) are distinct engine states exposed to presets (`stream.state`).
+
+### 4.1 Synchronisation
+- Client clock syncs to the server periodically; small drift is slewed, discontinuities (server restart, seek) reset scheduling.
+- Late frames are discarded; future scheduling is bounded.
+- Each player has a user-adjustable sync offset (persisted per display) with a tap-to-sync helper.
+- Player switches, seeks, `clear` and `end` invalidate scheduled data by stream generation.
+
+### 4.2 Player selection
+A display shows the player passed as `?player=`, else the user's last-chosen player, else whichever player is playing (sticky until it stops).
+
+## 5. Engine
+
+### 5.1 Layer stack (fixed)
+1. **Background** — fullscreen shader layer.
+2. **Feedback** — previous frame, warped by a preset-defined warp (MilkDrop-style).
+3. **Scene** — 2D SDF shapes, waveform/spectrum lines, simulation bodies, particles, text labels.
+4. **Post** — fullscreen post-effect shader.
+
+Each layer is optional in a preset.
+
+The scene layer has a 2D camera (pan, zoom, rotation, shake) that presets drive from expressions. Safe Mode disables shake.
+
+### 5.2 Primitives
+- **Shader layers**: GLSL ES 3.00 fragment shaders with an engine-provided prelude and Physualizer-named uniforms (e.g. `u_time`, `u_audio_bass`), plus `spectrum(x)`, `spectrogram(x, age)` (the spectrum `age` × 3.2 s ago, 0 = now, 1 = oldest; capability `spectrogram`; `spectrogramLine(i, lines)` gives the age of line `i` of `lines` evenly spaced lines that travel back with the history), `waveform(x, channel)` and `artwork(uv)` (transparent black until artwork arrives; `u_artwork_ready` is 1 once it has). An optional Shadertoy compatibility prelude provides `iTime`, `iResolution`, `iChannel0` etc.
+- **Feedback**: previous-frame texture plus per-vertex or per-pixel warp.
+- **Shapes and lines**: SDF capsules, circles, boxes, polylines; waveform and spectrum lines. Circles and boxes may be filled with the artwork (`fill: "artwork"`, format 1.4), tinted by their colour and turned by their `angle`.
+- **Simulation**: point chains and springs (Verlet) solved by the engine on a fixed timestep. Presets set bounded forces and constraints; timestep, iterations and limits remain engine-owned.
+- **Particles**: emitters with bounded counts; per-particle expressions.
+- **Text**: engine-rendered labels fed from typed metadata inputs (never markup). A bundled open-licence default font; presets may also name system fonts, falling back to the default.
+
+### 5.3 Expression language
+- Maths only: no loops, recursion, I/O or JavaScript.
+- Value types: float, `vec2`, `vec3`, colour, with swizzles.
+- Structured passes: `init`, `frame`, and per-element passes (per segment, per point, per particle).
+- Named persistent state per pass scope; defined evaluation order and reset rules.
+- Inputs: `audio.*`, `beat.*`, `stream.*`, `time.*`, `palette.*` (artwork colours after a contrast guard that keeps a minimum contrast between foreground and background roles), `track.*` (numeric only), `artwork.ready` (1 while artwork is shown), `params.*`, element inputs (e.g. `seg.t`; a chain's `<id>.tip` and `<id>.hands` give x, y and heading of each body's end and of each branch's end).
+- Helpers: `clamp`, `lerp`, `smoothstep`, `ease*`, `noise`, `hsv`, seeded `rand`, lazy `if()`.
+- Executed by a bounded AST interpreter with a per-frame work budget and a maximum AST size/depth.
+- Non-finite results fall back to defined defaults; writable physical values are clamped; diagnostics are rate-limited.
+- Exceeding the budget disables the preset and restores the last working one.
+
+### 5.4 Shader safety
+- Bundled shaders are always enabled.
+- Imported shaders require a server setting (feature flag); off by default.
+- Shaders are compiled and linked before activation; failures keep the last working preset and report line-numbered diagnostics.
+- On WebGL context loss, GPU resources are rebuilt, the offending preset is quarantined, and a bundled preset starts.
+
+### 5.5 Legacy MilkDrop
+- Butterchurn is bundled as a `milkdrop` scene type behind a feature flag, rendering Butterchurn presets as a whole preset (not composable with Physualizer layers).
+- No MilkDrop presets are bundled; users import their own.
+
+### 5.6 Performance
+- Fixed-timestep simulation with capped catch-up; render interpolation.
+- Capped device pixel ratio and adaptive internal resolution scaling under load.
+- Engine-wide fixed limits on simulation points, particles, expression AST size and shader count.
+- Target: 60 fps on desktop. Tablet targets **[on hold]** until reference devices are available.
+- Rendering suspends when the page is hidden; on return, clocks resync and simulation does not fast-forward.
+
+## 6. Presets
+
+### 6.1 Format
+- JSON files named `*.physualizer.json`, with `"format": 1`.
+- Minor format versions stay compatible; major versions ship automatic migrations. Unknown required capabilities are rejected before activation; the original import is preserved.
+- Sections: metadata (name, author, licence, intensity tag), `params` declarations, layers, scene elements, expressions, shaders.
+- `params`: typed user-tweakable parameters (number with range, colour, boolean, choice), shown as controls.
+- Bodies/guys are arrays so presets can contain more than one simulated body.
+- A chain body whose points all have alpha 0 is not simulated or drawn; it resumes from where it stopped once any point is visible again. Shapes with alpha 0 are not drawn.
+- Chains may declare a `pressure` model (format 1.3) for inflated fabric tubes. Air from a blower at each body's root fills the chain's tree segment by segment; a joint bent away from its rest angle by more than `kink` × the pressure below it chokes the flow above (down to the `leak` fraction). While the flow is choked, pressure below rises by up to `surge` × the blower air, building and releasing over `hold` seconds, and the pressure difference across the kink pushes it straight. Pressure never exceeds the pressure upstream. It gives each point an upward `lift` (saturating above full pressure), adds `stiffness` × pressure to the bend constraints of open joints, and pushes each free end back along its tube with `thrust` × pressure² (the exit jet). `fill` and `vent` are the rates (per second) at which segments fill and empty. No joint bends more than `fold` from rest, and non-neighbouring points keep their radii apart, so the tube cannot pass through itself. Fields and ranges: `lift` 0–50, `stiffness` 0–1, `kink` 0.05–π, `leak` 0–1, `fill` and `vent` 0.1–120, `surge` 0–4, `hold` 0.01–10, `thrust` 0–50, `fold` 0.1–π; all optional. A pressure chain adds the per-point output `<id>.air` (blower air 0–4, default 1, read at each body's first point) and the per-point input `<id>.flow` (the pressure at that point). The model runs inside the fixed simulation step.
+
+### 6.2 Storage and sharing
+- Bundled starter pack: presets in the Physualizer format, including a physics-driven air dancer and MilkDrop-style presets.
+- User presets stored on the MA server and shared by all displays.
+- Any MA user can add presets and edit or delete their own; admins manage all presets. Bundled presets are read-only.
+- Favourites are per MA user. Switching and sync settings are per display.
+- File import and export.
+
+### 6.3 Switching
+- Manual selection; timer (random or favourites); on track change; on downbeat with a minimum interval.
+- Transitions crossfade the rendered output over 1–2 s.
+
+### 6.4 Authoring
+- **Customizer**: controls for a preset's declared `params`, live preview, "Save as".
+- **Studio** (desktop browsers only; hidden on small screens): expression and shader editors with live diagnostics, test audio loops that can be played aloud (`studio_listen`) and manual audio-input sliders, preview against live MA audio.
+
+## 7. Display
+
+- Fullscreen page with an auto-hiding HUD (pointer, tap or key), keyboard shortcuts, swipe to change presets.
+- Kiosk URL parameters: `player`, `kiosk`, `preset`.
+- Embed mode (`embed=1`): compact, transparent background, no HUD, for Home Assistant dashboard cards.
+- The `debug_hud` flag shows feed, sync and audio diagnostics plus per-frame render time on the CPU and, where `EXT_disjoint_timer_query_webgl2` is available, on the GPU, for profiling on target devices.
+- Without WebGL2: a static fallback and a compatibility message.
+
+### 7.1 Accessibility
+- Safe Mode, on by default when `prefers-reduced-motion` is set: only bundled presets (which we vet), WCAG 2.x three-flashes limits, no strobe or camera shake.
+- Presets carry intensity tags (`chill`, `energetic`, `high-flash`).
+- Pause and keyboard controls always available.
+
+## 8. Feature flags
+
+Central runtime registry, configured in the plugin settings with URL overrides for development. Flags declare dependencies. Flags never bypass validation or resource limits.
+
+Initial flags: `imported_shaders`, `legacy_milkdrop`, `particles`, `text_labels`, `spectrogram`, `beat_estimation`, `studio`, `embed_mode`, `ingress`, `frame_feed`.
+
+## 9. Failure handling
+
+| Situation | Behaviour |
+|---|---|
+| Silence / pause / stream end | Audio forces decay to the preset's idle state; `stream.state` reflects it. No beats are manufactured. |
+| External source (no decoded audio) | `stream.state = "no_audio"`; HUD shows the source status. |
+| Relay disconnect / missing plugin | Stop consuming stale audio; retry with exponential backoff and jitter; show status. |
+| Auth failure | Stop retrying until credentials change; prompt. |
+| Clock drift / server restart | Periodic resync; slew small drift; reset on discontinuity. |
+| Player switch / seek / clear | Invalidate scheduled data by stream generation; reset envelopes. |
+| Shader compile/link failure | Keep last working preset; show diagnostics; no retry loop. |
+| GPU hang / context loss | Rebuild resources, quarantine preset, start a bundled preset. |
+| Newer format / unknown capability | Reject before activation with a clear message; keep the original file. |
+| NaN / overflow in expressions | Defined fallback values, clamping, rate-limited diagnostics; reset unstable simulation. |
+| Expression budget exceeded | Disable preset; restore last working preset. |
+| Storage failure | Report unsaved changes; offer export; never report a false success. |
+| Protocol version mismatch | Explain supported versions; do not render stale data. |
+| Missing artwork / metadata / downbeats | Documented defaults; rendering continues. |
+| Hidden tab / sleep / resize | Suspend; resync on return; resize or clear feedback buffers. |
+
+## 10. Testing (release gate)
+
+- Audio feed protocol fixture tests, including version changes.
+- Parser and expression adversarial tests (NaN, budgets, depth limits).
+- Simulation stability tests (fixed timestep, extreme inputs, NaN recovery).
+- Preset import and limit tests.
+- Soak and sync checks on reference devices **[on hold]** until devices are available.
+
+## 11. Licence
+
+Apache-2.0. Bundled presets, shaders and fonts carry explicit licences and attribution.

@@ -1,0 +1,54 @@
+{
+  "format": 1,
+  "format_minor": 5,
+  "meta": {
+    "name": "Cascading Decay Swing",
+    "author": "Flexi + Martin, ported by Physualizer",
+    "licence": "MIT (butterchurn-presets); original MilkDrop preset by Flexi and Martin",
+    "intensity": "chill",
+    "tags": [
+      "milkdrop",
+      "feedback",
+      "classic"
+    ],
+    "description": "A port of the MilkDrop preset by Flexi and Martin: an unseen pendulum swung by the bass smears the coloured border into dripping, embossed trails."
+  },
+  "requires": [
+    "feedback",
+    "expressions",
+    "params"
+  ],
+  "params": {
+    "brush": {
+      "type": "number",
+      "default": 0.085,
+      "min": 0.03,
+      "max": 0.16,
+      "step": 0.01,
+      "label": "Brush width"
+    },
+    "anchor": {
+      "type": "number",
+      "default": 0.62,
+      "min": 0.3,
+      "max": 0.8,
+      "step": 0.02,
+      "label": "Swing height"
+    }
+  },
+  "code": "state xx1 = 0\nstate xx2 = 0\nstate yy1 = 0\nstate x2 = 0\nstate y2 = 0\nstate x3 = 0\nstate y3 = 0\nstate x4 = 0\nstate y4 = 0\nstate vx2 = 0\nstate vy2 = 0\nstate vx3 = 0\nstate vy3 = 0\nstate vx4 = 0\nstate vy4 = 0\n\nframe {\n  let k = clamp(time.dt * 60, 0, 3)\n  let a = pow(0.9, k)\n  let c = pow(0.94, k)\n  xx1 = xx1 * a + (1 - a) * 0.1 * audio.bass\n  xx2 = xx2 * a + (1 - a) * 0.1 * audio.treb\n  yy1 = yy1 * c + (1 - c) * 0.125 * (audio.treb + audio.bass)\n  let x1 = clamp(0.5 + 2 * (xx1 - xx2), 0, 1)\n  let y1 = clamp(params.anchor + yy1, 0, 1)\n  let dt = 0.0002 * k\n  let damp = 1 - dt\n  vx2 = vx2 * damp + dt * (x1 + x3 - 2 * x2) * 10\n  vy2 = vy2 * damp + dt * ((y1 + y3 - 2 * y2) * 10 - 0.5)\n  vx3 = vx3 * damp + dt * (x2 + x4 - 2 * x3) * 10\n  vy3 = vy3 * damp + dt * ((y2 + y4 - 2 * y3) * 10 - 0.5)\n  vx4 = vx4 * damp + dt * (x3 - x4) * 10\n  vy4 = vy4 * damp + dt * ((y3 - y4) * 10 - 0.5)\n  x2 += vx2 * k\n  y2 += vy2 * k\n  x3 += vx3 * k\n  y3 += vy3 * k\n  x4 += vx4 * k\n  y4 += vy4 * k\n  vx2 = if(x2 < 0, abs(vx2) * 0.75, if(x2 > 1, -abs(vx2) * 0.75, vx2))\n  vx3 = if(x3 < 0, abs(vx3) * 0.75, if(x3 > 1, -abs(vx3) * 0.75, vx3))\n  vx4 = if(x4 < 0, abs(vx4) * 0.75, if(x4 > 1, -abs(vx4) * 0.75, vx4))\n  vy2 = if(y2 < 0, abs(vy2) * 0.75, if(y2 > 1, -abs(vy2) * 0.75, vy2))\n  vy3 = if(y3 < 0, abs(vy3) * 0.75, if(y3 > 1, -abs(vy3) * 0.75, vy3))\n  vy4 = if(y4 < 0, abs(vy4) * 0.75, if(y4 > 1, -abs(vy4) * 0.75, vy4))\n  shader.q1 = x4\n  shader.q2 = y4\n  shader.q3 = vx4\n  shader.q4 = vy4\n  shader.q5 = 0.3 * sin(5 * time.t) + 0.7\n  shader.q6 = 0.3 * sin(4 * time.t) + 0.3\n  shader.q7 = 0.5 * sin(4 * time.t / 3) + 0.5\n}\n",
+  "layers": {
+    "feedback": {
+      "shader": "vec3 feedback(vec3 previous, vec3 background, vec2 uv, vec2 src) {\n  float k = clamp(u_dt * 60.0, 0.0, 3.0);\n  float r = u_param_brush;\n  float d = length(uv - vec2(u_q[0], u_q[1]));\n  float inside = 1.0 - 1.0 / (1.0 + exp(-200.0 * (d - r)));\n  vec2 move = 1.75 / r * max(u_aspect, 1.0 / u_aspect) * vec2(u_q[2], u_q[3]) * (r - d) * inside * k;\n  vec2 st = clamp(uv - move, 0.0, 1.0);\n  vec3 c = texture(u_prev, st).rgb;\n  vec3 w = vec3(0.32, 0.49, 0.29);\n  float drip = dot(c - 0.35, w) * (dot(c, w) - 0.4);\n  vec2 from = clamp(st + vec2(0.0, 32.0 / 720.0) * drip * k, 0.0, 1.0);\n  vec3 color = texture(u_prev, from).rgb - 0.0011 * k;\n  color += (fract(sin(dot(uv * u_resolution + fract(u_time) * 97.0, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.0038;\n  color = floor(clamp(color, 0.0, 1.0) * 255.0 + 0.5) / 255.0;\n  vec2 edge = min(uv, 1.0 - uv);\n  return mix(color, vec3(u_q[4], u_q[5], u_q[6]), step(min(edge.x, edge.y), 0.005));\n}\n",
+      "defaults": {
+        "zoom": 1,
+        "rotation": 0,
+        "warp": 0,
+        "decay": 1
+      }
+    },
+    "post": {
+      "shader": "uniform sampler2D u_scene;\nvoid main() {\n  vec2 px = 1.0 / vec2(textureSize(u_scene, 0));\n  vec2 g = vec2(\n    texture(u_scene, v_uv - vec2(px.x, 0.0)).r - texture(u_scene, v_uv + vec2(px.x, 0.0)).r,\n    texture(u_scene, v_uv + vec2(0.0, px.y)).r - texture(u_scene, v_uv - vec2(0.0, px.y)).r);\n  vec2 q = 0.3 * cos((v_uv - 0.5) * 2.0) - g;\n  float base = clamp(0.04 / length(q), 0.0, 1.0);\n  q = 0.3 * cos(q * 12.0) - 9.0 * g;\n  vec3 color = base + texture(u_scene, v_uv).rgb * 12.0 * clamp(0.04 / length(q), 0.0, 1.0);\n  fragColor = vec4(color, 1.0);\n}\n"
+    }
+  }
+}

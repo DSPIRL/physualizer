@@ -1,0 +1,32 @@
+{
+  "where": "https://github.com/music-assistant/community-catalog/issues/new?template=submit-provider.yml",
+  "when": "after the first release, v0.1.0, is published on github.com/DSPIRL/physualizer and its Release workflow passed",
+  "form": {
+    "repository": "DSPIRL/physualizer",
+    "folder": "providers/physualizer",
+    "tag-prefix": "",
+    "move": [],
+    "confirmations": [
+      "I own this repository, or I am a code owner in the manifest of its provider.",
+      "I have read the rules of the community catalog"
+    ]
+  },
+  "expected_registry_entry": {
+    "path": "providers/physualizer/provider.json",
+    "written_by": "the catalog bot, in the pull request it opens after the checks pass",
+    "content": {
+      "added": "<set by the bot>",
+      "domain": "physualizer",
+      "folder": "providers/physualizer",
+      "owner_id": "<GitHub id of DSPIRL, set by the bot>",
+      "repository": "DSPIRL/physualizer",
+      "repository_id": "<GitHub id of the repository, set by the bot>"
+    }
+  },
+  "review_notes": [
+    "The folder holds a built web app (www/) and one binary font (www/fonts/Inter-SemiBold.woff2); the catalog holds a release with binary data for a maintainer to read by hand instead of admitting it automatically.",
+    "www/assets/butterchurn.min-*.js is the unmodified MIT-licensed Butterchurn 2.6.7 build, used only for user-imported legacy MilkDrop presets inside a sandboxed frame; THIRD_PARTY_NOTICES.txt in the folder lists it.",
+    "The provider has no requirements, opens no outside connections and only reads the PCM the server already decodes for playback.",
+    "The release tag points at a release commit whose parent is the tagged commit on main; that commit adds www/, LICENSE and THIRD_PARTY_NOTICES.txt to the folder. The release branch follows the newest release commit, for the DEV SERVER add-on: provider_repo DSPIRL/physualizer@release."
+  ]
+}

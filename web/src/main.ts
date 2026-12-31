@@ -1,0 +1,869 @@
+import { ArtworkLoader } from "./ui/artwork";
+import { SILENT_FEATURES, SPECTRUM_BINS, WAVEFORM_POINTS, type AudioFeatures } from "./analysis/features";
+import type { AnalysisRequest, AnalysisResult } from "./analysis/protocol";
+import { SampleRateEstimator } from "./analysis/sampleRate";
+import { spawnAnalysis } from "./analysis/host";
+import AnalysisWorker from "./analysis/worker?worker&inline";
+import { BeatPulse, BeatSourceSelector } from "./engine/beat";
+import { createContext } from "./gl/context";
+import { FixedStepLoop } from "./engine/loop";
+import { GpuTimer } from "./engine/gputimer";
+import { AdaptiveResolution } from "./engine/resolution";
+import { FeedClient, type FeedState } from "./feed/client";
+import type { ServerClock } from "./feed/clock";
+import { idleStreamState, PhysualizerFeed, type PhysualizerFeedState } from "./feed/physualizer";
+import { frameEndUs, splitChannels } from "./feed/protocol";
+import { capabilityReport } from "./feed/report";
+import { FrameScheduler } from "./feed/scheduler";
+import { FetchSocket, frameFeedUrl } from "./feed/stream";
+import { physualizerFeedUrl } from "./feed/url";
+import { adoptServerFlags, parseFlagParam, resolveFlags, storedServerFlags } from "./flags";
+import { createTranslator } from "./i18n";
+import { importPanel, LegacyAudio, legacyFactory } from "./legacy";
+import { DEFAULT_PALETTE, type PaletteColours, type StreamState } from "./preset/bindings";
+import { BUNDLED, DEFAULT_PRESET_ID } from "./preset/bundled";
+import { ENGINE_CAPABILITIES } from "./preset/format";
+import type { TrackText } from "./preset/simulation";
+import { loadBundledFont } from "./text";
+import { PresetLibrary, switchFromDisplay } from "./preset/library";
+import { paletteFromServer } from "./preset/palette";
+import { sanitizeSwitch, step, SwitchPolicy } from "./preset/policy";
+import type { PresetEntry, RuntimeProblem } from "./preset/runtime";
+import { Stage } from "./preset/stage";
+import { displayId, PresetApi } from "./presets/api";
+import { CustomizerPanel } from "./ui/customizer";
+import { bundledShaderSet, usesOnlyBundledShaders } from "./ui/customizerModel";
+import { Activity, helpPanel, Hud } from "./ui/hud";
+import { type Action, actionForKey, attachSwipe, isTypingTarget } from "./ui/input";
+import { choosePlayer, playerHint, storePlayerHint } from "./ui/player";
+import { eligibleEntries, initialSafeMode, safeEligible, storedSafeMode, storeSafeMode } from "./ui/safety";
+import { feedStatus, STATUS, type StatusMessage, StatusBoard, statusText } from "./ui/status";
+import { BeatHistory, clampOffset, TapPanel } from "./ui/tapsync";
+import { askForToken, forgetToken, rememberedToken } from "./ui/token";
+import { viewerContext, withIngress } from "./viewer";
+
+interface AudioBlock {
+  readonly timestampUs: number;
+  readonly samples: Float32Array;
+  readonly right?: Float32Array;
+  readonly sampleRate: number | null;
+}
+
+interface BeatHit {
+  readonly timestampUs: number;
+  readonly downbeat: boolean;
+}
+
+function safeLocalStorage(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+async function main(): Promise<void> {
+  const canvas = document.querySelector<HTMLCanvasElement>("#stage");
+  const status = document.querySelector<HTMLElement>("#status");
+  const hud = document.querySelector<HTMLElement>("#hud");
+  const overlay = document.querySelector<HTMLElement>("#overlay");
+  const controls = document.querySelector<HTMLElement>("#controls");
+  const fallbackPage = document.querySelector<HTMLElement>("#fallback");
+  if (!canvas || !status || !hud || !overlay || !controls || !fallbackPage) return;
+
+  const located = viewerContext(location);
+  const storage = safeLocalStorage();
+  const urlFlags = parseFlagParam(located.flagParam);
+  const flags = resolveFlags(storedServerFlags(storage), urlFlags);
+  const context = withIngress(located, flags.enabled("ingress"));
+  const onServerFlags = (received: unknown) => {
+    if (adoptServerFlags(storage, flags, urlFlags, received)) location.reload();
+  };
+  const t = createTranslator({ url: context.lang, storage, languages: navigator.languages ?? [navigator.language] });
+  document.documentElement.lang = t.language;
+  document.title = t.t("title");
+  const embed = context.embed && flags.enabled("embed_mode");
+  const kiosk = context.kiosk && !embed;
+  const chrome = flags.enabled("hud") && !embed && !kiosk && context.hud !== false;
+  for (const root of [document.documentElement, document.body]) {
+    root.classList.toggle("embed", embed);
+    root.classList.toggle("kiosk", kiosk);
+  }
+
+  const frameFeed = context.framed && flags.enabled("frame_feed") && flags.enabled("feed_physualizer");
+  const source = frameFeed ? "physualizer" : context.framed ? null : flags.enabled("feed_milkdrop") ? "milkdrop" : flags.enabled("feed_physualizer") ? "physualizer" : null;
+  const reducedMotionQuery = window.matchMedia?.("(prefers-reduced-motion: reduce)") ?? null;
+  const environment = {
+    userAgent: navigator.userAgent,
+    mode: context.mode,
+    reducedMotion: reducedMotionQuery?.matches ?? false,
+  };
+  let onFrameFeedFailure = (): void => undefined;
+  const feedTransport = () =>
+    frameFeed
+      ? {
+          url: frameFeedUrl(document.baseURI),
+          createSocket: (url: string) => new FetchSocket(url, { onFailure: () => onFrameFeedFailure() }),
+        }
+      : { url: physualizerFeedUrl(location, context.mode) };
+  const reportFailure = (error: string, glContext: WebGL2RenderingContext | null) => {
+    if (source !== "physualizer" || (context.mode === "route" && !rememberedToken(storage))) return;
+    const reporter = new PhysualizerFeed({
+      ...feedTransport(),
+      token: context.mode === "route" ? rememberedToken(storage) : null,
+      player: context.player,
+      handlers: { onState: (state) => state === "waiting" && reporter.stop() },
+    });
+    reporter.report(capabilityReport(glContext, environment, error));
+    reporter.start();
+  };
+
+  const board = new StatusBoard();
+  let shownStatus = "";
+  const showStatus = (nowMs = performance.now()) => {
+    const message = embed ? board.fatal : kiosk ? board.kiosk(nowMs) : board.current(nowMs);
+    const text = message ? statusText(t, message) : "";
+    const level = message ? STATUS[message.id].level : "info";
+    if (text + level === shownStatus) return;
+    shownStatus = text + level;
+    status.textContent = text;
+    status.dataset["level"] = level;
+    status.hidden = !text;
+  };
+  const fatal = (message: StatusMessage, report: string, glContext: WebGL2RenderingContext | null) => {
+    board.set("app", message);
+    showStatus();
+    reportFailure(report, glContext);
+  };
+
+  if (flags.enabled("text_labels")) void loadBundledFont();
+  const gl = createContext(canvas);
+  if (!gl) {
+    canvas.hidden = true;
+    const [heading, hint] = [fallbackPage.querySelector("h1"), fallbackPage.querySelector("p")];
+    if (heading) heading.textContent = t.t("status.no_webgl2");
+    if (hint) hint.textContent = t.t("status.no_webgl2_hint");
+    fallbackPage.hidden = false;
+    reportFailure("WebGL2 is not available", null);
+    return;
+  }
+
+  const library = new PresetLibrary(BUNDLED.entries);
+  const fallback = library.find(DEFAULT_PRESET_ID) ?? BUNDLED.entries[0];
+  if (!fallback) {
+    fatal({ id: "no_presets" }, `bundled presets failed: ${BUNDLED.problems.join(" | ")}`, gl);
+    return;
+  }
+  const onProblem = (entry: PresetEntry, problems: readonly RuntimeProblem[]) => {
+    console.warn(`Preset ${entry.id} problem`, problems);
+    const quarantined = problems.some((p) => p.where === "quarantine");
+    const detail = problems
+      .filter((p) => p.where !== "quarantine")
+      .slice(0, 3)
+      .map((p) => `${p.where}: ${p.message}`)
+      .join("\n");
+    board.notice(
+      { id: quarantined ? "preset_quarantined" : "preset_failed", args: [entry.preset.meta.name], ...(detail ? { detail } : {}) },
+      performance.now(),
+    );
+  };
+  const legacyAudio = flags.enabled("legacy_milkdrop") ? new LegacyAudio() : null;
+  const bundledShaders = bundledShaderSet(BUNDLED.entries);
+  const stage = new Stage(gl, {
+    fallback,
+    importedShaders: flags.enabled("imported_shaders"),
+    trustShaders: (entry) => usesOnlyBundledShaders(entry, bundledShaders),
+    capabilities: ENGINE_CAPABILITIES.filter(
+      (c) =>
+        (c !== "particles" || flags.enabled("particles")) &&
+        (c !== "text" || flags.enabled("text_labels")) &&
+        (c !== "spectrogram" || flags.enabled("spectrogram")) &&
+        (c !== "milkdrop" || legacyAudio !== null),
+    ),
+    ...(legacyAudio ? { legacy: legacyFactory(legacyAudio) } : {}),
+    onProblem,
+  });
+
+  const artwork = new ArtworkLoader((image) => stage.setArtwork(image));
+
+  const safeAvailable = flags.enabled("safe_mode");
+  const storedSafe = storedSafeMode(storage);
+  let safeExplicit = context.safe !== null || storedSafe !== null;
+  let safe = initialSafeMode({ available: safeAvailable, url: context.safe, stored: storedSafe, reducedMotion: environment.reducedMotion });
+  stage.setFlashLimit(safe);
+
+  const policy = new SwitchPolicy(sanitizeSwitch(context.switching));
+  const display = displayId(storage);
+  let store: PresetApi | null = null;
+  let displayLoaded = false;
+  let syncOffsetMs = 0;
+  let pinnedPlayer: string | null = null;
+  let rememberTimer: ReturnType<typeof setTimeout> | null = null;
+  const saveDisplay = (changes: Parameters<PresetApi["setDisplay"]>[1]) => {
+    if (!store) return Promise.reject(new Error(t.t("status.store_unavailable")));
+    return store.setDisplay(display, changes).catch((error: unknown) => {
+      board.notice({ id: "storage_failed", args: [errorMessage(error)] }, performance.now());
+      throw error;
+    });
+  };
+  const remember = (id: string) => {
+    if (!displayLoaded) return;
+    if (rememberTimer !== null) clearTimeout(rememberTimer);
+    rememberTimer = setTimeout(() => {
+      rememberTimer = null;
+      saveDisplay({ last_preset_id: id }).catch((error: unknown) => console.warn("Could not remember the preset", error));
+    }, 2_000);
+  };
+  const eligible = () => eligibleEntries(library.entries, safe).filter((e) => legacyAudio !== null || !e.preset.milkdrop);
+  const ids = () => eligible().map((e) => e.id);
+  const allowed = (entry: PresetEntry | undefined): boolean => !!entry && (!safe || safeEligible(entry));
+  const select = (id: string | null, crossfade = true) => {
+    const entry = library.find(id);
+    if (!entry || !allowed(entry) || !stage.activate(entry, undefined, crossfade)) return;
+    policy.switched();
+    remember(entry.id);
+  };
+  const leaveRemoved = (rotation: readonly string[]) => {
+    const active = stage.activeEntry;
+    if (!active || active.bundled || library.find(active.id)) return;
+    const next = policy.successor(rotation, active.id, library.favourites);
+    const target = next && allowed(library.find(next)) ? next : allowed(fallback) ? fallback.id : (ids()[0] ?? fallback.id);
+    select(target);
+  };
+  const startId = allowed(library.find(context.preset)) ? context.preset : allowed(fallback) ? fallback.id : (ids()[0] ?? fallback.id);
+  select(startId, false);
+  if (!stage.activeEntry) {
+    fatal({ id: "default_failed" }, "default preset failed to start", gl);
+    return;
+  }
+  const setSafe = (value: boolean, persist: boolean) => {
+    if (!safeAvailable) return;
+    if (persist) {
+      safeExplicit = true;
+      storeSafeMode(storage, value);
+    }
+    if (value === safe) return;
+    safe = value;
+    stage.setFlashLimit(safe);
+    if (safe && !allowed(stage.activeEntry ?? undefined)) {
+      const next = allowed(fallback) ? fallback.id : (ids()[0] ?? null);
+      if (next) select(next);
+      else board.notice({ id: "no_preset_in_safe_mode" }, performance.now());
+    }
+  };
+  reducedMotionQuery?.addEventListener?.("change", (event) => {
+    if (!safeExplicit) setSafe(event.matches, false);
+  });
+
+  if (context.framed && !frameFeed) board.set("app", { id: "framed" });
+  else if (!source) board.set("app", { id: "no_feed" });
+  else if (source === "milkdrop" && context.mode === "page") board.set("app", { id: "dev_feed_page" });
+
+  let frameFeedFailed = false;
+  onFrameFeedFailure = () => {
+    if (frameFeedFailed || board.fatal) return;
+    frameFeedFailed = true;
+    board.set("app", { id: "frame_feed_failed" });
+  };
+
+  let palette: PaletteColours = DEFAULT_PALETTE;
+  let trackKey: string | null = null;
+  let trackChanged = false;
+  let trackDuration = 0;
+  let trackText: TrackText = { title: "", artist: "", album: "" };
+  let trackStartedMs = performance.now();
+  const loop = new FixedStepLoop();
+  const resolution = new AdaptiveResolution();
+  const waveforms = new FrameScheduler<AudioBlock>();
+  const beats = new FrameScheduler<BeatHit>({ maxLateUs: 200_000 });
+  const beatTimes = new BeatHistory();
+  const rate = new SampleRateEstimator();
+  const beat = new BeatPulse();
+  const beatSource = new BeatSourceSelector(flags.enabled("beat_estimation"));
+  const worker = spawnAnalysis(() => new AnalysisWorker());
+  let features: AudioFeatures = SILENT_FEATURES;
+  let waveform: Float32Array = new Float32Array(WAVEFORM_POINTS * 2);
+  let spectrum: Float32Array = new Float32Array(SPECTRUM_BINS);
+  let tempoBpm: number | null = null;
+  let beatConfidence = 0;
+  let configuredRate = 0;
+  let feedState: FeedState | PhysualizerFeedState = "connecting";
+  let streamedBefore = false;
+  let serverStatus: string | null = null;
+  let player: { readonly id: string; readonly name: string } | null = null;
+  let generation = 0;
+  worker.onmessage = (event: MessageEvent<AnalysisResult>) => {
+    const result = event.data;
+    if (result.generation !== generation) return;
+    features = result.features;
+    waveform = result.waveform;
+    spectrum = result.spectrum;
+    tempoBpm = result.tempoBpm;
+    beatConfidence = result.beatConfidence;
+    if (beatSource.accepts("estimated")) {
+      for (const hit of result.beats) {
+        beat.hit(hit.downbeat);
+        beatTimes.add(hit.timestampUs);
+      }
+    }
+  };
+  const send = (request: AnalysisRequest, transfer: Transferable[] = []) =>
+    worker.postMessage(request.type === "block" ? { ...request, generation } : request, transfer);
+
+  const resetStream = () => {
+    waveforms.clear();
+    beats.clear();
+    beatTimes.clear();
+    rate.reset();
+    beat.reset();
+    beatSource.reset();
+    features = SILENT_FEATURES;
+    waveform = new Float32Array(WAVEFORM_POINTS * 2);
+    spectrum = new Float32Array(SPECTRUM_BINS);
+    tempoBpm = null;
+    legacyAudio?.clear();
+    generation += 1;
+    send({ type: "reset" });
+  };
+
+  let feed: { readonly clock: ServerClock; readonly stats?: { gaps: number; stale: number }; stop(): void } | null = null;
+  let token: string | null = null;
+  let requested = choosePlayer(context.player, playerHint(storage));
+  const onState = (state: FeedState | PhysualizerFeedState, detail?: string) => {
+    feedState = state;
+    if (state === "streaming") streamedBefore = true;
+    if (frameFeedFailed && (state === "waiting" || state === "streaming")) {
+      frameFeedFailed = false;
+      board.set("app", null);
+    }
+    board.set("feed", feedStatus(state, detail, streamedBefore));
+    if (state === "waiting") resetStream();
+    if (state === "auth_failed") {
+      forgetToken(storage);
+      token = null;
+      feed = null;
+      void startFeed(t.t("token.refused"));
+    }
+  };
+  const switchPlayer = (next: string | null) => {
+    requested = choosePlayer(context.player, next);
+    storePlayerHint(storage, context.player ? null : next);
+    const previous = feed;
+    feed = null;
+    previous?.stop();
+    player = null;
+    resetStream();
+    void startFeed();
+  };
+  const connectStore = async (api: PresetApi) => {
+    try {
+      const rotation = ids();
+      await library.sync(api);
+      leaveRemoved(rotation);
+      const settings = await api.getDisplay(display);
+      if (store !== api) return;
+      displayLoaded = true;
+      syncOffsetMs = clampOffset(settings.sync_offset_ms);
+      if (!context.switching.mode) policy.settings = switchFromDisplay(settings, policy.settings);
+      if (context.preset && context.preset !== stage.activeEntry?.id && allowed(library.find(context.preset))) {
+        select(context.preset);
+      } else if (!context.preset && settings.last_preset_id && settings.last_preset_id !== stage.activeEntry?.id) {
+        select(settings.last_preset_id);
+      }
+      if (context.player) {
+        pinnedPlayer = context.player;
+        if (settings.player_id !== context.player) void saveDisplay({ player_id: context.player }).catch(() => undefined);
+      } else {
+        pinnedPlayer = settings.player_id;
+        storePlayerHint(storage, settings.player_id);
+        if (settings.player_id !== requested.player) switchPlayer(settings.player_id);
+      }
+    } catch (error) {
+      if ((error as { code?: unknown })?.code !== "unsupported") {
+        console.warn("Preset store unavailable", error);
+        board.notice({ id: "store_unavailable" }, performance.now());
+      }
+    }
+    for (const [id, problem] of library.problems) console.warn(`Stored preset ${id} cannot run: ${problem}`);
+    const [firstProblem] = library.problems.values();
+    if (firstProblem) board.notice({ id: "preset_rejected", detail: firstProblem }, performance.now());
+  };
+  const startFeed = async (error?: string) => {
+    const needsToken = source === "milkdrop" || context.mode === "route";
+    if (needsToken && !token) token = (!error && rememberedToken(storage)) || (await askForToken(overlay, storage, t, error));
+    if (feed) return;
+    if (source === "physualizer") {
+      let synced = false;
+      serverStatus = null;
+      artwork.clear();
+      const client: PhysualizerFeed = new PhysualizerFeed({
+        ...feedTransport(),
+        token: needsToken ? token : null,
+        player: requested.player,
+        handlers: {
+          onPcm: (frame) => waveforms.push({ timestampUs: frameEndUs(frame), sampleRate: frame.sampleRate, ...splitChannels(frame) }),
+          onBeat: (frame) => {
+            beatSource.noteServerBeat();
+            beats.push(frame);
+          },
+          onTrack: (track) => {
+            const key = track ? (track.queueItemId ?? `${track.title}|${track.artist}`) : null;
+            if (key !== trackKey) {
+              trackChanged = trackKey !== null && key !== null;
+              trackKey = key;
+              trackStartedMs = performance.now();
+            }
+            trackDuration = track?.duration ?? 0;
+            trackText = { title: track?.title ?? "", artist: track?.artist ?? "", album: track?.album ?? "" };
+          },
+          onPalette: (colors) => {
+            palette = paletteFromServer(colors);
+          },
+          onArtwork: (frame) => {
+            if (feed === client) void artwork.receive(frame);
+          },
+          onStatus: (state) => {
+            if (feed === client) serverStatus = state;
+          },
+          onPlayer: (id, name) => {
+            if (feed === client) player = { id, name };
+          },
+          onStreamReset: resetStream,
+          onState: (state, detail) => {
+            if (feed !== client) return;
+            onState(state, detail);
+            if (state === "connecting" || state === "stopped") synced = false;
+            else if (store && !synced && (state === "streaming" || state === "waiting")) {
+              synced = true;
+              void connectStore(store);
+            }
+          },
+          onPresetsChanged: (change, id) => {
+            if (!store) return;
+            if (change === "deleted") {
+              const rotation = ids();
+              library.remove(id);
+              leaveRemoved(rotation);
+            } else void library.refresh(store, id).catch((error: unknown) => console.warn(`Could not load preset ${id}`, error));
+          },
+          onFavouritesChanged: (favourites) => library.setFavourites(favourites),
+          onFlags: onServerFlags,
+        },
+      });
+      store = flags.enabled("preset_store") ? new PresetApi(client) : null;
+      client.report(capabilityReport(gl, environment));
+      feed = client;
+      client.start();
+      return;
+    }
+    const client: FeedClient = new FeedClient({
+      url: context.milkdropUrl,
+      token,
+      handlers: {
+        onWaveform: (frame) => waveforms.push({ ...frame, sampleRate: null }),
+        onBeat: (frame) => {
+          beatSource.noteServerBeat();
+          beats.push(frame);
+        },
+        onStreamReset: resetStream,
+        onState: (state, detail) => {
+          if (feed === client) onState(state, detail);
+        },
+      },
+    });
+    feed = client;
+    client.start();
+  };
+  if (source === "physualizer" || (source === "milkdrop" && context.mode === "route")) void startFeed();
+
+  const activity = new Activity();
+  let panel: {
+    readonly element: HTMLElement;
+    readonly kind: "help" | "sync" | "import" | "customize";
+    readonly tap?: TapPanel;
+    readonly customizer?: CustomizerPanel;
+  } | null = null;
+  const desktopQuery = window.matchMedia?.("(pointer: fine) and (min-width: 1024px)") ?? null;
+  let paused = false;
+  const available = (action: Action): boolean => {
+    switch (action) {
+      case "next":
+      case "previous":
+      case "pause":
+      case "fullscreen":
+      case "close":
+        return true;
+      case "safe":
+        return safeAvailable;
+      case "sync":
+        return chrome && flags.enabled("tap_sync");
+      case "customize":
+        return chrome && flags.enabled("customizer");
+      case "studio":
+        return chrome && !context.framed && flags.enabled("studio") && (desktopQuery?.matches ?? false);
+      case "hud":
+      case "help":
+      case "favourite":
+      case "player":
+        return chrome;
+    }
+  };
+  const closePanel = () => {
+    if (!panel) return;
+    if (panel.tap) panel.tap.cancel();
+    else panel.element.remove();
+    if (panel.customizer && stage.activeEntry?.id === panel.customizer.entryId) stage.setParams({});
+    panel = null;
+  };
+  const toggleFullscreen = () => {
+    if (document.fullscreenElement) void document.exitFullscreen?.().catch(() => undefined);
+    else void document.documentElement.requestFullscreen?.().catch(() => undefined);
+  };
+  const toggleFavourite = () => {
+    const id = stage.activeEntry?.id;
+    if (!store || !id) return;
+    store
+      .setFavourite(id, !library.favourites.has(id))
+      .then((favourites) => library.setFavourites(favourites))
+      .catch((error: unknown) => board.notice({ id: "storage_failed", args: [errorMessage(error)] }, performance.now()));
+  };
+  const togglePlayer = () => {
+    if (!store || !displayLoaded || context.player) return;
+    const next = pinnedPlayer ? null : (player?.id ?? null);
+    if (!pinnedPlayer && !next) return;
+    saveDisplay({ player_id: next })
+      .then(() => {
+        pinnedPlayer = next;
+        storePlayerHint(storage, next);
+        if (!next) switchPlayer(null);
+        else requested = choosePlayer(null, next);
+      })
+      .catch(() => undefined);
+  };
+  const openSync = () => {
+    if (!store || !displayLoaded) return;
+    const tap: TapPanel = new TapPanel({
+      t,
+      currentOffsetMs: () => syncOffsetMs,
+      serverNowUs: () => feed?.clock.toServer(Math.round(performance.now() * 1000)) ?? null,
+      beats: () => beatTimes.values,
+      onPreview: (ms) => {
+        syncOffsetMs = ms;
+      },
+      onSave: async (ms) => {
+        const saved = await saveDisplay({ sync_offset_ms: ms });
+        syncOffsetMs = clampOffset(saved.sync_offset_ms);
+        board.notice({ id: "sync_saved", args: [syncOffsetMs] }, performance.now(), 3_000);
+      },
+      onClose: () => {
+        if (panel?.tap === tap) panel = null;
+      },
+    });
+    panel = { element: tap.element, kind: "sync", tap };
+    overlay.append(tap.element);
+  };
+  const openCustomizer = () => {
+    const entry = stage.activeEntry;
+    if (!entry) return;
+    const customizer: CustomizerPanel = new CustomizerPanel({
+      t,
+      entry,
+      canSave: () => store !== null && displayLoaded,
+      onChange: (values) => {
+        if (stage.activeEntry?.id === entry.id) stage.setParams(values);
+      },
+      onSave: async (preset) => {
+        if (!store) throw new Error(t.t("status.store_unavailable"));
+        const saved = await store.save(preset as unknown as Readonly<Record<string, unknown>>);
+        await library.refresh(store, saved.id);
+        board.notice({ id: "preset_saved", args: [saved.meta.name] }, performance.now(), 4_000);
+        if (panel?.customizer === customizer) closePanel();
+        select(saved.id);
+      },
+      onClose: () => {
+        if (panel?.customizer === customizer) closePanel();
+      },
+    });
+    panel = { element: customizer.element, kind: "customize", customizer };
+    overlay.append(customizer.element);
+  };
+  const openStudio = () => {
+    const params = new URLSearchParams();
+    const id = stage.activeEntry?.id;
+    if (id) params.set("preset", id);
+    if (context.lang) params.set("lang", context.lang);
+    if (context.flagParam) params.set("flags", context.flagParam);
+    if (context.player) params.set("player", context.player);
+    window.open(`studio.html?${params.toString()}`, "_blank", "noopener");
+  };
+  const run = (action: Action) => {
+    if (!available(action)) return;
+    const now = performance.now();
+    switch (action) {
+      case "next":
+      case "previous":
+        select(step(ids(), stage.activeEntry?.id ?? null, action === "next" ? 1 : -1));
+        break;
+      case "pause":
+        paused = !paused;
+        break;
+      case "fullscreen":
+        toggleFullscreen();
+        break;
+      case "hud":
+        activity.toggle(now);
+        break;
+      case "safe":
+        setSafe(!safe, true);
+        break;
+      case "favourite":
+        toggleFavourite();
+        break;
+      case "player":
+        togglePlayer();
+        break;
+      case "sync":
+        if (panel?.kind === "sync") closePanel();
+        else {
+          closePanel();
+          openSync();
+        }
+        break;
+      case "customize":
+        if (panel?.kind === "customize") closePanel();
+        else {
+          closePanel();
+          openCustomizer();
+        }
+        break;
+      case "studio":
+        openStudio();
+        break;
+      case "help":
+        if (panel?.kind === "help") closePanel();
+        else {
+          closePanel();
+          const element = helpPanel(t, available, closePanel);
+          panel = { element, kind: "help" };
+          overlay.append(element);
+        }
+        break;
+      case "close":
+        closePanel();
+        break;
+    }
+  };
+  const controlsHud = chrome ? new Hud(t, available, run) : null;
+  if (controlsHud) controls.append(controlsHud.element);
+  if (controlsHud && legacyAudio) {
+    controlsHud.addButton("Ⓜ", "hud.import_milkdrop", () => {
+      if (panel?.kind === "import") return closePanel();
+      closePanel();
+      if (!store) {
+        board.notice({ id: "store_unavailable" }, performance.now());
+        return;
+      }
+      const api = store;
+      const element = importPanel({
+        t,
+        save: (preset) => api.save(preset),
+        onSaved: (id) => {
+          void library
+            .refresh(api, id)
+            .then(() => select(id))
+            .catch((error: unknown) => console.warn(`Could not load preset ${id}`, error));
+        },
+        onClose: () => {
+          if (panel?.element === element) closePanel();
+        },
+      });
+      panel = { element, kind: "import" };
+      overlay.append(element);
+    });
+  }
+  const wake = () => {
+    if (chrome) activity.wake(performance.now());
+  };
+  window.addEventListener("pointermove", wake, { passive: true });
+  window.addEventListener("pointerdown", wake, { passive: true });
+  window.addEventListener("keydown", (event) => {
+    if (isTypingTarget(event.target) || overlay.querySelector(".token-form")) return;
+    if (panel?.tap && (event.key === " " || event.key.toLowerCase() === "t")) {
+      event.preventDefault();
+      if (!event.repeat) panel.tap.tap();
+      return;
+    }
+    const action = actionForKey(event);
+    if (action !== "hud") wake();
+    if (!action || !available(action)) return;
+    if (action === "pause" && event.target instanceof HTMLButtonElement) return;
+    event.preventDefault();
+    run(action);
+  });
+  if (flags.enabled("hud") && !embed) attachSwipe(canvas, run);
+
+  const resize = () => stage.resize(canvas.clientWidth, canvas.clientHeight, window.devicePixelRatio || 1);
+  window.addEventListener("resize", resize);
+  resize();
+
+  let lost = false;
+  const gpuTimer = flags.enabled("debug_hud") ? new GpuTimer(gl) : null;
+  let cpuMs = 0;
+  canvas.addEventListener("webglcontextlost", (event) => {
+    event.preventDefault();
+    lost = true;
+    gpuTimer?.reset();
+    board.set("gpu", { id: "context_lost" });
+    stage.contextLost();
+  });
+  canvas.addEventListener("webglcontextrestored", () => {
+    stage.contextRestored(gl);
+    stage.setScale(resolution.scale);
+    resize();
+    lost = false;
+    board.set("gpu", null);
+    board.notice({ id: "context_restored" }, performance.now(), 4_000);
+  });
+
+  let resumed = true;
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") resumed = true;
+  });
+
+  let lastMs = performance.now();
+  let elapsedSec = 0;
+  let frameCount = 0;
+  let fps = 0;
+  let lastDownbeat = 0;
+  let controlsShown = false;
+  const streamState = (): StreamState => {
+    if (feedState !== "streaming") return idleStreamState(serverStatus);
+    return features.levels.rms.slow < 0.01 ? "silence" : "playing";
+  };
+  const updateControls = (nowMs: number) => {
+    if (panel?.customizer && panel.customizer.entryId !== stage.activeEntry?.id) closePanel();
+    const visible = chrome && (activity.visible(nowMs) || panel !== null);
+    if (visible !== controlsShown) {
+      controlsShown = visible;
+      document.body.classList.toggle("controls-visible", visible);
+      document.body.classList.toggle("idle", !visible && chrome);
+    }
+    if (!visible || !controlsHud) return;
+    const entry = stage.activeEntry;
+    controlsHud.update({
+      preset: entry?.preset.meta.name ?? "",
+      favourite: store && entry ? library.favourites.has(entry.id) : null,
+      safe: safeAvailable ? safe : null,
+      paused,
+      player: player?.name ?? null,
+      pinned: store && displayLoaded && !context.player ? pinnedPlayer !== null : null,
+      offsetMs: store && displayLoaded ? syncOffsetMs : null,
+    });
+  };
+  const frame = (nowMs: number) => {
+    requestAnimationFrame(frame);
+    const intervalMs = nowMs - lastMs;
+    lastMs = nowMs;
+    updateControls(nowMs);
+    showStatus(nowMs);
+    if (resumed) {
+      resumed = false;
+      loop.reset();
+      resolution.reset();
+      return;
+    }
+    const dt = Math.min(0.1, Math.max(0, intervalMs / 1000));
+    fps += (1000 / Math.max(1, intervalMs) - fps) * 0.05;
+    const serverNow = feed?.clock.toServer(Math.round(nowMs * 1000)) ?? null;
+    if (serverNow !== null) {
+      const playhead = serverNow - syncOffsetMs * 1000;
+      for (const block of waveforms.drainDue(playhead)) {
+        const sampleRate = block.sampleRate ?? rate.observe(block.timestampUs);
+        if (sampleRate !== configuredRate) {
+          configuredRate = sampleRate;
+          send({ type: "configure", sampleRate });
+        }
+        legacyAudio?.push(block.samples, block.right, sampleRate);
+        const transfer: Transferable[] = [block.samples.buffer];
+        if (block.right) transfer.push(block.right.buffer);
+        send(
+          block.right
+            ? { type: "block", timestampUs: block.timestampUs, samples: block.samples, right: block.right }
+            : { type: "block", timestampUs: block.timestampUs, samples: block.samples },
+          transfer,
+        );
+      }
+      for (const hit of beats.drainDue(playhead)) {
+        if (!beatSource.accepts("ma")) continue;
+        beat.hit(hit.downbeat);
+        beatTimes.add(hit.timestampUs);
+      }
+    }
+    if (paused) return;
+    elapsedSec += dt;
+    beat.advance(dt);
+    loop.advance(dt);
+    const downbeatHit = beat.downbeat > 0.95 && lastDownbeat <= 0.95;
+    lastDownbeat = beat.downbeat;
+    if (policy.update(dt, { downbeat: downbeatHit, trackChanged }) && !stage.transitioning) {
+      const next = policy.pick(ids(), stage.activeEntry?.id ?? null, library.favourites);
+      if (next === stage.activeEntry?.id) policy.switched();
+      else select(next);
+    }
+    trackChanged = false;
+    const scale = resolution.observe(intervalMs);
+    if (!lost) stage.setScale(scale);
+    const stats = stage.stats;
+    const [width, height] = stats?.internal ?? [16, 9];
+    if (flags.enabled("debug_hud")) {
+      const { levels, bands } = features;
+      hud.hidden = false;
+      hud.textContent = [
+        `feed ${source ?? "none"} ${feedState}  rate ${configuredRate || "?"}  buffered ${waveforms.size}${feed?.stats ? `  gaps ${feed.stats.gaps}  stale ${feed.stats.stale}` : ""}`,
+        `clock offset ${feed?.clock.offsetUs !== null && feed?.clock.offsetUs !== undefined ? (feed.clock.offsetUs / 1000).toFixed(1) + " ms" : "?"}  sync ${syncOffsetMs} ms  player ${player?.id ?? "?"} (${requested.source})`,
+        `preset ${stage.activeEntry?.preset.meta.name ?? "?"}${stage.transitioning ? " (fading in)" : ""}  switch ${policy.settings.mode}  library ${library.entries.length}${library.problems.size ? ` (${library.problems.size} broken)` : ""}  safe ${safe ? "on" : "off"}`,
+        `cpu ${cpuMs.toFixed(2)} ms  gpu ${gpuTimer?.ms === null || gpuTimer?.ms === undefined ? (gpuTimer?.supported ? "…" : "n/a") : `${gpuTimer.ms.toFixed(2)} ms`}`,
+        `fps ${fps.toFixed(0)}  scale ${scale.toFixed(2)}  internal ${width}x${height}  ${stats?.floatTargets ? "f16" : "rgba8"}  shapes ${stats?.shapes ?? 0}${stage.shapesDropped ? ` (+${stage.shapesDropped} dropped)` : ""}`,
+        `rms ${levels.rms.fast.toFixed(2)}  bass ${levels.bass.fast.toFixed(2)}  mid ${levels.mid.fast.toFixed(2)}  treb ${levels.treb.fast.toFixed(2)}`,
+        `flux ${levels.flux.fast.toFixed(2)}  centroid ${levels.centroid.fast.toFixed(2)}  balance ${levels.balance.fast.toFixed(2)}`,
+        `bands ${[...bands.fast].map((v) => v.toFixed(1)).join(" ")}`,
+        `beat ${beat.pulse.toFixed(2)}  downbeat ${beat.downbeat.toFixed(2)}  source ${beatSource.source}  tempo ${tempoBpm ? tempoBpm.toFixed(0) : "?"} (${beatConfidence.toFixed(2)})`,
+      ].join("\n");
+    }
+    if (!lost) {
+      const renderStart = gpuTimer ? performance.now() : 0;
+      gpuTimer?.begin();
+      stage.render({
+        timeSec: elapsedSec,
+        dtSec: dt,
+        frame: frameCount++,
+        aspect: width / height,
+        features,
+        beatPulse: beat.pulse,
+        downbeat: beat.downbeat,
+        beatSource: beatSource.source === "ma" ? 1 : beatSource.source === "estimated" ? 2 : 0,
+        beatCount: beat.count,
+        tempoBpm: tempoBpm ?? 0,
+        streamState: streamState(),
+        palette,
+        trackDuration,
+        trackPosition: (nowMs - trackStartedMs) / 1000,
+        artworkReady: artwork.ready ? 1 : 0,
+        waveform,
+        spectrum,
+        beatSourceName: beatSource.source,
+        allowShake: !safe,
+        track: trackText,
+      });
+      if (gpuTimer) {
+        gpuTimer.end();
+        cpuMs += (performance.now() - renderStart - cpuMs) * 0.1;
+      }
+    }
+  };
+  requestAnimationFrame(frame);
+}
+
+void main();

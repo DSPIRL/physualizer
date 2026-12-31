@@ -1,0 +1,35 @@
+name: Music Assistant with Physualizer
+version: 0.1.0
+slug: physualizer_ma
+description: Music Assistant's development server with the Physualizer provider built in, for testing before the catalog release.
+url: https://music-assistant.io
+arch:
+  - amd64
+  - aarch64
+homeassistant_api: true
+hassio_api: true
+hassio_role: manager
+auth_api: true
+host_network: true
+ingress: true
+ingress_port: 8094
+audio: true
+panel_icon: mdi:music-assistant
+panel_title: Physualizer MA
+panel_admin: false
+apparmor: false
+map:
+  - media:rw
+  - ssl:ro
+init: false
+stage: experimental
+tmpfs: true
+backup_exclude:
+  - cache.db
+  - collage_images/*
+  - .cache/*
+  - library.db.backup
+options:
+  log_level: info
+schema:
+  log_level: list(debug|info|warning|error)

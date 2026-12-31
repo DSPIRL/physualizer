@@ -1,0 +1,924 @@
+{
+  "protocol": 1,
+  "binary": [
+    {
+      "name": "stereo pcm",
+      "hex": "01020400070000002a00000022560000cb04fb711f01000000000000ff7f0080e80318fcffff0100",
+      "decoded": {
+        "kind": "pcm",
+        "generation": 7,
+        "sequence": 42,
+        "sample_rate": 22050,
+        "channels": 2,
+        "frames": 4,
+        "timestamp_us": 1234567890123,
+        "samples": [
+          0,
+          0,
+          32767,
+          -32768,
+          1000,
+          -1000,
+          -1,
+          1
+        ]
+      }
+    },
+    {
+      "name": "mono pcm",
+      "hex": "01010200030000000000000022560000404b4c0000000000004000c0",
+      "decoded": {
+        "kind": "pcm",
+        "generation": 3,
+        "sequence": 0,
+        "sample_rate": 22050,
+        "channels": 1,
+        "frames": 2,
+        "timestamp_us": 5000000,
+        "samples": [
+          16384,
+          -16384
+        ]
+      }
+    },
+    {
+      "name": "downbeat",
+      "hex": "020100000700000000b2fc711f010000",
+      "decoded": {
+        "kind": "beat",
+        "generation": 7,
+        "timestamp_us": 1234568000000,
+        "downbeat": true
+      }
+    },
+    {
+      "name": "beat",
+      "hex": "02000000090000002a00000000000000",
+      "decoded": {
+        "kind": "beat",
+        "generation": 9,
+        "timestamp_us": 42,
+        "downbeat": false
+      }
+    },
+    {
+      "name": "artwork jpeg",
+      "hex": "0301000005000000ffd8ffd9",
+      "decoded": {
+        "kind": "artwork",
+        "artwork_id": 5,
+        "format": "jpeg",
+        "data": "ffd8ffd9"
+      }
+    },
+    {
+      "name": "artwork cleared",
+      "hex": "0300000006000000",
+      "decoded": {
+        "kind": "artwork",
+        "artwork_id": 6,
+        "format": null,
+        "data": ""
+      }
+    }
+  ],
+  "malformed": [
+    {
+      "name": "empty",
+      "hex": ""
+    },
+    {
+      "name": "unknown kind",
+      "hex": "09020400070000002a00000022560000cb04fb711f01000000000000ff7f0080e80318fcffff0100"
+    },
+    {
+      "name": "pcm one byte short",
+      "hex": "01020400070000002a00000022560000cb04fb711f01000000000000ff7f0080e80318fcffff01"
+    },
+    {
+      "name": "pcm one byte long",
+      "hex": "01020400070000002a00000022560000cb04fb711f01000000000000ff7f0080e80318fcffff010000"
+    },
+    {
+      "name": "pcm header only",
+      "hex": "01020400070000002a00000022560000cb04fb711f010000"
+    },
+    {
+      "name": "pcm three channels",
+      "hex": "01030400070000002a00000022560000cb04fb711f01000000000000ff7f0080e80318fcffff0100"
+    },
+    {
+      "name": "pcm zero frames",
+      "hex": "010200000100000000000000225600000000000000000000"
+    },
+    {
+      "name": "pcm zero rate",
+      "hex": "01020400010000000000000000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "name": "beat short",
+      "hex": "020100000100000001000000000000"
+    },
+    {
+      "name": "artwork unknown format",
+      "hex": "0307000005000000ffd8"
+    },
+    {
+      "name": "artwork without data",
+      "hex": "0301000005000000"
+    },
+    {
+      "name": "cleared artwork with data",
+      "hex": "0300000005000000ff"
+    },
+    {
+      "name": "artwork header short",
+      "hex": "03010000050000"
+    }
+  ],
+  "server": [
+    {
+      "name": "auth_ok",
+      "message": {
+        "type": "auth_ok"
+      }
+    },
+    {
+      "name": "hello",
+      "message": {
+        "type": "hello",
+        "protocol": 1,
+        "supported": [
+          1
+        ],
+        "server_us": 1000000,
+        "user": "admin",
+        "server_version": "2.12.0",
+        "extensions": [
+          "presets",
+          "artwork"
+        ],
+        "audio": {
+          "sample_rate": 22050,
+          "channels": 2,
+          "frame_samples": 1024
+        }
+      }
+    },
+    {
+      "name": "hello with flags",
+      "message": {
+        "type": "hello",
+        "protocol": 1,
+        "supported": [
+          1
+        ],
+        "server_us": 1000000,
+        "user": "admin",
+        "server_version": "2.12.0",
+        "extensions": [
+          "presets",
+          "artwork"
+        ],
+        "audio": {
+          "sample_rate": 22050,
+          "channels": 2,
+          "frame_samples": 1024
+        },
+        "flags": {
+          "imported_shaders": true,
+          "debug_hud": false
+        }
+      }
+    },
+    {
+      "name": "server time",
+      "message": {
+        "type": "server/time",
+        "client_us": 5000,
+        "received_us": 1000100,
+        "sent_us": 1000120
+      }
+    },
+    {
+      "name": "player",
+      "message": {
+        "type": "player",
+        "player_id": "kitchen",
+        "name": "Kitchen"
+      }
+    },
+    {
+      "name": "status",
+      "message": {
+        "type": "status",
+        "state": "external"
+      }
+    },
+    {
+      "name": "stream start",
+      "message": {
+        "type": "stream/start",
+        "generation": 7,
+        "sample_rate": 22050,
+        "channels": 2,
+        "frame_samples": 1024
+      }
+    },
+    {
+      "name": "stream clear",
+      "message": {
+        "type": "stream/clear",
+        "generation": 8,
+        "previous": 7
+      }
+    },
+    {
+      "name": "stream end",
+      "message": {
+        "type": "stream/end",
+        "generation": 8
+      }
+    },
+    {
+      "name": "track",
+      "message": {
+        "type": "track",
+        "track": {
+          "title": "Song",
+          "artist": "Artist",
+          "album": "Album",
+          "album_artist": "Artist",
+          "duration": 215.5,
+          "media_type": "track",
+          "queue_item_id": "q1"
+        }
+      }
+    },
+    {
+      "name": "no track",
+      "message": {
+        "type": "track",
+        "track": null
+      }
+    },
+    {
+      "name": "palette",
+      "message": {
+        "type": "palette",
+        "colors": {
+          "background_dark": [
+            10,
+            20,
+            30
+          ],
+          "background_light": null,
+          "primary": [
+            200,
+            100,
+            50
+          ],
+          "accent": null,
+          "on_dark": null,
+          "on_light": null
+        }
+      }
+    },
+    {
+      "name": "protocol error",
+      "message": {
+        "type": "error",
+        "code": "protocol",
+        "supported": [
+          1
+        ],
+        "server_version": "2.12.0",
+        "message": "Unsupported protocol version"
+      }
+    },
+    {
+      "name": "no player",
+      "message": {
+        "type": "error",
+        "code": "no_player",
+        "message": "No such player"
+      }
+    },
+    {
+      "name": "result list",
+      "message": {
+        "type": "result",
+        "id": "r1",
+        "ok": true,
+        "data": {
+          "presets": [
+            {
+              "id": "bundled:demo",
+              "source": "bundled",
+              "meta": {
+                "name": "Demo",
+                "author": "Physualizer",
+                "licence": "Apache-2.0",
+                "intensity": "chill"
+              },
+              "owner": null,
+              "created": null,
+              "updated": null,
+              "editable": false,
+              "favourite": true
+            },
+            {
+              "id": "user:0123456789abcdef0123456789abcdef",
+              "source": "user",
+              "meta": {
+                "name": "Neon Tunnel",
+                "author": "Ada",
+                "licence": "CC-BY-4.0",
+                "intensity": "energetic",
+                "tags": [
+                  "tunnel"
+                ]
+              },
+              "owner": {
+                "id": "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+                "name": "Ada"
+              },
+              "created": 1767000000,
+              "updated": 1767000100,
+              "editable": true,
+              "favourite": false
+            }
+          ],
+          "favourites": [
+            "bundled:demo"
+          ]
+        }
+      }
+    },
+    {
+      "name": "result get",
+      "message": {
+        "type": "result",
+        "id": "r2",
+        "ok": true,
+        "data": {
+          "id": "bundled:demo",
+          "source": "bundled",
+          "meta": {
+            "name": "Demo",
+            "author": "Physualizer",
+            "licence": "Apache-2.0",
+            "intensity": "chill"
+          },
+          "owner": null,
+          "created": null,
+          "updated": null,
+          "editable": false,
+          "favourite": true,
+          "preset": {
+            "format": 1,
+            "meta": {
+              "name": "Demo",
+              "author": "Physualizer",
+              "licence": "Apache-2.0",
+              "intensity": "chill"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "result save",
+      "message": {
+        "type": "result",
+        "id": "r3",
+        "ok": true,
+        "data": {
+          "id": "user:0123456789abcdef0123456789abcdef",
+          "source": "user",
+          "meta": {
+            "name": "Neon Tunnel",
+            "author": "Ada",
+            "licence": "CC-BY-4.0",
+            "intensity": "energetic",
+            "tags": [
+              "tunnel"
+            ]
+          },
+          "owner": {
+            "id": "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+            "name": "Ada"
+          },
+          "created": 1767000000,
+          "updated": 1767000100,
+          "editable": true,
+          "favourite": false
+        }
+      }
+    },
+    {
+      "name": "result delete",
+      "message": {
+        "type": "result",
+        "id": "r5",
+        "ok": true,
+        "data": {
+          "id": "user:0123456789abcdef0123456789abcdef"
+        }
+      }
+    },
+    {
+      "name": "result favourites",
+      "message": {
+        "type": "result",
+        "id": "r6",
+        "ok": true,
+        "data": {
+          "favourites": [
+            "bundled:demo"
+          ]
+        }
+      }
+    },
+    {
+      "name": "result display",
+      "message": {
+        "type": "result",
+        "id": "r8",
+        "ok": true,
+        "data": {
+          "display_id": "wall-1",
+          "settings": {
+            "mode": "timer",
+            "timer_seconds": 90,
+            "favourites_only": true,
+            "sync_offset_ms": -40,
+            "last_preset_id": "bundled:demo",
+            "player_id": "kitchen"
+          }
+        }
+      }
+    },
+    {
+      "name": "result error",
+      "message": {
+        "type": "result",
+        "id": "r4",
+        "ok": false,
+        "error": {
+          "code": "forbidden",
+          "message": "Only its author or an administrator may change it"
+        }
+      }
+    },
+    {
+      "name": "presets changed",
+      "message": {
+        "type": "presets/changed",
+        "change": "saved",
+        "id": "user:0123456789abcdef0123456789abcdef"
+      }
+    },
+    {
+      "name": "presets deleted",
+      "message": {
+        "type": "presets/changed",
+        "change": "deleted",
+        "id": "user:0123456789abcdef0123456789abcdef"
+      }
+    },
+    {
+      "name": "favourites changed",
+      "message": {
+        "type": "favourites/changed",
+        "favourites": [
+          "bundled:demo"
+        ]
+      }
+    }
+  ],
+  "future_hello": {
+    "type": "hello",
+    "protocol": 2,
+    "supported": [
+      2,
+      3
+    ],
+    "server_us": 1,
+    "user": "admin",
+    "server_version": "3.0.0",
+    "audio": {
+      "sample_rate": 22050,
+      "channels": 2,
+      "frame_samples": 1024
+    }
+  },
+  "client": [
+    {
+      "name": "auth",
+      "message": {
+        "type": "auth",
+        "token": "TOKEN",
+        "player": "kitchen"
+      }
+    },
+    {
+      "name": "hello",
+      "message": {
+        "type": "client/hello",
+        "protocol": [
+          1
+        ],
+        "player": "kitchen"
+      }
+    },
+    {
+      "name": "hello without player",
+      "message": {
+        "type": "client/hello",
+        "protocol": [
+          1
+        ]
+      }
+    },
+    {
+      "name": "time",
+      "message": {
+        "type": "client/time",
+        "client_us": 5000
+      }
+    },
+    {
+      "name": "report",
+      "message": {
+        "type": "client/report",
+        "report": {
+          "kind": "capability",
+          "webgl2": true,
+          "renderer": "webgl2",
+          "gpu": "Apple M2",
+          "user_agent": "Mozilla/5.0",
+          "float_textures": true,
+          "max_texture_size": 16384
+        }
+      }
+    },
+    {
+      "name": "presets list",
+      "message": {
+        "type": "presets/list",
+        "id": "r1"
+      }
+    },
+    {
+      "name": "presets get",
+      "message": {
+        "type": "presets/get",
+        "id": "r2",
+        "preset_id": "bundled:demo"
+      }
+    },
+    {
+      "name": "presets create",
+      "message": {
+        "type": "presets/save",
+        "id": "r3",
+        "preset": {
+          "format": 1,
+          "meta": {
+            "name": "Neon Tunnel",
+            "author": "Ada",
+            "licence": "CC-BY-4.0",
+            "intensity": "energetic",
+            "tags": [
+              "tunnel"
+            ]
+          },
+          "layers": {
+            "background": {
+              "shader": "void main(){}"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "presets update",
+      "message": {
+        "type": "presets/save",
+        "id": "r4",
+        "preset_id": "user:0123456789abcdef0123456789abcdef",
+        "preset": {
+          "format": 1,
+          "meta": {
+            "name": "Neon Tunnel",
+            "author": "Ada",
+            "licence": "CC-BY-4.0",
+            "intensity": "energetic",
+            "tags": [
+              "tunnel"
+            ]
+          },
+          "layers": {
+            "background": {
+              "shader": "void main(){}"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "presets delete",
+      "message": {
+        "type": "presets/delete",
+        "id": "r5",
+        "preset_id": "user:0123456789abcdef0123456789abcdef"
+      }
+    },
+    {
+      "name": "favourites set",
+      "message": {
+        "type": "favourites/set",
+        "id": "r6",
+        "preset_id": "bundled:demo",
+        "favourite": true
+      }
+    },
+    {
+      "name": "display get",
+      "message": {
+        "type": "display/get",
+        "id": "r7",
+        "display_id": "wall-1"
+      }
+    },
+    {
+      "name": "display set",
+      "message": {
+        "type": "display/set",
+        "id": "r8",
+        "display_id": "wall-1",
+        "settings": {
+          "mode": "timer",
+          "timer_seconds": 90,
+          "favourites_only": true,
+          "sync_offset_ms": -40,
+          "last_preset_id": "bundled:demo",
+          "player_id": "kitchen"
+        }
+      }
+    }
+  ],
+  "handshake": [
+    {
+      "offered": [
+        1
+      ],
+      "agreed": 1
+    },
+    {
+      "offered": 1,
+      "agreed": 1
+    },
+    {
+      "offered": [
+        1,
+        2
+      ],
+      "agreed": 1
+    },
+    {
+      "offered": [
+        2
+      ],
+      "agreed": null
+    },
+    {
+      "offered": "1",
+      "agreed": null
+    },
+    {
+      "offered": null,
+      "agreed": null
+    }
+  ],
+  "presets": {
+    "supported_format": 1,
+    "max_bytes": 262144,
+    "valid": [
+      {
+        "name": "minimal",
+        "preset": {
+          "format": 1,
+          "meta": {
+            "name": "Demo"
+          }
+        },
+        "meta": {
+          "name": "Demo"
+        }
+      },
+      {
+        "name": "full meta",
+        "preset": {
+          "format": 1,
+          "meta": {
+            "name": "Neon Tunnel",
+            "author": "Ada",
+            "licence": "CC-BY-4.0",
+            "intensity": "energetic",
+            "tags": [
+              "tunnel"
+            ]
+          },
+          "layers": {
+            "background": {
+              "shader": "void main(){}"
+            }
+          }
+        },
+        "meta": {
+          "name": "Neon Tunnel",
+          "author": "Ada",
+          "licence": "CC-BY-4.0",
+          "intensity": "energetic",
+          "tags": [
+            "tunnel"
+          ]
+        }
+      },
+      {
+        "name": "name trimmed",
+        "preset": {
+          "format": 1,
+          "meta": {
+            "name": "  Spaced  "
+          }
+        },
+        "meta": {
+          "name": "Spaced"
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "not an object",
+        "preset": [
+          1
+        ],
+        "code": "invalid_preset"
+      },
+      {
+        "name": "no format",
+        "preset": {
+          "meta": {
+            "name": "x"
+          }
+        },
+        "code": "invalid_preset"
+      },
+      {
+        "name": "string format",
+        "preset": {
+          "format": "1",
+          "meta": {
+            "name": "x"
+          }
+        },
+        "code": "invalid_preset"
+      },
+      {
+        "name": "boolean format",
+        "preset": {
+          "format": true,
+          "meta": {
+            "name": "x"
+          }
+        },
+        "code": "invalid_preset"
+      },
+      {
+        "name": "future format",
+        "preset": {
+          "format": 2,
+          "meta": {
+            "name": "x"
+          }
+        },
+        "code": "unsupported_format"
+      },
+      {
+        "name": "no meta",
+        "preset": {
+          "format": 1
+        },
+        "code": "invalid_preset"
+      },
+      {
+        "name": "empty name",
+        "preset": {
+          "format": 1,
+          "meta": {
+            "name": "  "
+          }
+        },
+        "code": "invalid_preset"
+      },
+      {
+        "name": "bad intensity",
+        "preset": {
+          "format": 1,
+          "meta": {
+            "name": "x",
+            "intensity": "loud"
+          }
+        },
+        "code": "invalid_preset"
+      },
+      {
+        "name": "bad tags",
+        "preset": {
+          "format": 1,
+          "meta": {
+            "name": "x",
+            "tags": [
+              "ok",
+              3
+            ]
+          }
+        },
+        "code": "invalid_preset"
+      },
+      {
+        "name": "numeric author",
+        "preset": {
+          "format": 1,
+          "meta": {
+            "name": "x",
+            "author": 5
+          }
+        },
+        "code": "invalid_preset"
+      }
+    ],
+    "display_defaults": {
+      "mode": "manual",
+      "timer_seconds": 60,
+      "favourites_only": false,
+      "sync_offset_ms": 0,
+      "last_preset_id": null,
+      "player_id": null
+    }
+  },
+  "stream": {
+    "content_type": "application/vnd.physualizer.stream",
+    "records": [
+      {
+        "name": "open",
+        "hex": "0406000000616263313233",
+        "decoded": {
+          "kind": "open",
+          "stream": "abc123"
+        }
+      },
+      {
+        "name": "text",
+        "hex": "01400000007b2274797065223a227365727665722f74696d65222c22636c69656e745f7573223a312c2272656365697665645f7573223a322c2273656e745f7573223a337d",
+        "decoded": {
+          "kind": "text",
+          "text": "{\"type\":\"server/time\",\"client_us\":1,\"received_us\":2,\"sent_us\":3}"
+        }
+      },
+      {
+        "name": "binary pcm",
+        "hex": "022800000001020400070000002a00000022560000cb04fb711f01000000000000ff7f0080e80318fcffff0100",
+        "decoded": {
+          "kind": "binary",
+          "hex": "01020400070000002a00000022560000cb04fb711f01000000000000ff7f0080e80318fcffff0100"
+        }
+      },
+      {
+        "name": "keepalive",
+        "hex": "0000000000",
+        "decoded": {
+          "kind": "keepalive"
+        }
+      },
+      {
+        "name": "close",
+        "hex": "0311000000a20f4e6f20636c69656e742f68656c6c6f",
+        "decoded": {
+          "kind": "close",
+          "code": 4002,
+          "reason": "No client/hello"
+        }
+      }
+    ],
+    "skipped": [
+      {
+        "name": "unknown kind",
+        "hex": "09020000007879"
+      }
+    ]
+  }
+}

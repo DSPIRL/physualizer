@@ -1,0 +1,147 @@
+{
+  "format": 1,
+  "format_minor": 4,
+  "meta": {
+    "name": "Bass Ring",
+    "author": "Physualizer",
+    "licence": "Apache-2.0",
+    "intensity": "energetic",
+    "tags": [
+      "spectrum",
+      "artwork",
+      "bass"
+    ],
+    "description": "The album art inside layered spectrum rings that punch with the bass, over the cover."
+  },
+  "requires": [
+    "scene",
+    "expressions",
+    "params",
+    "text"
+  ],
+  "params": {
+    "follow_album": {
+      "type": "boolean",
+      "default": true,
+      "label": "Follow album colours"
+    },
+    "colour": {
+      "type": "colour",
+      "default": [
+        0.25,
+        0.85,
+        1.0
+      ],
+      "label": "Colour"
+    },
+    "size": {
+      "type": "number",
+      "default": 0.34,
+      "min": 0.2,
+      "max": 0.5,
+      "step": 0.01,
+      "label": "Circle size"
+    },
+    "height": {
+      "type": "number",
+      "default": 0.2,
+      "min": 0.06,
+      "max": 0.4,
+      "step": 0.01,
+      "label": "Ring height"
+    },
+    "shake": {
+      "type": "number",
+      "default": 0.4,
+      "min": 0,
+      "max": 1,
+      "step": 0.05,
+      "label": "Shake"
+    },
+    "spin": {
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "step": 0.05,
+      "label": "Spin the cover"
+    },
+    "dust": {
+      "type": "number",
+      "default": 0.6,
+      "min": 0,
+      "max": 1,
+      "step": 0.05,
+      "label": "Dust"
+    },
+    "labels": {
+      "type": "boolean",
+      "default": true,
+      "label": "Title and artist"
+    }
+  },
+  "code": "state punch = 0\nstate spin = 0\nstate jolt = 0\n\nframe {\n  let kick = clamp(audio.bass_fast - 0.75, 0, 1.6)\n  punch += (kick - punch) * min(1, time.dt * if(kick > punch, 30, 6))\n  spin += time.dt * params.spin * 0.6\n  let hit = clamp((audio.bass_fast - max(audio.bass_slow * 1.5, 1.4)) * 1.5, 0, 1)\n  let sweep = clamp((audio.bass_slow - 1.6) * 1.5, 0, 0.3)\n  let want = max(hit, sweep)\n  jolt += (want - jolt) * min(1, time.dt * if(want > jolt, 40, 10))\n  let shake = params.shake * jolt * jolt\n  let wobble = vec2(noise(vec2(time.t * 23, 1)), noise(vec2(time.t * 23, 7))) * 0.03 * shake\n  let r = params.size * (1 + 0.14 * punch + 0.04 * beat.pulse)\n  let base = if(params.follow_album, palette.primary, params.colour)\n  shader.q1 = r\n  shader.q2 = wobble.x\n  shader.q3 = wobble.y\n  shader.q4 = params.height * (0.75 + 0.25 * min(1, punch))\n  shader.q5 = base.r\n  shader.q6 = base.g\n  shader.q7 = base.b\n  shader.q8 = punch\n  dust.active = 40 + 160 * params.dust\n  let below = -params.size * 1.16 - params.height * 0.9 - 0.06\n  title.pos = vec2(0, below)\n  artist.pos = vec2(0, below - 0.1)\n  title.alpha = if(params.labels, 0.95, 0)\n  artist.alpha = if(params.labels, 0.7, 0)\n}\n\neach disc {\n  let r = params.size * (1 + 0.14 * punch + 0.04 * beat.pulse)\n  disc.pos = vec2(noise(vec2(time.t * 23, 1)), noise(vec2(time.t * 23, 7))) * 0.03 * params.shake * jolt * jolt\n  disc.radius = r - 0.004\n  disc.angle = spin\n  disc.color = if(artwork.ready > 0.5, colour(1, 1, 1) * (0.92 + 0.08 * punch), if(params.follow_album, palette.primary, params.colour) * 0.35)\n}\n\neach rim {\n  let r = params.size * (1 + 0.14 * punch + 0.04 * beat.pulse)\n  rim.pos = vec2(noise(vec2(time.t * 23, 1)), noise(vec2(time.t * 23, 7))) * 0.03 * params.shake * jolt * jolt\n  rim.radius = r\n  rim.color = mix(if(params.follow_album, palette.primary, params.colour), colour(1, 1, 1), 0.6)\n  rim.alpha = 0.7 + 0.3 * min(1, punch)\n}\n\neach dust {\n  state dist = 0.3 + 2 * rand()\n  state angle = rand() * tau\n  state speed = 0.6 + rand()\n  state size = rand()\n  dist += time.dt * speed * (0.04 + 0.7 * punch * punch + 0.08 * audio.rms_fast)\n  angle += time.dt * 0.02 * (size - 0.5)\n  let fresh = dist > 2.4\n  dist = if(fresh, params.size + 0.05, dist)\n  angle = if(fresh, rand() * tau, angle)\n  dust.pos = vec2(cos(angle), sin(angle)) * dist * vec2(screen.aspect, 1) * 0.75\n  dust.radius = 0.002 + 0.006 * size * size\n  dust.color = mix(if(params.follow_album, palette.secondary, params.colour), colour(1, 1, 1), 0.5 + 0.5 * size)\n  dust.alpha = clamp((dist - params.size) * 2, 0, 1) * (0.25 + 0.5 * size) * (0.6 + 0.4 * min(1, punch))\n}\n",
+  "layers": {
+    "background": {
+      "shader": "vec3 hsv2rgb(vec3 c) {\n  vec3 q = abs(fract(c.xxx + vec3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0);\n  return c.z * mix(vec3(1.0), clamp(q - 1.0, 0.0, 1.0), c.y);\n}\nvec3 rgb2hsv(vec3 c) {\n  vec4 k = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);\n  vec4 p = mix(vec4(c.bg, k.wz), vec4(c.gb, k.xy), step(c.b, c.g));\n  vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));\n  float d = q.x - min(q.w, q.y);\n  return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + 1e-10)), d / (q.x + 1e-10), q.x);\n}\nfloat tilted(float x) {\n  float f = 0.02 + 0.456 * pow(x, 1.25);\n  float s = 0.4 * spectrum(f) + 0.3 * spectrum(f - 0.005) + 0.3 * spectrum(f + 0.005);\n  return exp((s + 0.24 * x - 1.0) * 7.0);\n}\nfloat average() {\n  float m = 0.0;\n  for (int i = 0; i < 24; i++) m += tilted((float(i) + 0.5) / 24.0);\n  return m / 24.0;\n}\nfloat softmin(float a, float b, float k) {\n  float t = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);\n  return mix(b, a, t) - k * t * (1.0 - t);\n}\nfloat point(int i, float m) {\n  int j = i < 0 ? -i : (i > 40 ? 80 - i : i);\n  float x = float(j) / 40.0;\n  float v = 0.25 * log(1.0 + exp(4.0 * (tilted(x) / (m + 0.003) - 0.8)));\n  return (1.0 - exp(-v / 1.2)) * 0.95 + 0.05;\n}\nfloat level(float x, float m) {\n  float t = x * 40.0;\n  int i = int(floor(t));\n  float u = t - floor(t);\n  float p0 = point(i - 1, m);\n  float p1 = point(i, m);\n  float p2 = point(i + 1, m);\n  float p3 = point(i + 2, m);\n  float shape = max(p1 + 0.5 * u * (p2 - p0 + u * (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3 + u * (3.0 * (p1 - p2) + p3 - p0))), 0.05);\n  float kick = 0.5 * clamp(u_audio_bass_fast - 0.6, 0.0, 1.0) + 0.25 * clamp(u_audio_bands_fast[0] - 0.6, 0.0, 1.0);\n  float low = smoothstep(0.22, 0.0, x);\n  return softmin(shape + low * kick * (0.3 + 0.4 * shape), 1.25, 0.2);\n}\nvoid main() {\n  vec2 p = (v_uv - 0.5) * vec2(u_aspect, 1.0) * 2.0;\n  vec2 d = p - vec2(u_q[1], u_q[2]);\n  float R = u_q[0];\n  float h = u_q[3];\n  float punch = u_q[7];\n  vec3 base = vec3(u_q[4], u_q[5], u_q[6]);\n  vec3 hsv = rgb2hsv(base);\n  float hue = mix(fract(u_time * 0.03), hsv.x, smoothstep(0.15, 0.35, hsv.y));\n  float zoom = 0.72 - 0.05 * punch;\n  vec2 cover = 0.5 + (v_uv - 0.5 + vec2(u_q[1], u_q[2]) * 0.15) * (u_aspect >= 1.0 ? vec2(1.0, 1.0 / u_aspect) : vec2(u_aspect, 1.0)) * zoom;\n  vec3 art = texture(u_artwork, vec2(cover.x, 1.0 - cover.y), 2.0).rgb;\n  vec3 fallback = mix(vec3(0.015, 0.015, 0.03), hsv2rgb(vec3(hue, 0.7, 0.25)), smoothstep(1.8, 0.0, length(p)));\n  vec3 color = mix(fallback, art * (0.34 + 0.1 * punch), u_artwork_ready);\n  vec2 v = v_uv - 0.5;\n  color *= clamp(1.0 - dot(v, v) * 2.6, 0.0, 1.0);\n  float r = length(d);\n  float a = atan(d.x, d.y);\n  float aa = 2.5 / u_resolution.y;\n  float glow = 0.0;\n  float m = average();\n  for (int k = 4; k >= 0; k--) {\n    float fk = float(k);\n    float lag = fk * 0.045 * sin(u_time * 0.7 + fk * 1.7);\n    float x = abs(atan(sin(a + lag), cos(a + lag))) / 3.14159265;\n    float edge = R + h * level(x, m) * (1.0 + 0.1 * fk) + 0.005 * fk;\n    float fill = smoothstep(R - aa, R, r) * (1.0 - smoothstep(edge - aa, edge + aa, r));\n    vec3 layer = k == 0 ? vec3(1.0) : hsv2rgb(vec3(fract(hue + fk * 0.09), 0.9, 1.0));\n    color = mix(color, layer * (k == 0 ? 1.0 : 0.95), fill);\n    if (k == 0) glow = exp(-max(r - edge, 0.0) / 0.025) * step(R, r);\n  }\n  color += vec3(1.0) * glow * (0.12 + 0.25 * punch) * smoothstep(R, R + 0.01, r);\n  fragColor = vec4(color, 1.0);\n}\n"
+    },
+    "scene": {
+      "elements": [
+        {
+          "type": "shapes",
+          "id": "dust",
+          "shape": "circle",
+          "count": 200,
+          "additive": true,
+          "glow": 0.004
+        },
+        {
+          "type": "shapes",
+          "id": "disc",
+          "shape": "circle",
+          "count": 1,
+          "fill": "artwork"
+        },
+        {
+          "type": "shapes",
+          "id": "rim",
+          "shape": "circle",
+          "count": 1,
+          "stroke": 0.008,
+          "glow": 0.01
+        },
+        {
+          "type": "text",
+          "id": "title",
+          "source": "title",
+          "size": 0.075,
+          "align": "center",
+          "baseline": "top",
+          "max_width": 1.6,
+          "max_lines": 1,
+          "color": [
+            1,
+            1,
+            1
+          ],
+          "glow": 0.2
+        },
+        {
+          "type": "text",
+          "id": "artist",
+          "source": "artist",
+          "size": 0.05,
+          "align": "center",
+          "baseline": "top",
+          "max_width": 1.6,
+          "max_lines": 1,
+          "color": [
+            1,
+            1,
+            1
+          ]
+        }
+      ]
+    }
+  }
+}

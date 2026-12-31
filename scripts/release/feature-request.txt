@@ -1,0 +1,25 @@
+Where: https://github.com/orgs/music-assistant/discussions, category "Feature requests"
+When: after Physualizer is listed in the community catalog
+Title: Swappable visualizer renderers for the now-playing view
+
+What
+Let a visualizer plugin provide the renderer that the frontend shows in the now-playing view, and let the user pick which installed renderer to use, the way the MilkDrop visualizer is shown today.
+
+Why
+The MilkDrop visualizer shows that people want visuals with their music, but the renderer is fixed. Other renderers are possible today only as provider pages, outside the now-playing view. A small extension point would let community plugins offer other styles without changes to the frontend each time.
+
+Demonstration
+Physualizer is a community plugin in the catalog that does this as a provider page today: https://github.com/DSPIRL/physualizer
+- a WebGL2 preset engine with expressions, user shaders, a layer stack and simple physics
+- it reads the PCM the server already decodes for playback, so it works whatever protocol a player uses
+- presets can be imported, exported, stored on the server and edited in an in-app Studio
+- legacy MilkDrop presets play through bundled Butterchurn
+- it coexists with the MilkDrop visualizer
+
+Possible shape
+- a manifest value (for example under provides: "visualizer") that marks a plugin as a renderer
+- the plugin serves its renderer as a provider page; the frontend embeds the page the user picked in the now-playing view and passes the player id
+- the existing MilkDrop visualizer stays the default
+
+Ask
+Vote or comment if you would use another visualizer in the now-playing view. If there is interest, I can propose the extension point, or Physualizer itself, as a pull request.

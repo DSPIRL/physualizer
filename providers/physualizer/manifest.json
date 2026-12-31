@@ -1,0 +1,21 @@
+{
+  "type": "plugin",
+  "domain": "physualizer",
+  "stage": "alpha",
+  "name": "Physualizer",
+  "description": "A music visualizer with a preset engine: shaders, feedback, shapes and simple physics that react to what a player is playing. The audio is read from the PCM Music Assistant already decodes for playback, so it works whatever protocol the player renders over.",
+  "codeowners": [
+    "@DSPIRL"
+  ],
+  "provides": [
+    "visualizer"
+  ],
+  "requirements": [],
+  "documentation": "https://github.com/DSPIRL/physualizer#readme",
+  "multi_instance": false,
+  "page": {
+    "label": "Physualizer",
+    "scope": "players.read",
+    "icon": "mdi-music-circle-outline"
+  }
+}
