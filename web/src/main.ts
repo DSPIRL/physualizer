@@ -144,7 +144,7 @@ async function main(): Promise<void> {
   };
 
   if (flags.enabled("text_labels")) void loadBundledFont();
-  const gl = createContext(canvas);
+  const gl = createContext(canvas, { opaque: !embed });
   if (!gl) {
     canvas.hidden = true;
     const [heading, hint] = [fallbackPage.querySelector("h1"), fallbackPage.querySelector("p")];

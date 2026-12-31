@@ -16,4 +16,23 @@ describe("createContext", () => {
     });
     expect(requested).toEqual(["webgl2"]);
   });
+
+  it("keeps a transparent canvas by default and for embeds, and an opaque one when asked", () => {
+    const alpha = (options?: { opaque?: boolean }) => {
+      let attributes: WebGLContextAttributes | undefined;
+      createContext(
+        {
+          getContext: (_id, requested) => {
+            attributes = requested;
+            return null;
+          },
+        },
+        options,
+      );
+      return attributes?.alpha;
+    };
+    expect(alpha()).toBe(true);
+    expect(alpha({ opaque: false })).toBe(true);
+    expect(alpha({ opaque: true })).toBe(false);
+  });
 });
