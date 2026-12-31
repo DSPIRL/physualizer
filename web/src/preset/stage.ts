@@ -42,6 +42,7 @@ export interface StageOptions {
   readonly legacy?: LegacyFactory;
   readonly onProblem: (entry: PresetEntry, problems: readonly RuntimeProblem[]) => void;
   readonly onActive?: (entry: PresetEntry) => void;
+  readonly lowPower?: boolean;
 }
 
 const STABLE_FRAMES = 60;
@@ -59,6 +60,7 @@ export class Stage {
   private limiter: FlashLimiter | null = null;
   private limitFlashes = false;
   private artwork: TexImageSource | null = null;
+  private snapshot: RenderTarget | null = null;
 
   constructor(
     private gl: WebGL2RenderingContext,
@@ -68,6 +70,10 @@ export class Stage {
     this.lastWorking = options.fallback;
     this.guard = new PresetGuard({ id: options.fallback.id, bundled: true });
     this.crossfadeSec = Math.max(0.1, Math.min(5, options.crossfadeSec ?? 1.5));
+  }
+
+  private get lowPower(): boolean {
+    return this.options.lowPower ?? false;
   }
 
   get activeEntry(): PresetEntry | null {
@@ -121,7 +127,7 @@ export class Stage {
     }
     let renderer: StageRenderer;
     try {
-      renderer = legacy ? legacy(this.gl, entry) : new Renderer(this.gl, prepared.config);
+      renderer = legacy ? legacy(this.gl, entry) : new Renderer(this.gl, prepared.config, { lowPower: this.lowPower });
     } catch (error) {
       this.options.onProblem(entry, shaderProblems(error));
       return false;
@@ -134,7 +140,7 @@ export class Stage {
     renderer.setScale(this.scale);
     renderer.resize(...this.size);
     if (this.artwork) renderer.setArtwork?.(this.artwork);
-    const slot: Slot = { state: new PresetState(prepared), renderer, frames: 0 };
+    const slot: Slot = { state: new PresetState(prepared, { lowPower: this.lowPower }), renderer, frames: 0 };
     if (!this.current || !crossfade) {
       this.dispose(this.current);
       this.dispose(this.incoming);
@@ -144,6 +150,7 @@ export class Stage {
       this.dispose(this.incoming);
       this.incoming = slot;
       this.mix = 0;
+      this.snapshot = null;
     }
     this.options.onActive?.(entry);
     return true;
@@ -186,8 +193,10 @@ export class Stage {
     }
     const incoming = this.incoming;
     const [from, to] = this.compositor.layers(width, height);
-    const okFrom = this.draw(current, context, from);
+    const frozen = this.lowPower && this.snapshot === from;
+    const okFrom = frozen || this.draw(current, context, from);
     if (this.current !== current) return;
+    if (this.lowPower && okFrom) this.snapshot = from;
     const okTo = this.draw(incoming, context, to);
     if (!okFrom || !okTo || this.incoming !== incoming) return;
     this.mix += context.dtSec / this.crossfadeSec;
@@ -197,6 +206,7 @@ export class Stage {
       this.dispose(current);
       this.current = incoming;
       this.incoming = null;
+      this.snapshot = null;
       this.compositor.release();
     }
   }

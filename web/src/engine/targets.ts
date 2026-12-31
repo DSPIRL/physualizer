@@ -1,3 +1,5 @@
+import { LOW_POWER } from "./limits";
+
 export interface RenderTarget {
   readonly framebuffer: WebGLFramebuffer;
   readonly texture: WebGLTexture;
@@ -11,8 +13,8 @@ export interface TargetFormat {
   readonly float: boolean;
 }
 
-export function chooseTargetFormat(gl: WebGL2RenderingContext): TargetFormat {
-  if (gl.getExtension("EXT_color_buffer_float")) {
+export function chooseTargetFormat(gl: WebGL2RenderingContext, lowPower = false): TargetFormat {
+  if (!lowPower && gl.getExtension("EXT_color_buffer_float")) {
     return { internalFormat: gl.RGBA16F, type: gl.HALF_FLOAT, float: true };
   }
   return { internalFormat: gl.RGBA8, type: gl.UNSIGNED_BYTE, float: false };
@@ -63,4 +65,10 @@ export function internalSize(canvasWidth: number, canvasHeight: number, scale: n
 export function canvasSize(cssWidth: number, cssHeight: number, devicePixelRatio: number, maxRatio: number): [number, number] {
   const ratio = Math.min(Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1, maxRatio);
   return [Math.max(1, Math.round(cssWidth * ratio)), Math.max(1, Math.round(cssHeight * ratio))];
+}
+
+export function lowPowerCanvasSize(cssWidth: number, cssHeight: number): [number, number] {
+  const [width, height] = canvasSize(cssWidth, cssHeight, LOW_POWER.pixelRatio, LOW_POWER.pixelRatio);
+  const scale = Math.min(LOW_POWER.canvasScale, LOW_POWER.maxCanvasEdge / Math.max(width, height));
+  return [Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale))];
 }

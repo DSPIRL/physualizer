@@ -148,6 +148,15 @@
         "off": "Off"
       }
     },
+    "flag_low_power": {
+      "label": "Low power",
+      "description": "Cap the frame rate at 30 fps, render at a reduced resolution, run physics at 60 Hz and slow down while idle. A display's flags address parameter still wins.",
+      "options": {
+        "default": "Default",
+        "on": "On",
+        "off": "Off"
+      }
+    },
     "flag_debug_hud": {
       "label": "Diagnostics overlay",
       "description": "Show feed, clock and audio diagnostics on screen. A display's flags address parameter still wins.",

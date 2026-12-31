@@ -28,3 +28,14 @@ export const LIMITS = Object.freeze({
 });
 
 export type Limits = typeof LIMITS;
+
+export const LOW_POWER = Object.freeze({
+  fps: 30,
+  idleFps: 8,
+  idleAfterSec: 3,
+  pixelRatio: 1,
+  canvasScale: 0.65,
+  maxCanvasEdge: 1280,
+  simStepSec: 1 / 60,
+  simMaxSteps: 2,
+});

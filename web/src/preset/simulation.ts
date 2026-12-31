@@ -1,7 +1,7 @@
 import type { Program, RunResult } from "../expr";
 import type { Rgba, ShapeBatch, ShapeStyle } from "../engine/shapes";
 import { type EmitterDef, ParticleProgram, ParticleSystem } from "../particles";
-import { type Body, BodyBuilder, SIM_STEP_SEC, SimWorld } from "../sim";
+import { type Body, BodyBuilder, SimWorld, type WorldOptions } from "../sim";
 import { signedAngle } from "../sim/body";
 import type { TextLabelSpec } from "../text";
 import type { Outputs } from "./bindings";
@@ -147,8 +147,9 @@ export class SceneSim {
     private readonly program: Program | null,
     seed = 1,
     ground: number | null = null,
+    timing: Pick<WorldOptions, "stepSec" | "maxSteps"> = {},
   ) {
-    this.world = new SimWorld({ ground });
+    this.world = new SimWorld({ ground, ...timing });
     for (const element of elements) {
       if (element.type === "chain") this.addChain(element);
       else if (element.type === "particles") this.addParticles(element, seed + this.particles.length);
@@ -307,8 +308,8 @@ export class SceneSim {
         const y = body.y[i] ?? 0;
         chain.pos[k * 2] = x;
         chain.pos[k * 2 + 1] = y;
-        chain.vel[k * 2] = (x - (body.px[i] ?? x)) / SIM_STEP_SEC;
-        chain.vel[k * 2 + 1] = (y - (body.py[i] ?? y)) / SIM_STEP_SEC;
+        chain.vel[k * 2] = (x - (body.px[i] ?? x)) / this.world.loop.stepSec;
+        chain.vel[k * 2 + 1] = (y - (body.py[i] ?? y)) / this.world.loop.stepSec;
         const n = chain.bendAt[k] ?? -1;
         chain.bend[k] = n >= 0 ? bendAngle(body, n) - (body.bendAngle[n] ?? 0) : 0;
         chain.flow[k] = body.pressure[i] ?? 0;

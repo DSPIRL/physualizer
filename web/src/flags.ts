@@ -81,6 +81,10 @@ export const FLAG_DEFINITIONS = {
     default: true,
     description: "In the Music Assistant app's page frame, stream audio and the preset store over the app's relayed requests.",
   },
+  low_power: {
+    default: false,
+    description: "Save power: 30 fps cap, reduced resolution, 8-bit render targets, 60 Hz physics and a slower idle cadence.",
+  },
   debug_hud: {
     default: false,
     description: "Show feed, clock and audio feature diagnostics on screen.",

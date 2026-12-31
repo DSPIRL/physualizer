@@ -36,6 +36,7 @@ FLAGS = (
     "studio_listen",
     "ingress",
     "frame_feed",
+    "low_power",
     "debug_hud",
 )
 

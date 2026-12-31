@@ -1,7 +1,7 @@
 import { compile, type Program, type RuntimeDiagnostic, type Schema, SchemaError, type Value } from "../expr";
 import { ShaderError } from "../engine/gl";
 import type { FrameInput, LayerConfig } from "../engine/renderer";
-import { LIMITS } from "../engine/limits";
+import { LIMITS, LOW_POWER } from "../engine/limits";
 import { ShapeBatch } from "../engine/shapes";
 import type { BeatSource } from "../engine/beat";
 import {
@@ -138,10 +138,14 @@ export class PresetState {
   readonly sim: SceneSim;
   private readonly wrap: boolean;
 
-  constructor(readonly prepared: Extract<PreparedPreset, { ok: true }>) {
+  constructor(
+    readonly prepared: Extract<PreparedPreset, { ok: true }>,
+    options: { readonly lowPower?: boolean } = {},
+  ) {
     this.wrap = prepared.entry.preset.layers.feedback?.wrap ?? false;
     const scene = prepared.entry.preset.layers.scene;
-    this.sim = new SceneSim(scene?.elements ?? [], prepared.program, 1, scene?.ground ?? null);
+    const timing = options.lowPower ? { stepSec: LOW_POWER.simStepSec, maxSteps: LOW_POWER.simMaxSteps } : {};
+    this.sim = new SceneSim(scene?.elements ?? [], prepared.program, 1, scene?.ground ?? null, timing);
   }
 
   get id(): string {

@@ -30,6 +30,7 @@ import {
   createTarget,
   deleteTarget,
   internalSize,
+  lowPowerCanvasSize,
   type RenderTarget,
   type TargetFormat,
 } from "./targets";
@@ -68,6 +69,7 @@ export interface FrameInput {
 
 export interface RendererOptions {
   readonly maxPixelRatio?: number;
+  readonly lowPower?: boolean;
 }
 
 export interface RendererStats {
@@ -194,6 +196,7 @@ export class Renderer {
   private artworkReady = false;
   private readonly buffers: WebGLBuffer[] = [];
   private readonly maxPixelRatio: number;
+  private readonly lowPower: boolean;
   private targets: [RenderTarget, RenderTarget] | null = null;
   private backgroundTarget: RenderTarget | null = null;
   private current = 0;
@@ -209,7 +212,8 @@ export class Renderer {
     options: RendererOptions = {},
   ) {
     this.maxPixelRatio = options.maxPixelRatio ?? LIMITS.maxPixelRatio;
-    this.format = chooseTargetFormat(gl);
+    this.lowPower = options.lowPower ?? false;
+    this.format = chooseTargetFormat(gl, this.lowPower);
     this.programs = compilePrograms(gl, config);
     this.config = config;
     try {
@@ -313,7 +317,9 @@ export class Renderer {
   }
 
   resize(cssWidth: number, cssHeight: number, devicePixelRatio: number): void {
-    const [width, height] = canvasSize(cssWidth, cssHeight, devicePixelRatio, this.maxPixelRatio);
+    const [width, height] = this.lowPower
+      ? lowPowerCanvasSize(cssWidth, cssHeight)
+      : canvasSize(cssWidth, cssHeight, devicePixelRatio, this.maxPixelRatio);
     const canvas = this.gl.canvas as HTMLCanvasElement;
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width;

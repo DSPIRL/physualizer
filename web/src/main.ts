@@ -9,6 +9,7 @@ import { spawnAnalysis } from "./analysis/host";
 import AnalysisWorker from "./analysis/worker?worker&inline";
 import { BeatPulse, BeatSourceSelector } from "./engine/beat";
 import { createContext } from "./gl/context";
+import { FrameCap, frameRate, QuietTimer } from "./engine/cadence";
 import { FixedStepLoop } from "./engine/loop";
 import { GpuTimer } from "./engine/gputimer";
 import { AdaptiveResolution } from "./engine/resolution";
@@ -175,8 +176,10 @@ async function main(): Promise<void> {
   };
   const legacyAudio = flags.enabled("legacy_milkdrop") ? new LegacyAudio() : null;
   const bundledShaders = bundledShaderSet(BUNDLED.entries);
+  const lowPower = flags.enabled("low_power");
   const stage = new Stage(gl, {
     fallback,
+    lowPower,
     importedShaders: flags.enabled("imported_shaders"),
     trustShaders: (entry) => usesOnlyBundledShaders(entry, bundledShaders),
     capabilities: ENGINE_CAPABILITIES.filter(
@@ -280,6 +283,8 @@ async function main(): Promise<void> {
   let trackStartedMs = performance.now();
   const loop = new FixedStepLoop();
   const resolution = new AdaptiveResolution();
+  const cap = lowPower ? new FrameCap() : null;
+  const quiet = new QuietTimer();
   const waveforms = new FrameScheduler<AudioBlock>();
   const beats = new FrameScheduler<BeatHit>({ maxLateUs: 200_000 });
   const beatTimes = new BeatHistory();
@@ -795,9 +800,22 @@ async function main(): Promise<void> {
   };
   flushControls = () => updateControls(performance.now());
   document.addEventListener("fullscreenchange", flushControls);
+  const isQuiet = () =>
+    streamState() !== "playing" && features.levels.rms.fast < 0.01 && beat.pulse < 0.01 && beat.downbeat < 0.01 && !stage.transitioning;
   const frame = (nowMs: number) => {
     requestAnimationFrame(frame);
-    const intervalMs = nowMs - lastMs;
+    const tick =
+      cap?.tick(
+        nowMs,
+        frameRate({
+          lowPower,
+          paused,
+          hidden: document.visibilityState === "hidden",
+          quiet: quiet.observe(isQuiet(), nowMs),
+          engaged: controlsShown || panel !== null,
+        }),
+      ) ?? null;
+    const intervalMs = tick ? tick.intervalMs : nowMs - lastMs;
     lastMs = nowMs;
     updateControls(nowMs);
     showStatus(nowMs);
@@ -805,10 +823,12 @@ async function main(): Promise<void> {
       resumed = false;
       loop.reset();
       resolution.reset();
+      cap?.reset();
+      quiet.reset();
       return;
     }
     const dt = Math.min(0.1, Math.max(0, intervalMs / 1000));
-    fps += (1000 / Math.max(1, intervalMs) - fps) * 0.05;
+    if (!tick || tick.draw) fps += (1000 / Math.max(1, intervalMs) - fps) * 0.05;
     const serverNow = feed?.clock.toServer(Math.round(nowMs * 1000)) ?? null;
     if (serverNow !== null) {
       const playhead = serverNow - syncOffsetMs * 1000;
@@ -834,7 +854,7 @@ async function main(): Promise<void> {
         beatTimes.add(hit.timestampUs);
       }
     }
-    if (paused) return;
+    if (paused || (tick && !tick.draw)) return;
     elapsedSec += dt;
     beat.advance(dt);
     loop.advance(dt);
@@ -846,7 +866,7 @@ async function main(): Promise<void> {
       else select(next);
     }
     trackChanged = false;
-    const scale = resolution.observe(intervalMs);
+    const scale = tick ? (tick.loadMs === null ? resolution.scale : resolution.observe(tick.loadMs)) : resolution.observe(intervalMs);
     if (!lost) stage.setScale(scale);
     const stats = stage.stats;
     const [width, height] = stats?.internal ?? [16, 9];

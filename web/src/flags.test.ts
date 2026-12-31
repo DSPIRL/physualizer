@@ -27,6 +27,12 @@ describe("resolveFlags", () => {
     expect(flags.enabled("debug_hud")).toBe(false);
   });
 
+  it("keeps low power off by default and lets a display turn it on through the flags parameter", () => {
+    expect(resolveFlags().enabled("low_power")).toBe(false);
+    expect(resolveFlags(parseFlagParam("low_power")).enabled("low_power")).toBe(true);
+    expect(resolveFlags({ low_power: true }, parseFlagParam("-low_power")).enabled("low_power")).toBe(false);
+  });
+
   it("ignores unknown flags", () => {
     const flags = resolveFlags({ nonsense: true });
     expect(Object.keys(flags.values)).not.toContain("nonsense");
