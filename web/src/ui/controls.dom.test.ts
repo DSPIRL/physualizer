@@ -65,6 +65,63 @@ describe("control movement", () => {
     window.removeEventListener("keydown", onWindow);
   });
 
+  it("keeps arrows, Home and End inside the open More menu", () => {
+    const controls = hud();
+    const more = controls.element.querySelector<HTMLButtonElement>(".controls-more") as HTMLButtonElement;
+    more.click();
+    expect(more.getAttribute("aria-expanded")).toBe("true");
+    const first = button(controls, "Add to favourites");
+    const last = button(controls, "Keyboard shortcuts");
+    expect(document.activeElement).toBe(first);
+    key(first, "End");
+    expect(document.activeElement).toBe(last);
+    key(last, "ArrowDown");
+    expect(document.activeElement).toBe(first);
+    key(first, "ArrowUp");
+    expect(document.activeElement).toBe(last);
+    key(last, "Home");
+    expect(document.activeElement).toBe(first);
+    key(first, "Escape");
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(more);
+  });
+
+  it("stays engaged when arrows move focus after a mouse click", () => {
+    const matches = Element.prototype.matches;
+    const spy = vi.spyOn(Element.prototype, "matches").mockImplementation(function (this: Element, selector: string) {
+      return selector === ":focus-visible" ? false : matches.call(this, selector);
+    });
+    const controls = hud();
+    const previous = button(controls, "Previous preset");
+    previous.focus();
+    expect(controls.engaged).toBe(false);
+    key(previous, "ArrowRight");
+    expect(controls.engaged).toBe(true);
+    spy.mockRestore();
+  });
+
+  it("names the zones and hides More when it would be empty", () => {
+    const controls = hud();
+    expect([...controls.element.querySelectorAll("[role=group]")].map((g) => g.getAttribute("aria-label"))).toEqual(["Transport", "Tools", "Display"]);
+    expect(controls.element.querySelector<HTMLButtonElement>(".controls-more")?.hidden).toBe(false);
+    const bare = new Hud(t, (action) => action === "next" || action === "previous" || action === "pause", () => undefined);
+    const more = bare.element.querySelector<HTMLButtonElement>(".controls-more") as HTMLButtonElement;
+    expect(more.hidden).toBe(true);
+    bare.addButton("upload", "hud.import_milkdrop", () => undefined);
+    expect(more.hidden).toBe(false);
+  });
+
+  it("stops listening to the document after dispose", () => {
+    const controls = hud();
+    const more = controls.element.querySelector<HTMLButtonElement>(".controls-more") as HTMLButtonElement;
+    more.click();
+    const remove = vi.spyOn(document, "removeEventListener");
+    controls.dispose();
+    expect(remove).toHaveBeenCalledWith("pointerdown", expect.any(Function));
+    expect(controls.element.isConnected).toBe(false);
+    remove.mockRestore();
+  });
+
   it("only steps presets with arrows from the stage", () => {
     const canvas = document.createElement("canvas");
     const stage = [document.body, document.documentElement, canvas];
@@ -213,6 +270,40 @@ describe("dialogs", () => {
     expect(element.isConnected).toBe(false);
     expect(modalOpen(overlay)).toBe(false);
     expect(overlay.classList.contains("modal")).toBe(false);
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("dims only dialogs that ask for a scrim and still closes clear ones from outside", () => {
+    const overlay = document.createElement("div");
+    document.body.append(overlay);
+    const onDismiss = vi.fn();
+    const clear = openDialog(overlay, dialog().element, { scrim: false, onDismiss });
+    expect(overlay.classList.contains("modal")).toBe(true);
+    expect(overlay.classList.contains("scrim")).toBe(false);
+    overlay.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    const dim = openDialog(overlay, dialog().element);
+    expect(overlay.classList.contains("scrim")).toBe(true);
+    dim.close();
+    expect(overlay.classList.contains("scrim")).toBe(false);
+    clear.close();
+    expect(overlay.classList.contains("modal")).toBe(false);
+  });
+
+  it("restores focus to a trigger that onClosed brings back from inert", () => {
+    const overlay = document.createElement("div");
+    const bar = document.createElement("nav");
+    const trigger = document.createElement("button");
+    bar.append(trigger);
+    document.body.append(bar, overlay);
+    trigger.focus();
+    const handle = openDialog(overlay, dialog().element, {
+      onClosed: () => {
+        bar.inert = false;
+      },
+    });
+    bar.inert = true;
+    handle.close();
     expect(document.activeElement).toBe(trigger);
   });
 

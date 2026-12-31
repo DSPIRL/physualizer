@@ -160,6 +160,7 @@ export class Hud {
       const element = document.createElement("div");
       element.className = `controls-group controls-${zone}`;
       element.setAttribute("role", "group");
+      element.setAttribute("aria-label", t.t(`hud.${zone}`));
       return element;
     };
     this.zones = { transport: group("transport"), tools: group("tools"), display: group("display") };
@@ -176,9 +177,8 @@ export class Hud {
     bar.setAttribute("role", "toolbar");
     bar.setAttribute("aria-label", t.t("hud.controls"));
     bar.append(this.zones.transport, menu, this.more);
-    const fullscreenEnabled = document.fullscreenEnabled !== false;
     for (const spec of BUTTONS) {
-      if (!available(spec.action) || (spec.action === "fullscreen" && !fullscreenEnabled)) continue;
+      if (!available(spec.action)) continue;
       const button = this.button(spec.icon, spec.label, () => {
         if (spec.zone !== "transport") this.closeMenu(true);
         onAction(spec.action);
@@ -186,6 +186,7 @@ export class Hud {
       this.buttons.set(spec.action, button);
       this.zones[spec.zone].append(button);
     }
+    this.syncMore();
     root.append(chip, bar);
     root.addEventListener("keydown", (event) => this.onKey(event));
     root.addEventListener("pointerenter", (event) => {
@@ -196,11 +197,22 @@ export class Hud {
     root.addEventListener("focusout", (event) => {
       if (!(event.relatedTarget instanceof Node && root.contains(event.relatedTarget))) this.engage({ focused: false });
     });
-    document.addEventListener("pointerdown", (event) => {
-      if (this.menuOpen && !(event.target instanceof Node && root.contains(event.target))) this.closeMenu(false);
-    });
+    document.addEventListener("pointerdown", this.onOutside);
     this.element = root;
     this.setShown(false);
+  }
+
+  dispose(): void {
+    document.removeEventListener("pointerdown", this.onOutside);
+    this.element.remove();
+  }
+
+  private readonly onOutside = (event: PointerEvent) => {
+    if (this.menuOpen && !(event.target instanceof Node && this.element.contains(event.target))) this.closeMenu(false);
+  };
+
+  private syncMore(): void {
+    this.more.hidden = !this.zones.tools.hasChildNodes() && !this.zones.display.hasChildNodes();
   }
 
   get engaged(): boolean {
@@ -213,6 +225,7 @@ export class Hud {
       onClick();
     });
     this.zones.tools.append(button);
+    this.syncMore();
     return button;
   }
 
@@ -285,12 +298,14 @@ export class Hud {
       return;
     }
     if (!this.menuOpen && (event.key === "ArrowUp" || event.key === "ArrowDown")) return;
-    const items = focusableIn(this.element);
+    const menu = this.element.querySelector<HTMLElement>(".controls-menu");
+    const items = focusableIn(this.menuOpen && menu ? menu : this.element);
     const index = moveIndex(items.length, items.indexOf(document.activeElement as HTMLElement), event.key);
     if (index === null) return;
     event.preventDefault();
     event.stopPropagation();
     items[index]?.focus();
+    this.engage({ focused: true });
   }
 
   private button(name: IconName, label: MessageKey, onClick: () => void): HTMLButtonElement {

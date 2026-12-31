@@ -497,9 +497,10 @@ async function main(): Promise<void> {
       case "next":
       case "previous":
       case "pause":
-      case "fullscreen":
       case "close":
         return true;
+      case "fullscreen":
+        return document.fullscreenEnabled !== false;
       case "safe":
         return safeAvailable;
       case "sync":
@@ -522,18 +523,15 @@ async function main(): Promise<void> {
     if (!current) return;
     panel = null;
     if (current.customizer && stage.activeEntry?.id === current.customizer.entryId) stage.setParams({});
+    activity.wake(performance.now());
     current.dialog.close();
   };
   const closePanel = () => {
     panel?.tap?.cancel();
     releasePanel();
   };
-  const dismissPanel = () => {
-    activity.wake(performance.now());
-    closePanel();
-  };
   const showPanel = (element: HTMLElement, kind: "help" | "sync" | "import" | "customize", extra: { tap?: TapPanel; customizer?: CustomizerPanel } = {}) => {
-    panel = { element, kind, ...extra, dialog: openDialog(overlay, element, { onDismiss: dismissPanel, onClosed: () => flushControls() }) };
+    panel = { element, kind, ...extra, dialog: openDialog(overlay, element, { onDismiss: closePanel, onClosed: () => flushControls(), scrim: kind !== "customize" && kind !== "sync" }) };
     flushControls();
   };
   const toggleFullscreen = () => {
@@ -721,6 +719,7 @@ async function main(): Promise<void> {
     const action = actionForKey(event);
     if (action !== "hud") wake();
     if (!action || !available(action)) return;
+    if (action !== "close" && modalOpen(overlay)) return;
     if (action === "pause" && event.target instanceof HTMLButtonElement) return;
     if ((action === "next" || action === "previous") && !isStageTarget(event.target, [document.body, document.documentElement, canvas])) return;
     event.preventDefault();

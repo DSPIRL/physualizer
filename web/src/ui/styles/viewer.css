@@ -73,13 +73,6 @@ body.embed #status {
   pointer-events: none;
 }
 
-#overlay.modal {
-  position: fixed;
-  inset: 0;
-  z-index: 14;
-  background: rgb(0 0 0 / 0.38);
-}
-
 .controls {
   --control-size: 2.5rem;
   position: fixed;
@@ -91,7 +84,7 @@ body.embed #status {
   flex-wrap: nowrap;
   align-items: center;
   gap: var(--sp-4);
-  padding: var(--sp-6) var(--sp-5) var(--sp-4);
+  padding: var(--sp-6) var(--sp-5) max(var(--sp-4), env(safe-area-inset-bottom));
   background: var(--scrim);
   opacity: 0;
   visibility: hidden;
@@ -227,14 +220,14 @@ body.controls-visible .controls {
   transform: none;
 }
 
-.controls-more {
-  display: none !important;
+.controls .controls-more {
+  display: none;
 }
 
 @media (max-width: 760px), (pointer: coarse) and (max-width: 900px) {
   .controls {
     gap: var(--sp-3);
-    padding: var(--sp-5) var(--sp-3) var(--sp-3);
+    padding: var(--sp-5) var(--sp-3) max(var(--sp-3), env(safe-area-inset-bottom));
   }
 
   .controls-title {
@@ -245,8 +238,8 @@ body.controls-visible .controls {
     font-size: var(--text-xs);
   }
 
-  .controls-more {
-    display: inline-grid !important;
+  .controls .controls-more:not([hidden]) {
+    display: inline-grid;
   }
 
   .controls-menu {

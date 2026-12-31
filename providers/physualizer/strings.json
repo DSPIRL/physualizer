@@ -234,7 +234,10 @@
       "exit_fullscreen": "Exit fullscreen",
       "more": "More",
       "controls": "Controls",
-      "needs_connection": "Available once connected to Music Assistant"
+      "needs_connection": "Available once connected to Music Assistant",
+      "transport": "Transport",
+      "tools": "Tools",
+      "display": "Display"
     },
     "help": {
       "title": "Keyboard shortcuts",

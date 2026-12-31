@@ -308,6 +308,16 @@ kbd {
   vertical-align: middle;
 }
 
+#overlay.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 14;
+}
+
+#overlay.modal.scrim {
+  background: rgb(0 0 0 / 0.38);
+}
+
 .token-form {
   position: fixed;
   top: 50%;

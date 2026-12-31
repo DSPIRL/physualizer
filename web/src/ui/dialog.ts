@@ -1,6 +1,7 @@
 export interface DialogOptions {
   readonly onDismiss?: () => void;
   readonly onClosed?: () => void;
+  readonly scrim?: boolean;
 }
 
 export interface DialogHandle {
@@ -10,6 +11,12 @@ export interface DialogHandle {
 
 const FOCUSABLE = "a[href], button, input, select, textarea, [tabindex]";
 const stacks = new WeakMap<HTMLElement, DialogHandle[]>();
+const dimmed = new WeakSet<DialogHandle>();
+
+function mark(root: HTMLElement, stack: readonly DialogHandle[]): void {
+  root.classList.toggle("modal", stack.length > 0);
+  root.classList.toggle("scrim", stack.some((h) => dimmed.has(h)));
+}
 
 export function trapIndex(count: number, index: number, backwards: boolean): number | null {
   if (count === 0) return null;
@@ -70,7 +77,7 @@ export function openDialog(root: HTMLElement, element: HTMLElement, options: Dia
       root.removeEventListener("click", onScrim);
       element.remove();
       stack.splice(stack.indexOf(handle), 1);
-      root.classList.toggle("modal", stack.length > 0);
+      mark(root, stack);
       options.onClosed?.();
       const restore = stack[stack.length - 1]?.element ?? trigger;
       if (restore?.isConnected && !restore.closest("[inert]")) restore.focus();
@@ -78,8 +85,9 @@ export function openDialog(root: HTMLElement, element: HTMLElement, options: Dia
   };
   element.addEventListener("keydown", onKey, true);
   root.addEventListener("click", onScrim);
+  if (options.scrim !== false) dimmed.add(handle);
   stack.push(handle);
-  root.classList.add("modal");
+  mark(root, stack);
   root.append(element);
   return handle;
 }
