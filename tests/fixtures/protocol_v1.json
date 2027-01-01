@@ -215,6 +215,35 @@
       }
     },
     {
+      "name": "hello with defaults",
+      "message": {
+        "type": "hello",
+        "protocol": 1,
+        "supported": [
+          1
+        ],
+        "server_us": 1000000,
+        "user": "admin",
+        "server_version": "2.12.0",
+        "extensions": [
+          "presets",
+          "artwork"
+        ],
+        "audio": {
+          "sample_rate": 22050,
+          "channels": 2,
+          "frame_samples": 1024
+        },
+        "defaults": {
+          "preset": "bundled:demo",
+          "mode": "timer",
+          "timer_seconds": 30,
+          "favourites_only": true,
+          "safe_mode": "always"
+        }
+      }
+    },
+    {
       "name": "server time",
       "message": {
         "type": "server/time",

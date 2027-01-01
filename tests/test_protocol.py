@@ -106,10 +106,14 @@ def test_hello() -> None:
     """The hello names the protocol, the supported versions and the audio format."""
     assert loads(hello(1_000_000, "admin", "2.12.0")) == SERVER["hello"]
     flags = {"imported_shaders": True, "debug_hud": False}
-    assert loads(hello(1_000_000, "admin", "2.12.0", flags)) == SERVER["hello with flags"]
-    assert loads(hello(1_000_000, "admin", "2.12.0", {})) == SERVER["hello"]
+    with_flags = hello(1_000_000, "admin", "2.12.0", {"flags": flags, "defaults": None})
+    assert loads(with_flags) == SERVER["hello with flags"]
+    assert loads(hello(1_000_000, "admin", "2.12.0", {"flags": {}})) == SERVER["hello"]
     with_players = hello(1_000_000, "admin", "2.12.0", None, (*EXTENSIONS, PLAYERS_EXTENSION))
     assert loads(with_players) == SERVER["hello with players"]
+    defaults = SERVER["hello with defaults"]["defaults"]
+    with_defaults = hello(1_000_000, "admin", "2.12.0", {"flags": {}, "defaults": defaults})
+    assert loads(with_defaults) == SERVER["hello with defaults"]
 
 
 def test_stream_start() -> None:

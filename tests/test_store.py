@@ -58,6 +58,46 @@ def test_invalid_presets(entry: dict[str, Any]) -> None:
     assert err.value.code == entry["code"]
 
 
+async def test_display_server_defaults(store: PresetStore) -> None:
+    """Server defaults fill only what a display never chose, and saving never stores them."""
+    defaults = {"mode": "timer", "timer_seconds": 30, "last_preset_id": "bundled:demo"}
+    assert store.display("wall-1", defaults) == {**DISPLAY_DEFAULTS, **defaults}
+    saved = await store.set_display("wall-1", {"sync_offset_ms": 20, "mode": "manual"}, defaults)
+    assert saved == {**DISPLAY_DEFAULTS, **defaults, "sync_offset_ms": 20, "mode": "manual"}
+    later = {"mode": "track", "timer_seconds": 90, "last_preset_id": None}
+    assert store.display("wall-1", later) == {
+        **DISPLAY_DEFAULTS,
+        "timer_seconds": 90,
+        "sync_offset_ms": 20,
+        "mode": "manual",
+    }
+    stored = json.loads(store.displays_path.read_text())["wall-1"]
+    assert set(stored) == {"sync_offset_ms", "mode", "format", "seen"}
+
+
+async def test_older_display_rows_keep_only_real_choices(tmp_path: Path) -> None:
+    """Rows written before server defaults count a built-in default value as not chosen."""
+    root = tmp_path / "data"
+    root.mkdir()
+    legacy = {**DISPLAY_DEFAULTS, "last_preset_id": "bundled:demo", "seen": 1}
+    (root / "displays.json").write_bytes(dumps({"wall-1": legacy}))
+    store = PresetStore(root, logging.getLogger("test"))
+    await store.load()
+    assert store.display("wall-1", {"mode": "timer", "last_preset_id": "bundled:other"}) == {
+        **DISPLAY_DEFAULTS,
+        "mode": "timer",
+        "last_preset_id": "bundled:demo",
+    }
+
+
+async def test_preset_names(store: PresetStore) -> None:
+    """Start preset choices list the bundled presets first, then user presets by name."""
+    await store.save(ADA, None, {**PRESET, "meta": {**PRESET["meta"], "name": "zeta"}})
+    await store.save(ADA, None, {**PRESET, "meta": {**PRESET["meta"], "name": "Alpha"}})
+    names = [name for _, name in store.preset_names()]
+    assert names == ["Demo", "Alpha", "zeta"]
+
+
 async def test_bundled_presets(store: PresetStore) -> None:
     """Bundled presets are listed by file stem and are read-only."""
     listing = store.list_presets(ADA)

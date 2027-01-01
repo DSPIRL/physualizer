@@ -49,6 +49,7 @@ MAX_REF = 200
 MAX_SLUG = 48
 FALLBACK_SLUG = "preset"
 
+DISPLAY_FORMAT = 2
 DISPLAY_DEFAULTS: dict[str, Any] = {
     "mode": "manual",
     "timer_seconds": 60,
@@ -542,39 +543,63 @@ class PresetStore:
             self._favourites = favourites
             return current
 
-    def display(self, display_id: Any) -> dict[str, Any]:
+    def preset_names(self) -> list[tuple[str, str]]:
+        """Return the id and name of each bundled preset, then of each user preset by name."""
+        bundled = [(pid, str(meta.get("name") or pid)) for pid, (meta, _) in self._bundled.items()]
+        users = sorted(
+            ((pid, str(entry["meta"].get("name") or pid)) for pid, entry in self._index.items()),
+            key=lambda preset: preset[1].casefold(),
+        )
+        return [*bundled, *users]
+
+    def _chosen(self, display_id: str) -> dict[str, Any]:
+        """Return the settings a display chose itself; older rows count only non-defaults."""
+        stored = self._displays.get(display_id, {})
+        if stored.get("format") == DISPLAY_FORMAT:
+            return {key: stored[key] for key in DISPLAY_DEFAULTS if key in stored}
+        return {
+            key: stored[key]
+            for key, value in DISPLAY_DEFAULTS.items()
+            if key in stored and stored[key] != value
+        }
+
+    def display(self, display_id: Any, defaults: dict[str, Any] | None = None) -> dict[str, Any]:
         """
-        Return a display's settings, with defaults for those never set.
+        Return a display's settings, with defaults for those it never chose.
 
         :param display_id: The id the display chose for itself.
+        :param defaults: The server-wide defaults, beneath the display's own choices.
         :raises StoreError: If the id is invalid.
         """
         _check_display_id(display_id)
-        stored = self._displays.get(display_id, {})
-        return {key: stored.get(key, value) for key, value in DISPLAY_DEFAULTS.items()}
+        return {**DISPLAY_DEFAULTS, **(defaults or {}), **self._chosen(display_id)}
 
-    async def set_display(self, display_id: Any, changes: Any) -> dict[str, Any]:
+    async def set_display(
+        self, display_id: Any, changes: Any, defaults: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         """
         Change some of a display's settings and return all of them.
 
         :param display_id: The id the display chose for itself.
         :param changes: The settings to change.
+        :param defaults: The server-wide defaults, beneath the display's own choices.
         :raises StoreError: If a setting is invalid or storage fails.
         """
         _check_display_id(display_id)
         async with self._lock:
             self._writable("displays")
-            settings = display_settings(self.display(display_id), changes)
+            display_settings(self.display(display_id), changes)
+            chosen = {**self._chosen(display_id), **changes}
             displays = {
                 **{k: v for k, v in self._displays.items() if k != display_id},
-                display_id: {**settings, "seen": int(time.time())},
+                display_id: {**chosen, "format": DISPLAY_FORMAT, "seen": int(time.time())},
             }
             while len(displays) > MAX_DISPLAYS:
                 oldest = min(displays, key=lambda k: displays[k].get("seen", 0))
                 del displays[oldest]
             await self._store(lambda: write_atomic(self.displays_path, dumps(displays)))
             self._displays = displays
-            return settings
+            return self.display(display_id, defaults)
 
     async def _store(self, write: Callable[[], None]) -> None:
         """Run a write in a worker thread, turning a disk failure into a storage error."""

@@ -4,6 +4,59 @@
     "description": "A music visualizer with a preset engine: shaders, feedback, shapes and simple physics that react to what a player is playing. The audio is read from the PCM Music Assistant already decodes for playback, so it works whatever protocol the player renders over."
   },
   "config_entries": {
+    "default_preset": {
+      "label": "Start preset",
+      "description": "The preset a new display, or one that has not picked a preset yet, starts on.",
+      "options": {
+        "none": "None (the built-in start preset)"
+      }
+    },
+    "switch_mode": {
+      "label": "Auto-switch",
+      "description": "When displays move on to another preset by themselves. A display's own choice wins.",
+      "options": {
+        "manual": "Off",
+        "timer": "On a timer",
+        "track": "On each new track"
+      }
+    },
+    "switch_timer": {
+      "label": "Switch every (seconds)",
+      "description": "How long each preset stays on screen when auto-switch is on a timer, from 5 to 3600 seconds."
+    },
+    "favourites_only": {
+      "label": "Favourites only",
+      "description": "Auto-switch only between favourite presets."
+    },
+    "safe_mode": {
+      "label": "Safe Mode",
+      "description": "Bundled presets only, flash limiting and no camera shake. Follow device turns it on when a device asks for reduced motion; Always on is enforced and displays cannot turn it off.",
+      "options": {
+        "off": "Off",
+        "device": "Follow device",
+        "always": "Always on"
+      }
+    },
+    "low_power": {
+      "label": "Low power",
+      "description": "Start displays at 30 fps and a reduced resolution, slowing down further while idle. A display's own choice wins."
+    },
+    "show_studio": {
+      "label": "Show Studio",
+      "description": "Offer the preset Studio on desktop browsers."
+    },
+    "own_shaders": {
+      "label": "Custom shaders",
+      "description": "Let imported and user presets run their own shaders. Only turn this on if you trust everyone who can add presets."
+    },
+    "milkdrop_presets": {
+      "label": "MilkDrop presets",
+      "description": "Play imported MilkDrop presets and offer their import. Needs the preset store."
+    },
+    "track_info": {
+      "label": "Track info in presets",
+      "description": "Show the track title and artist in presets that display them."
+    },
     "flag_beat_estimation": {
       "label": "Beat estimation",
       "description": "Estimate beats from the audio when Music Assistant sends none. A display's flags address parameter still wins.",
@@ -133,6 +186,15 @@
     "flag_player_picker": {
       "label": "Player chooser",
       "description": "Offer a chooser for the player to show, with Follow playback as the default. A display's flags address parameter still wins.",
+      "options": {
+        "default": "Default",
+        "on": "On",
+        "off": "Off"
+      }
+    },
+    "flag_server_defaults": {
+      "label": "Display defaults",
+      "description": "Show plain settings for what every display starts with, and hide the developer flags from this page. A display's flags address parameter still wins.",
       "options": {
         "default": "Default",
         "on": "On",
@@ -298,7 +360,8 @@
       "browse": "Choose a preset",
       "customized": "Changed for this session",
       "choose_player": "Choose the player",
-      "player_missing": "Following playback (saved player not available)"
+      "player_missing": "Following playback (saved player not available)",
+      "safe_required": "The server requires Safe Mode"
     },
     "help": {
       "title": "Keyboard shortcuts",

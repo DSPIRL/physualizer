@@ -79,6 +79,10 @@ export const FLAG_DEFINITIONS = {
     dependsOn: ["hud"],
     description: "Offer a chooser for the player to show, with Follow playback as the default.",
   },
+  server_defaults: {
+    default: true,
+    description: "Start from the server-wide display defaults in the plugin settings, beneath the display's own choices.",
+  },
   studio: {
     default: true,
     description: "Offer the authoring Studio (desktop browsers only): code and shader editors, test audio and input sliders.",

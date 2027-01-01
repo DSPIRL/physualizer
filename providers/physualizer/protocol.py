@@ -201,7 +201,7 @@ def hello(
     server_us: int,
     user: str,
     server_version: str,
-    flags: dict[str, bool] | None = None,
+    settings: dict[str, Any] | None = None,
     extensions: tuple[str, ...] = EXTENSIONS,
 ) -> str:
     """
@@ -210,10 +210,11 @@ def hello(
     :param server_us: The server clock now.
     :param user: The connected user's name.
     :param server_version: The Music Assistant server version.
-    :param flags: The feature flags the plugin settings turn on or off, if any.
+    :param settings: What the plugin settings send every display: the ``flags`` they turn on
+        or off and the ``defaults`` displays start with, each left out when empty.
     :param extensions: The optional features this server offers.
     """
-    extra: dict[str, Any] = {"flags": flags} if flags else {}
+    extra = {key: value for key, value in (settings or {}).items() if value}
     return message(
         "hello",
         protocol=PROTOCOL_VERSION,

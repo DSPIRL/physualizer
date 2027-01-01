@@ -35,6 +35,7 @@ from music_assistant.controllers.webserver.helpers.auth_middleware import (
     is_request_from_ingress,
 )
 
+from .config import display_defaults
 from .protocol import (
     AUTH_FAILED_CODE,
     EXTENSIONS,
@@ -123,6 +124,7 @@ class Relay:
         logger: logging.Logger,
         store: PresetStore,
         flags: Callable[[], dict[str, bool]] = dict,
+        defaults: Callable[[], dict[str, Any] | None] = lambda: None,
     ) -> None:
         """
         Initialize the relay.
@@ -131,12 +133,14 @@ class Relay:
         :param logger: The provider's logger.
         :param store: The preset store the viewers share.
         :param flags: Returns the feature flags the settings turn on or off.
+        :param defaults: Returns the starting choices for every display, or None when off.
         """
         self.mass = mass
         self.logger = logger.getChild("relay")
         self.taps = TapManager(mass, logger)
         self.store = store
         self.flags = flags
+        self.defaults = defaults
         self._sessions: set[Session] = set()
         self._streams: dict[str, tuple[str, Session]] = {}
 
@@ -175,7 +179,7 @@ class Relay:
                     server_now_us(),
                     session.username,
                     self.mass.version,
-                    self.flags(),
+                    {"flags": self.flags(), "defaults": self.defaults()},
                     self.extensions(),
                 )
             )
@@ -215,7 +219,7 @@ class Relay:
                     server_now_us(),
                     session.username,
                     self.mass.version,
-                    self.flags(),
+                    {"flags": self.flags(), "defaults": self.defaults()},
                     self.extensions(),
                 )
             )
@@ -301,9 +305,11 @@ class Relay:
             self.broadcast(message("favourites/changed", favourites=favourites), actor.user_id)
             result = {"favourites": favourites}
         elif kind == "display/get":
-            result = {"display_id": display_id, "settings": store.display(display_id)}
+            defaults = display_defaults(self.defaults())
+            result = {"display_id": display_id, "settings": store.display(display_id, defaults)}
         else:
-            settings = await store.set_display(display_id, data.get("settings"))
+            defaults = display_defaults(self.defaults())
+            settings = await store.set_display(display_id, data.get("settings"), defaults)
             result = {"display_id": display_id, "settings": settings}
         return result
 

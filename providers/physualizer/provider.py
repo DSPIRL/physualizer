@@ -12,7 +12,7 @@ from aiohttp import web
 from music_assistant.controllers.webserver.helpers.auth_middleware import get_current_user
 from music_assistant.models.plugin import PluginProvider
 
-from .config import flag_entries, flag_overrides
+from .config import config_entries, flag_overrides, server_defaults
 from .relay import Relay
 from .store import PresetStore
 
@@ -48,12 +48,16 @@ class PhysualizerProvider(PluginProvider):
         self._unregister: list[Callable[[], None]] = []
         self.store = PresetStore(Path(mass.storage_path) / "physualizer", self.logger)
         self._relay = Relay(
-            mass, self.logger, self.store, lambda: flag_overrides(self.config.get_value)
+            mass,
+            self.logger,
+            self.store,
+            lambda: flag_overrides(self.config.get_value),
+            lambda: server_defaults(self.config.get_value),
         )
 
     async def get_config_entries(self) -> tuple[ConfigEntry, ...]:
-        """Return the feature flag settings."""
-        return flag_entries()
+        """Return the display defaults and the feature flag settings."""
+        return config_entries(self.config.get_value, self.store.preset_names())
 
     async def loaded_in_mass(self) -> None:
         """Register the viewer routes once the provider is loaded."""

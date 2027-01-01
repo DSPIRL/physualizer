@@ -574,3 +574,57 @@ async def test_player_choice_can_be_turned_off(
         await _receive(ws)
         refused = await _ask(ws, **CLIENT["players list"])
         assert refused["error"]["code"] == "unsupported"
+
+
+SERVER_DEFAULTS = {
+    "preset": "bundled:demo",
+    "mode": "timer",
+    "timer_seconds": 30,
+    "favourites_only": True,
+    "safe_mode": "always",
+}
+
+
+async def test_server_defaults_reach_displays(
+    mass: MusicAssistant, relay_url: str, session: aiohttp.ClientSession, token: str
+) -> None:
+    """Displays hear the defaults in hello and get them beneath their own display settings."""
+    relay = cast("Any", mass.get_provider(DOMAIN))._relay
+    relay.defaults = lambda: SERVER_DEFAULTS
+    async with session.ws_connect(relay_url) as ws:
+        await _send(ws, type="auth", token=token)
+        await _receive(ws)
+        assert (await _receive(ws))["defaults"] == SERVER_DEFAULTS
+        await _send(ws, type="client/hello", protocol=[1])
+        got = await _ask(ws, **{**CLIENT["display get"], "display_id": "fresh"})
+        assert got["data"]["settings"] == {
+            "mode": "timer",
+            "timer_seconds": 30,
+            "favourites_only": True,
+            "sync_offset_ms": 0,
+            "last_preset_id": "bundled:demo",
+            "player_id": None,
+        }
+        own = {"type": "display/set", "id": "own", "display_id": "fresh"}
+        chosen = await _ask(ws, **own, settings={"mode": "manual"})
+        assert chosen["data"]["settings"]["mode"] == "manual"
+        assert chosen["data"]["settings"]["timer_seconds"] == 30
+        relay.defaults = lambda: {**SERVER_DEFAULTS, "timer_seconds": 90}
+        again = await _ask(ws, **{**CLIENT["display get"], "display_id": "fresh"})
+        assert again["data"]["settings"]["mode"] == "manual"
+        assert again["data"]["settings"]["timer_seconds"] == 90
+
+
+async def test_no_server_defaults_when_turned_off(
+    mass: MusicAssistant, relay_url: str, session: aiohttp.ClientSession, token: str
+) -> None:
+    """Without server defaults hello has no defaults and displays get the built-in ones."""
+    relay = cast("Any", mass.get_provider(DOMAIN))._relay
+    relay.defaults = lambda: None
+    async with session.ws_connect(relay_url) as ws:
+        await _send(ws, type="auth", token=token)
+        await _receive(ws)
+        assert "defaults" not in await _receive(ws)
+        await _send(ws, type="client/hello", protocol=[1])
+        got = await _ask(ws, **{**CLIENT["display get"], "display_id": "fresh"})
+        assert got["data"]["settings"] == FIXTURES["presets"]["display_defaults"]
