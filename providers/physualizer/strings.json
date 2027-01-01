@@ -68,7 +68,7 @@
     },
     "flag_server_features": {
       "label": "Server spectrum",
-      "description": "Use Music Assistant's spectrum, when the server offers it, for the quiet detail its 8-bit waveform loses. A display's flags address parameter still wins.",
+      "description": "Use Music Assistant's spectrum, when available, to keep detail in quiet passages that the waveform alone loses. A display's flags address parameter still wins.",
       "options": {
         "default": "Default",
         "on": "On",

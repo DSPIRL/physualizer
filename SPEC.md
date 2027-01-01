@@ -126,6 +126,7 @@ Derived from the waveform per display in a Web Worker after clock-synchronised s
 | `beat.downbeat`, `beat.pulse`, `beat.source` | Beat events; `source` is `ma` or `estimated` |
 
 - Auto-gain normalises levels against a rolling slow envelope, with a gain floor so silence is not amplified into noise.
+- With the `server_features` flag (default on) a display asks for MA's 64-band spectrum, which MA computes from 16-bit audio, when the server offers it. Each block takes the spectrum frame stamped nearest its middle (frames are stamped at the middle of their window), within 40 ms scaled by the playback speed. The band powers are calibrated onto the waveform path's spectrum, so every input above keeps its meaning and range while quiet passages below the 8-bit waveform's resolution keep their detail. The display moves between the two over a quarter second, keeping the flux of each apart, and analyses the waveform alone while no spectrum comes. A reset or a new stream drops the spectrum frames it holds.
 - When MA downbeats are unavailable, a client-side onset estimator provides beat events with `beat.source = "estimated"`.
 - While a running stream waits for data (`waiting_data`), the display says so but keeps the stream and its scheduled beats; only the features rest, and the stream carries on with the next frame or `playing`. A stream that ends or is replaced is cleared.
 - Silence, pause, stream end, and "no visualizer audio" (sources without visualizer data) are distinct engine states exposed to presets (`stream.state`).
@@ -230,7 +231,7 @@ The scene layer has a 2D camera (pan, zoom, rotation, shake) that presets drive 
 
 Central runtime registry, configured in the plugin settings with URL overrides for development. Flags declare dependencies. Flags never bypass validation or resource limits.
 
-Initial flags: `imported_shaders`, `legacy_milkdrop`, `particles`, `text_labels`, `spectrogram`, `beat_estimation`, `studio`, `embed_mode`, `ingress`, `frame_feed`.
+Initial flags: `imported_shaders`, `legacy_milkdrop`, `particles`, `text_labels`, `spectrogram`, `beat_estimation`, `server_features`, `studio`, `embed_mode`, `ingress`, `frame_feed`.
 
 ## 9. Failure handling
 

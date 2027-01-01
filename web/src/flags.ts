@@ -19,7 +19,7 @@ export const FLAG_DEFINITIONS = {
   },
   server_features: {
     default: true,
-    description: "Use Music Assistant's spectrum, when the server offers it, for the quiet detail its 8-bit waveform loses.",
+    description: "Use Music Assistant's spectrum, when available, to keep detail in quiet passages that the waveform alone loses.",
   },
   imported_shaders: {
     default: false,
