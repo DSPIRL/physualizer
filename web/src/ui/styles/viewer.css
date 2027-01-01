@@ -1094,6 +1094,7 @@ body.embed .onboarding,
 body.kiosk .onboarding,
 body:has(#overlay.modal) .onboarding,
 body:has(.app-card) .onboarding:not(.app-card),
+body:has(.app-card) #status[data-level="info"],
 body:has(.onboarding) #ambient {
   display: none;
 }
