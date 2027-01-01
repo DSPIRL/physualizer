@@ -4,6 +4,7 @@ import type { FeatureFrame, Rgb, WaveformFrame } from "./protocol";
 export const APP_VISUALIZER_TYPES: readonly string[] = ["waveform", "beat", "color"];
 export const APP_DRIFT_US = 500_000;
 export const APP_BATCH_US = 4_000;
+export const APP_FRESH_US = 1_000_000;
 export const APP_SMOOTHING = 0.25;
 export const APP_CORRECTION = 0.1;
 export const APP_STEP_CHANGE = 0.15;
@@ -24,8 +25,16 @@ export function appBridge(scope: object = globalThis): AppBridge | null {
   return typeof (bridge as { watchVisualizer?: unknown }).watchVisualizer === "function" ? (bridge as AppBridge) : null;
 }
 
-export function appTrackShown(followingApp: boolean, playing: number | null): boolean {
-  return !followingApp || playing === 1;
+export interface AppTrackState {
+  readonly following: boolean;
+  readonly connected: boolean;
+  readonly playing: number | null;
+  readonly lastFrameUs: number | null;
+  readonly nowUs: number;
+}
+
+export function appTrackShown({ following, connected, playing, lastFrameUs, nowUs }: AppTrackState): boolean {
+  return !following || (connected && playing === 1 && lastFrameUs !== null && nowUs - lastFrameUs <= APP_FRESH_US);
 }
 
 export interface AppBeat {

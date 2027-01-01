@@ -41,6 +41,7 @@ export interface PhysualizerHandlers {
   onArtwork?(artwork: ArtworkFrame): void;
   onPlayer?(playerId: string, name: string): void;
   onPlaying?(count: number): void;
+  onConnection?(connected: boolean): void;
   onPlayerGone?(): void;
   onStatus?(state: string): void;
   onStreamReset?(generation: number | null): void;
@@ -284,6 +285,7 @@ export class PhysualizerFeed {
       this.socket = null;
       this.clearTimers();
       this.endGeneration();
+      if (this.greeted) this.options.handlers.onConnection?.(false);
       this.greeted = false;
       this.failRequests((entry) => entry.sent, "disconnected", "The connection to the server was lost");
       if (event.code === AUTH_FAILED_CODE) {
@@ -325,6 +327,7 @@ export class PhysualizerFeed {
         this.greeted = true;
         this.attempt = 0;
         this.extensions = message.extensions;
+        handlers.onConnection?.(true);
         handlers.onFlags?.(message.flags);
         handlers.onDefaults?.(message.defaults);
         for (const report of this.pendingReports.splice(0)) this.send(clientReport(report));

@@ -448,7 +448,10 @@ async function main(): Promise<void> {
             palette = paletteFromServer(colors);
             physualizer?.refresh();
           },
-          onStopped: () => onState("waiting", appIdleDetail()),
+          onStopped: () => {
+            onState("waiting", appIdleDetail());
+            showPlaying();
+          },
         },
         { types: [...APP_VISUALIZER_TYPES, ...serverFeatureTypes(flags)] },
       )
@@ -456,7 +459,16 @@ async function main(): Promise<void> {
   let serverTrack: Track | null = null;
   let serverArtwork: ArtworkFrame | null = null;
   let playingCount: number | null = null;
-  const trackShown = () => appTrackShown(appAudio !== null && requested.player === null, playingCount);
+  let controlConnected = false;
+  let playingShown: boolean | null = null;
+  const trackShown = () =>
+    appTrackShown({
+      following: appAudio !== null && requested.player === null,
+      connected: controlConnected,
+      playing: playingCount,
+      lastFrameUs: appAudio?.lastFrameUs ?? null,
+      nowUs: performance.now() * 1000,
+    });
   const showTrack = () => {
     const track = trackShown() ? serverTrack : null;
     const key = track ? (track.queueItemId ?? `${track.title}|${track.artist}`) : null;
@@ -473,6 +485,7 @@ async function main(): Promise<void> {
     else artwork.clear();
   };
   const showPlaying = () => {
+    playingShown = trackShown();
     showTrack();
     showArtwork();
   };
@@ -554,6 +567,7 @@ async function main(): Promise<void> {
       serverStatus = null;
       serverArtwork = null;
       playingCount = null;
+      controlConnected = false;
       artwork.clear();
       const client: PhysualizerFeed = new PhysualizerFeed({
         ...feedTransport(),
@@ -581,6 +595,12 @@ async function main(): Promise<void> {
           onPlaying: (count) => {
             if (feed !== client) return;
             playingCount = count;
+            showPlaying();
+          },
+          onConnection: (connected) => {
+            if (feed !== client) return;
+            controlConnected = connected;
+            if (!connected) playingCount = null;
             showPlaying();
           },
           onStatus: (state) => {
@@ -1215,6 +1235,7 @@ async function main(): Promise<void> {
     streamState() !== "playing" && features.levels.rms.fast < 0.01 && beat.pulse < 0.01 && beat.downbeat < 0.01 && !stage.transitioning;
   const frame = (nowMs: number) => {
     requestAnimationFrame(frame);
+    if (appAudio && trackShown() !== playingShown) showPlaying();
     updateControls(nowMs);
     const hidden = lowPower && document.visibilityState === "hidden";
     const tick =

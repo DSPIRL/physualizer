@@ -516,6 +516,7 @@ describe("PhysualizerFeed players", () => {
     const sockets: FakeSocket[] = [];
     let gone = 0;
     const playing: number[] = [];
+    const connections: boolean[] = [];
     const feed = new PhysualizerFeed({
       url: "ws://ma/physualizer/ws",
       token: "secret",
@@ -527,11 +528,27 @@ describe("PhysualizerFeed players", () => {
       },
       nowUs: () => 1_000,
       random: () => 0.5,
-      handlers: { onPlayerGone: () => gone++, onPlaying: (count) => playing.push(count) },
+      handlers: { onPlayerGone: () => gone++, onPlaying: (count) => playing.push(count), onConnection: (connected) => connections.push(connected) },
     });
     const requests = (socket: FakeSocket) => socket.sent.filter((m) => typeof m["id"] === "string");
-    return { feed, sockets, requests, gone: () => gone, playing };
+    return { feed, sockets, requests, gone: () => gone, playing, connections };
   }
+
+  it("says when the controls connect and when they are lost", () => {
+    const { feed, sockets, connections } = playerSetup();
+    feed.start();
+    sockets[0]!.open();
+    expect(connections).toEqual([]);
+    sockets[0]!.text(server["hello with players"]);
+    sockets[0]!.remoteClose(1006);
+    vi.advanceTimersByTime(1_000);
+    sockets[1]!.open();
+    sockets[1]!.remoteClose(1006);
+    vi.advanceTimersByTime(2_000);
+    sockets[2]!.open();
+    sockets[2]!.text(server["hello with players"]);
+    expect(connections).toEqual([true, false, true]);
+  });
 
   it("passes on how many players play", () => {
     const { feed, sockets, playing } = playerSetup();

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import fixtures from "../../../tests/fixtures/visualizer_features.json";
 import { bandPower, MAX_SKEW_US, SERVER_FEATURE_TYPES, ServerSpectrumTimeline } from "../analysis/serverFeatures";
 import { AnalysisResampler } from "../analysis/resample";
-import { APP_DRIFT_US, APP_STEP_CHANGE, APP_VISUALIZER_TYPES, AppAudio, type AppBeat, appBridge, appTrackShown } from "./app";
+import { APP_DRIFT_US, APP_FRESH_US, APP_VISUALIZER_TYPES, AppAudio, type AppBeat, appBridge, appTrackShown } from "./app";
 import { CONNECT_GRACE, delivered, FakeApp, type RelayFrame } from "./appTesting";
 import type { FeatureFrame, WaveformFrame } from "./protocol";
 
@@ -56,13 +56,52 @@ describe("appBridge", () => {
 });
 
 describe("appTrackShown", () => {
-  it("shows the track of a chosen player, and while following the app only when one player plays", () => {
-    expect(appTrackShown(false, null)).toBe(true);
-    expect(appTrackShown(false, 3)).toBe(true);
-    expect(appTrackShown(true, 1)).toBe(true);
-    expect(appTrackShown(true, 0)).toBe(false);
-    expect(appTrackShown(true, 2)).toBe(false);
-    expect(appTrackShown(true, null)).toBe(false);
+  const live = { following: true, connected: true, playing: 1, lastFrameUs: 9_500_000, nowUs: 10_000_000 };
+
+  it("always shows the track of a chosen player", () => {
+    expect(appTrackShown({ ...live, following: false, connected: false, playing: null, lastFrameUs: null })).toBe(true);
+  });
+
+  it("while following the app, shows it only with the controls connected, one player playing and the watch delivering", () => {
+    expect(appTrackShown(live)).toBe(true);
+    expect(appTrackShown({ ...live, connected: false })).toBe(false);
+    expect(appTrackShown({ ...live, playing: null })).toBe(false);
+    expect(appTrackShown({ ...live, playing: 0 })).toBe(false);
+    expect(appTrackShown({ ...live, playing: 2 })).toBe(false);
+    expect(appTrackShown({ ...live, lastFrameUs: null })).toBe(false);
+    expect(appTrackShown({ ...live, nowUs: live.lastFrameUs + APP_FRESH_US })).toBe(true);
+    expect(appTrackShown({ ...live, nowUs: live.lastFrameUs + APP_FRESH_US + 1 })).toBe(false);
+  });
+
+  it("follows the watch: fresh with audio, cleared when stopped, replaced or going quiet, fresh again on recovery", async () => {
+    const { app, audio, advance, now } = setup();
+    const shown = () => appTrackShown({ ...live, lastFrameUs: audio.lastFrameUs, nowUs: now() });
+    audio.watch(null);
+    await delivered();
+    expect(shown()).toBe(false);
+    app.play(48_000);
+    app.queue({ kind: "waveform", samples: samples(1024) });
+    app.tick();
+    await delivered();
+    expect(shown()).toBe(true);
+    advance(APP_FRESH_US + 1);
+    expect(shown()).toBe(false);
+    app.queue({ kind: "waveform", samples: samples(1024) });
+    app.tick();
+    await delivered();
+    expect(shown()).toBe(true);
+    app.end();
+    app.tick();
+    await delivered();
+    expect(shown()).toBe(false);
+    app.play(48_000);
+    app.queue({ kind: "waveform", samples: samples(1024) });
+    app.tick();
+    await delivered();
+    expect(shown()).toBe(true);
+    audio.watch("idle-b");
+    await delivered();
+    expect(shown()).toBe(false);
   });
 });
 
