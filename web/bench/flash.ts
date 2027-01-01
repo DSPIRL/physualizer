@@ -245,6 +245,7 @@ function scenarios(w: number, h: number): Scenario[] {
   }
   const full: Rect = [0, 0, w, h];
   const wider = w + 1;
+  const narrower = Math.round(w * 0.8);
   const disruptions: [string, number, Scenario["disrupt"], string | undefined][] = [
     ["resizing between two widths every frame", 3, (_t, frame) => ({ width: frame % 2 ? wider : w }), "live"],
     ["one resize at 1 s", 3, (t) => ({ width: t >= 1 ? wider : w }), "live"],
@@ -252,6 +253,8 @@ function scenarios(w: number, h: number): Scenario[] {
     ["all allocation failing from 0.5 s to 2 s", 3.5, (t) => (t >= 0.5 && t < 2 ? { width: wider, failing: "all" } : {}), "live dark live"],
     ["state allocation failing every other frame while resizing every frame", 3.5, (_t, frame) => ({ width: frame % 2 ? wider : w, ...(frame % 4 < 2 ? { failing: "state" as const } : {}) }), undefined],
     ["context lost at 1 s and restored at 1.1 s", 3, (t) => ({ lost: t >= 1 && t < 1.1 }), "live lost live"],
+    ["shrinking by a fifth at 1 s", 3, (t) => ({ width: t >= 1 ? narrower : w }), "live"],
+    ["shrinking by a fifth and growing back every 0.1 s from 1 s", 3, (t) => ({ width: t >= 1 && Math.floor(t * 10 + 1e-6) % 2 === 0 ? narrower : w }), "live"],
   ];
   for (const [name, duration, disrupt, modes] of disruptions) {
     for (const hertz of [10, 30]) hazard(`square centred ${hertz} Hz, ${name}`, "single", [{ rect: centred, group: 0 }], centred, around(centred), { hertz }, { exact: true, duration, disrupt, ...(modes ? { modes } : {}) });
