@@ -187,6 +187,87 @@ describe("auto-switch controls", () => {
   });
 });
 
+describe("reset to server defaults", () => {
+  const make = (run: () => Promise<void>, available = () => true) => {
+    let settings: SwitchSettings = { ...DEFAULT_SWITCH, mode: "timer" };
+    const runs: SwitchSettings[] = [];
+    const controls = new AutoSwitchControls({
+      t,
+      settings: () => settings,
+      onChange: (next) => (settings = next),
+      lowPower: false,
+      lowPowerLock: null,
+      onLowPower: () => true,
+      reset: {
+        available,
+        run: async () => {
+          runs.push(settings);
+          await run();
+          settings = DEFAULT_SWITCH;
+        },
+      },
+    });
+    document.body.append(controls.element);
+    const row = controls.element.querySelector(".switch-reset") as HTMLElement;
+    const buttons = () => [...row.querySelectorAll("button")];
+    const text = () => row.querySelector(".switch-hint")?.textContent;
+    return { controls, runs, buttons, text };
+  };
+
+  it("asks before resetting and can be cancelled", () => {
+    const { runs, buttons, text } = make(() => Promise.resolve());
+    expect(buttons().map((b) => b.textContent)).toEqual([t.t("browser.reset")]);
+    expect(text()).toBe(t.t("browser.reset_hint"));
+    buttons()[0]!.click();
+    expect(text()).toBe(t.t("browser.reset_confirm"));
+    expect(buttons().map((b) => b.textContent)).toEqual([t.t("browser.cancel"), t.t("browser.reset_action")]);
+    expect(document.activeElement).toBe(buttons()[0]);
+    buttons()[0]!.click();
+    expect(runs).toEqual([]);
+    expect(buttons().map((b) => b.textContent)).toEqual([t.t("browser.reset")]);
+    expect(document.activeElement).toBe(buttons()[0]);
+  });
+
+  it("resets once confirmed and shows the server's values", async () => {
+    const { controls, runs, buttons, text } = make(() => Promise.resolve());
+    const select = controls.element.querySelector("select") as HTMLSelectElement;
+    expect(select.value).toBe("timer");
+    buttons()[0]!.click();
+    buttons()[1]!.click();
+    expect(buttons().every((b) => b.disabled)).toBe(true);
+    buttons()[1]!.click();
+    await flush();
+    expect(runs).toHaveLength(1);
+    expect(select.value).toBe("manual");
+    expect(text()).toBe(t.t("browser.reset_done"));
+  });
+
+  it("says why a reset failed", async () => {
+    const { buttons, text } = make(() => Promise.reject(new Error("offline")));
+    buttons()[0]!.click();
+    buttons()[1]!.click();
+    await flush();
+    expect(text()).toBe(t.t("browser.reset_failed", "offline"));
+    expect(buttons()[0]!.parentElement?.querySelector(".switch-hint")?.classList.contains("switch-error")).toBe(true);
+  });
+
+  it("waits for the server before offering a reset", () => {
+    let ready = false;
+    const { controls, buttons, text } = make(() => Promise.resolve(), () => ready);
+    expect(buttons()[0]!.disabled).toBe(true);
+    expect(text()).toBe(t.t("browser.reset_offline"));
+    ready = true;
+    controls.refresh();
+    expect(buttons()[0]!.disabled).toBe(false);
+    expect(text()).toBe(t.t("browser.reset_hint"));
+  });
+
+  it("is not offered without a reset handler", () => {
+    const controls = new AutoSwitchControls({ t, settings: () => DEFAULT_SWITCH, onChange: () => undefined, lowPower: false, lowPowerLock: null, onLowPower: () => true });
+    expect(controls.element.querySelector(".switch-reset")).toBeNull();
+  });
+});
+
 describe("review fixes", () => {
   it("keeps export but drops delete for presets this display cannot edit", () => {
     const picker = new Picker();

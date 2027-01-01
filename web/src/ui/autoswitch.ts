@@ -8,6 +8,7 @@ export interface AutoSwitchOptions {
   readonly lowPower: boolean;
   readonly lowPowerLock: "url" | "storage" | null;
   readonly onLowPower: (on: boolean) => boolean;
+  readonly reset?: { readonly available: () => boolean; readonly run: () => Promise<void> };
 }
 
 const MODES: readonly SwitchMode[] = ["manual", "timer", "track", "downbeat"];
@@ -37,6 +38,10 @@ export class AutoSwitchControls {
   private readonly interval: HTMLInputElement;
   private readonly intervalField: HTMLElement;
   private readonly favourites: HTMLInputElement;
+  private readonly resetRow: HTMLElement | null = null;
+  private resetState: "idle" | "confirm" | "busy" = "idle";
+  private resetNote: { readonly text: string; readonly error: boolean } | null = null;
+  private resetShown: boolean | null = null;
 
   constructor(private readonly options: AutoSwitchOptions) {
     const { t } = options;
@@ -101,9 +106,76 @@ export class AutoSwitchControls {
       field(t.t("browser.low_power"), power, "switch-check"),
       powerHint,
     );
+    if (options.reset) {
+      this.resetRow = document.createElement("div");
+      this.resetRow.className = "switch-reset";
+      body.append(this.resetRow);
+    }
     details.append(summary, body);
     this.element = details;
     this.refresh();
+  }
+
+  private renderReset(focus: "confirm" | "reset" | null = null): void {
+    const row = this.resetRow;
+    const reset = this.options.reset;
+    if (!row || !reset) return;
+    const { t } = this.options;
+    const available = reset.available();
+    this.resetShown = available;
+    if (!available && this.resetState === "confirm") this.resetState = "idle";
+    const text = document.createElement("p");
+    text.className = "switch-hint";
+    text.id = `switch-reset-hint-${nextId++}`;
+    const button = (label: string, onClick: () => void, className?: string) => {
+      const element = document.createElement("button");
+      element.type = "button";
+      element.textContent = label;
+      if (className) element.className = className;
+      element.disabled = this.resetState === "busy";
+      element.addEventListener("click", onClick);
+      return element;
+    };
+    if (this.resetState !== "idle") {
+      text.textContent = t.t("browser.reset_confirm");
+      const cancel = button(t.t("browser.cancel"), () => {
+        this.resetState = "idle";
+        this.renderReset("reset");
+      });
+      const confirm = button(t.t("browser.reset_action"), () => void this.confirmReset(), "danger");
+      row.replaceChildren(text, cancel, confirm);
+      if (focus === "confirm") cancel.focus();
+      return;
+    }
+    const start = button(t.t("browser.reset"), () => {
+      this.resetNote = null;
+      this.resetState = "confirm";
+      this.renderReset("confirm");
+    });
+    start.disabled = !available;
+    start.setAttribute("aria-describedby", text.id);
+    text.textContent = this.resetNote?.text ?? t.t(available ? "browser.reset_hint" : "browser.reset_offline");
+    text.classList.toggle("switch-error", this.resetNote?.error === true);
+    text.setAttribute("role", "status");
+    row.replaceChildren(start, text);
+    if (focus === "reset") start.focus();
+  }
+
+  private async confirmReset(): Promise<void> {
+    const reset = this.options.reset;
+    if (!reset || this.resetState === "busy") return;
+    const { t } = this.options;
+    this.resetState = "busy";
+    this.renderReset();
+    try {
+      await reset.run();
+      this.resetNote = { text: t.t("browser.reset_done"), error: false };
+    } catch (error) {
+      this.resetNote = { text: t.t("browser.reset_failed", error instanceof Error ? error.message : String(error)), error: true };
+    }
+    this.resetState = "idle";
+    this.refresh(true);
+    this.renderReset("reset");
   }
 
   refresh(force = false): void {
@@ -112,5 +184,6 @@ export class AutoSwitchControls {
     if (force || this.element.ownerDocument.activeElement !== this.interval) this.interval.value = String(settings.intervalSec);
     this.intervalField.hidden = settings.mode === "manual" || settings.mode === "track";
     this.favourites.checked = settings.favouritesOnly;
+    if (this.resetState === "idle" && this.options.reset && this.options.reset.available() !== this.resetShown) this.renderReset();
   }
 }

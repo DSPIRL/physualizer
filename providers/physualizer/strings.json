@@ -201,6 +201,15 @@
         "off": "Off"
       }
     },
+    "flag_settings_reset": {
+      "label": "Reset to server defaults",
+      "description": "Offer Reset to server defaults in each display's settings, so a display can forget its own switching, Safe Mode and low power choices. A display's flags address parameter still wins.",
+      "options": {
+        "default": "Default",
+        "on": "On",
+        "off": "Off"
+      }
+    },
     "flag_studio": {
       "label": "Studio",
       "description": "Offer the authoring Studio on desktop browsers. A display's flags address parameter still wins.",
@@ -745,7 +754,15 @@
       "low_power_hint": "Lower frame rate and resolution. The page reloads to apply it.",
       "low_power_url": "This display's address sets low power, so it cannot be changed here.",
       "low_power_storage": "This browser does not allow saving settings, so low power cannot be changed here.",
-      "low_power_failed": "Could not save this setting in the browser."
+      "low_power_failed": "Could not save this setting in the browser.",
+      "reset": "Reset to server defaults",
+      "reset_hint": "Drop this display's own switching, Safe Mode and low power choices and use the settings from Music Assistant again.",
+      "reset_confirm": "Reset this display to the server defaults? Its own switching, Safe Mode and low power choices are forgotten. Favourites, presets and the chosen player stay.",
+      "reset_action": "Reset",
+      "reset_done": "This display now follows the server defaults.",
+      "reset_offline": "Connect to Music Assistant to reset this display.",
+      "reset_storage": "this browser did not allow its saved settings to be changed",
+      "reset_failed": "Could not reset: {0}."
     },
     "onboarding": {
       "title": "Welcome to Physualizer",

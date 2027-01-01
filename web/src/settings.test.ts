@@ -1,8 +1,25 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import fixtures from "../../tests/fixtures/protocol_v1.json";
 import { sanitizeSwitch } from "./preset/policy";
-import { adoptServerDefaults, FIRST_DEFAULTS_WAIT_MS, guardStage, holdForDefaults, injectedPolicy, parseServerDefaults, SERVER_DEFAULTS_KEY, ServerPolicy, startPreset, storedServerDefaults, withServerSwitch } from "./settings";
-import { initialSafeMode } from "./ui/safety";
+import { DISPLAY_FLAGS_KEY, resolveFlags, SERVER_FLAGS_KEY, storeDisplayFlag, storedDisplayFlags, storedServerFlags } from "./flags";
+import type { DisplaySettings } from "./presets/api";
+import {
+  adoptServerDefaults,
+  FIRST_DEFAULTS_WAIT_MS,
+  forgetDisplayChoices,
+  guardStage,
+  holdForDefaults,
+  injectedPolicy,
+  parseServerDefaults,
+  SERVER_DEFAULTS_KEY,
+  SERVER_DISPLAY_SETTINGS,
+  ServerPolicy,
+  serverChoices,
+  startPreset,
+  storedServerDefaults,
+  withServerSwitch,
+} from "./settings";
+import { initialSafeMode, SAFE_MODE_KEY, storedSafeMode, storeSafeMode } from "./ui/safety";
 
 const server = Object.fromEntries(fixtures.server.map((entry) => [entry.name, entry.message]));
 const sent = (server["hello with defaults"] as { defaults: unknown }).defaults;
@@ -239,5 +256,91 @@ describe("injected server policy", () => {
     const policy = guardStage({ setFlashLimit: (enabled) => limits.push(enabled) }, null, undefined, { defaults: sent });
     expect(limits).toEqual([true]);
     expect(policy.locked).toBe(true);
+  });
+});
+
+describe("reset to server defaults", () => {
+  const local = {
+    "physualizer.display_id": "wall-1",
+    "physualizer.player": "kitchen",
+    "physualizer.onboarded": "1",
+    "physualizer.token": "secret",
+    "physualizer.studio.draft_clock": "7",
+    "physualizer.studio.draft": "{}",
+    "frontend.settings.language": "de",
+  };
+  const chosen = () => {
+    const storage = new MemoryStorage();
+    for (const [key, value] of Object.entries(local)) storage.setItem(key, value);
+    adoptServerDefaults(storage, null, device);
+    storage.setItem(SERVER_FLAGS_KEY, JSON.stringify({ low_power: false, studio: false }));
+    storeSafeMode(storage, false);
+    storeDisplayFlag(storage, "low_power", true);
+    return storage;
+  };
+  const display: DisplaySettings = { mode: "timer", timer_seconds: 30, favourites_only: true, sync_offset_ms: -40, last_preset_id: "bundled:demo", player_id: "kitchen" };
+  const sources = {
+    defaults: parseServerDefaults(device),
+    locked: false,
+    display,
+    url: { safe: null, preset: null, switching: {} },
+    safeAvailable: true,
+    reducedMotion: true,
+    random: false,
+  };
+
+  it("asks the server to forget only the switching and start preset choices", () => {
+    expect(SERVER_DISPLAY_SETTINGS).toEqual(fixtures.client.find((entry) => entry.name === "display reset")!.message.settings);
+    expect(SERVER_DISPLAY_SETTINGS).not.toContain("sync_offset_ms");
+    expect(SERVER_DISPLAY_SETTINGS).not.toContain("player_id");
+  });
+
+  it("clears this display's Safe Mode and flag choices and keeps everything else", () => {
+    const storage = chosen();
+    expect(resolveFlags(storedServerFlags(storage), storedDisplayFlags(storage)).enabled("low_power")).toBe(true);
+    expect(forgetDisplayChoices(storage)).toBe(true);
+    expect(storedSafeMode(storage)).toBeNull();
+    expect(storage.items.has(SAFE_MODE_KEY)).toBe(false);
+    expect(storage.items.has(DISPLAY_FLAGS_KEY)).toBe(false);
+    expect(resolveFlags(storedServerFlags(storage), storedDisplayFlags(storage)).enabled("low_power")).toBe(false);
+    for (const [key, value] of Object.entries(local)) expect(storage.getItem(key)).toBe(value);
+    expect(storedServerDefaults(storage)).toEqual(parseServerDefaults(device));
+    expect(storedServerFlags(storage)).toEqual({ low_power: false, studio: false });
+  });
+
+  it("reports when the browser will not forget", () => {
+    expect(forgetDisplayChoices(null)).toBe(false);
+    expect(forgetDisplayChoices(new BrokenStorage())).toBe(false);
+  });
+
+  it("applies the server values at once", () => {
+    expect(serverChoices(sources)).toEqual({
+      safe: true,
+      switching: sanitizeSwitch({ mode: "timer", intervalSec: 30, random: false, favouritesOnly: true }),
+      preset: "bundled:demo",
+    });
+    expect(serverChoices({ ...sources, defaults: parseServerDefaults({ ...device, safe_mode: "off" }) }).safe).toBe(false);
+    expect(serverChoices({ ...sources, display: null })).toEqual({
+      safe: true,
+      switching: sanitizeSwitch({ mode: "timer", intervalSec: 30, random: false, favouritesOnly: true }),
+      preset: "bundled:demo",
+    });
+    expect(serverChoices({ ...sources, defaults: null, display: null })).toEqual({
+      safe: true,
+      switching: sanitizeSwitch({ random: false }),
+      preset: null,
+    });
+  });
+
+  it("still lets the address win", () => {
+    const url = { safe: false, preset: "bundled:orbit", switching: { mode: "track" } };
+    expect(serverChoices({ ...sources, url })).toEqual({ safe: false, switching: null, preset: null });
+  });
+
+  it("keeps Safe Mode on when the server requires it, whatever else says otherwise", () => {
+    const off = { ...sources, defaults: parseServerDefaults(sent), url: { ...sources.url, safe: false }, reducedMotion: false };
+    expect(serverChoices(off).safe).toBe(true);
+    expect(serverChoices({ ...off, defaults: null, locked: true }).safe).toBe(true);
+    expect(serverChoices({ ...off, locked: true, safeAvailable: false }).safe).toBe(true);
   });
 });

@@ -51,7 +51,7 @@ import { icon } from "./ui/icons";
 import { feedAccepted, markOnboardingSeen, OnboardingCard, onboardingSeen, PresetFlash } from "./ui/onboarding";
 import { askForToken, forgetToken, rememberedToken } from "./ui/token";
 import { viewerContext, withIngress } from "./viewer";
-import { injectedPolicy, type ServerDefaults, ServerPolicy, startPreset, withServerSwitch } from "./settings";
+import { forgetDisplayChoices, injectedPolicy, SERVER_DISPLAY_SETTINGS, type ServerDefaults, ServerPolicy, serverChoices, startPreset, withServerSwitch } from "./settings";
 
 interface AudioBlock {
   readonly timestampUs: number;
@@ -216,7 +216,7 @@ async function main(): Promise<void> {
 
   const safeAvailable = flags.enabled("safe_mode");
   let safeLocked = serverPolicy.locked;
-  const storedSafe = storedSafeMode(storage);
+  let storedSafe = storedSafeMode(storage);
   let safeExplicit = context.safe !== null || storedSafe !== null;
   let safe = initialSafeMode({ available: safeAvailable, url: context.safe, stored: storedSafe, reducedMotion: environment.reducedMotion, server: safeLocked ? "always" : (serverDefaults?.safeMode ?? "device") });
   stage.setFlashLimit(safe);
@@ -768,6 +768,33 @@ async function main(): Promise<void> {
     location.reload();
     return true;
   };
+  const canReset = () => storage !== null && (!flags.enabled("preset_store") || (store !== null && displayLoaded));
+  const resetToServer = async () => {
+    if (!canReset()) throw new Error(t.t("browser.reset_offline"));
+    const api = flags.enabled("preset_store") ? store : null;
+    const settings = api ? await api.resetDisplay(display, SERVER_DISPLAY_SETTINGS) : null;
+    if (!forgetDisplayChoices(storage)) throw new Error(t.t("browser.reset_storage"));
+    storedSafe = null;
+    safeExplicit = context.safe !== null;
+    const next = serverChoices({
+      defaults: serverDefaults,
+      locked: safeLocked,
+      display: settings,
+      url: context,
+      safeAvailable,
+      reducedMotion: reducedMotionQuery?.matches ?? false,
+      random: policy.settings.random,
+    });
+    applySafe(next.safe);
+    if (next.switching) {
+      policy.settings = next.switching;
+      policy.switched();
+    }
+    if (next.preset && next.preset !== stage.activeEntry?.id && allowed(library.find(next.preset))) select(next.preset);
+    refreshBrowser();
+    flushControls();
+    if (resolveFlags(storedServerFlags(storage), urlFlags).enabled("low_power") !== lowPower) location.reload();
+  };
   const openBrowser = () => {
     const browser: PresetBrowser = new PresetBrowser({
       t,
@@ -819,6 +846,7 @@ async function main(): Promise<void> {
         lowPower,
         lowPowerLock: urlFlags.low_power !== undefined ? "url" : storage ? null : "storage",
         onLowPower: setLowPower,
+        ...(flags.enabled("settings_reset") ? { reset: { available: canReset, run: resetToServer } } : {}),
       }),
     });
     showPanel(browser.element, "browser", { browser });

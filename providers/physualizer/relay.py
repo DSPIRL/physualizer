@@ -307,6 +307,10 @@ class Relay:
         elif kind == "display/get":
             defaults = display_defaults(self.defaults())
             result = {"display_id": display_id, "settings": store.display(display_id, defaults)}
+        elif kind == "display/reset":
+            defaults = display_defaults(self.defaults())
+            settings = await store.reset_display(display_id, data.get("settings"), defaults)
+            result = {"display_id": display_id, "settings": settings}
         else:
             defaults = display_defaults(self.defaults())
             settings = await store.set_display(display_id, data.get("settings"), defaults)

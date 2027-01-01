@@ -613,6 +613,11 @@ async def test_server_defaults_reach_displays(
         again = await _ask(ws, **{**CLIENT["display get"], "display_id": "fresh"})
         assert again["data"]["settings"]["mode"] == "manual"
         assert again["data"]["settings"]["timer_seconds"] == 90
+        reset = await _ask(ws, **{**CLIENT["display reset"], "display_id": "fresh"})
+        assert reset["data"]["settings"]["mode"] == "timer"
+        assert reset["data"]["settings"]["timer_seconds"] == 90
+        refused = await _ask(ws, **{**CLIENT["display reset"], "settings": ["colour"]})
+        assert refused["error"]["code"] == "bad_request"
 
 
 async def test_no_server_defaults_when_turned_off(

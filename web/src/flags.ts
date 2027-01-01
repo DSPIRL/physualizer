@@ -83,6 +83,11 @@ export const FLAG_DEFINITIONS = {
     default: true,
     description: "Start from the server-wide display defaults in the plugin settings, beneath the display's own choices.",
   },
+  settings_reset: {
+    default: true,
+    dependsOn: ["hud"],
+    description: "Offer Reset to server defaults in the display settings: forget this display's own switching, Safe Mode and low power choices.",
+  },
   studio: {
     default: true,
     description: "Offer the authoring Studio (desktop browsers only): code and shader editors, test audio and input sliders.",

@@ -320,6 +320,10 @@ export class PresetApi {
     return parseDisplay(await this.call("display/set", { display_id: displayId, settings }));
   }
 
+  async resetDisplay(displayId: string, names: readonly (keyof DisplaySettings)[]): Promise<DisplaySettings> {
+    return parseDisplay(await this.call("display/reset", { display_id: displayId, settings: names }));
+  }
+
   async import(file: Blob, validate?: PresetValidator): Promise<PresetSummary> {
     const body = await readPresetFile(file);
     validate?.(body);

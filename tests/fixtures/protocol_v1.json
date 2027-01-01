@@ -766,6 +766,20 @@
       }
     },
     {
+      "name": "display reset",
+      "message": {
+        "type": "display/reset",
+        "id": "r8",
+        "display_id": "wall-1",
+        "settings": [
+          "mode",
+          "timer_seconds",
+          "favourites_only",
+          "last_preset_id"
+        ]
+      }
+    },
+    {
       "name": "players list",
       "message": {
         "type": "players/list",

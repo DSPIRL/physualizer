@@ -8,6 +8,7 @@ import {
   type Requester,
   SUPPORTED_FORMAT,
   checkPreset,
+  type DisplaySettings,
   displayId,
   exportFilename,
   exportPreset,
@@ -46,6 +47,7 @@ const replies: Partial<Record<RequestType, unknown>> = {
   "favourites/set": server["result favourites"]!.data,
   "display/get": server["result display"]!.data,
   "display/set": server["result display"]!.data,
+  "display/reset": server["result display"]!.data,
 };
 
 function api() {
@@ -110,6 +112,7 @@ describe("PresetApi", () => {
     expect(await presets.setFavourite("bundled:demo", true)).toEqual(["bundled:demo"]);
     expect(await presets.getDisplay("wall-1")).toMatchObject({ mode: "timer", sync_offset_ms: -40 });
     await presets.setDisplay("wall-1", client["display set"]!["settings"] as object);
+    expect(await presets.resetDisplay("wall-1", client["display reset"]!["settings"] as (keyof DisplaySettings)[])).toMatchObject({ mode: "timer" });
     const strip = (name: string) => {
       const { type: _, id: __, ...fields } = client[name]!;
       return fields;
@@ -123,6 +126,7 @@ describe("PresetApi", () => {
       ["favourites/set", strip("favourites set")],
       ["display/get", strip("display get")],
       ["display/set", strip("display set")],
+      ["display/reset", strip("display reset")],
     ]);
   });
 

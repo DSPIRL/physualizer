@@ -38,6 +38,7 @@ FLAGS = (
     "onboarding",
     "player_picker",
     "server_defaults",
+    "settings_reset",
     "studio",
     "studio_listen",
     "studio_guide",

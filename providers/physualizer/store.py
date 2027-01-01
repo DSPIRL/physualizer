@@ -594,6 +594,33 @@ class PresetStore:
             self._displays = displays
             return self.display(display_id, defaults)
 
+    async def reset_display(
+        self, display_id: Any, names: Any, defaults: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """
+        Forget some settings a display chose, so it gets the defaults again, and return all of them.
+
+        :param display_id: The id the display chose for itself.
+        :param names: The settings to forget.
+        :param defaults: The server-wide defaults, beneath the display's own choices.
+        :raises StoreError: If a name is unknown or storage fails.
+        """
+        _check_display_id(display_id)
+        if not isinstance(names, list) or not all(
+            isinstance(name, str) and name in DISPLAY_DEFAULTS for name in names
+        ):
+            raise StoreError("bad_request", "settings must list display setting names")
+        async with self._lock:
+            self._writable("displays")
+            stored = self._displays.get(display_id)
+            if stored is None or not any(name in stored for name in names):
+                return self.display(display_id, defaults)
+            kept = {k: v for k, v in stored.items() if k not in names}
+            displays = {**self._displays, display_id: {**kept, "seen": int(time.time())}}
+            await self._store(lambda: write_atomic(self.displays_path, dumps(displays)))
+            self._displays = displays
+            return self.display(display_id, defaults)
+
     async def _store(self, write: Callable[[], None]) -> None:
         """Run a write in a worker thread, turning a disk failure into a storage error."""
         try:

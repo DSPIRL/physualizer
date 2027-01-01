@@ -1,4 +1,7 @@
-import type { SwitchMode } from "./preset/policy";
+import { DISPLAY_FLAGS_KEY } from "./flags";
+import { sanitizeSwitch, type SwitchMode, type SwitchSettings, switchingOverridden } from "./preset/policy";
+import type { DisplaySettings } from "./presets/api";
+import { initialSafeMode, SAFE_MODE_KEY } from "./ui/safety";
 
 export type SafePolicy = "off" | "device" | "always";
 
@@ -166,4 +169,52 @@ export function guardStage(
   const policy = new ServerPolicy(storage, { lock }, injected);
   lock(policy.locked);
   return policy;
+}
+
+export const SERVER_DISPLAY_SETTINGS: readonly (keyof DisplaySettings)[] = ["mode", "timer_seconds", "favourites_only", "last_preset_id"];
+
+export const LOCAL_CHOICE_KEYS: readonly string[] = [SAFE_MODE_KEY, DISPLAY_FLAGS_KEY];
+
+export function forgetDisplayChoices(storage: Pick<Storage, "getItem" | "removeItem"> | null): boolean {
+  try {
+    if (!storage) return false;
+    for (const key of LOCAL_CHOICE_KEYS) storage.removeItem(key);
+    return LOCAL_CHOICE_KEYS.every((key) => storage.getItem(key) === null);
+  } catch {
+    return false;
+  }
+}
+
+export interface ResetSources {
+  readonly defaults: ServerDefaults | null;
+  readonly locked: boolean;
+  readonly display: DisplaySettings | null;
+  readonly url: { readonly safe: boolean | null; readonly preset: string | null; readonly switching: { readonly mode?: string; readonly intervalSec?: number } };
+  readonly safeAvailable: boolean;
+  readonly reducedMotion: boolean;
+  readonly random: boolean;
+}
+
+export interface ServerChoices {
+  readonly safe: boolean;
+  readonly switching: SwitchSettings | null;
+  readonly preset: string | null;
+}
+
+export function serverChoices(sources: ResetSources): ServerChoices {
+  const { defaults, display, url, random } = sources;
+  const safe = initialSafeMode({
+    available: sources.safeAvailable,
+    url: url.safe,
+    stored: null,
+    reducedMotion: sources.reducedMotion,
+    server: sources.locked ? "always" : (defaults?.safeMode ?? "device"),
+  });
+  const switching = switchingOverridden(url.switching)
+    ? null
+    : display
+      ? sanitizeSwitch({ mode: display.mode, intervalSec: display.timer_seconds, random, favouritesOnly: display.favourites_only })
+      : sanitizeSwitch({ ...withServerSwitch(url.switching, defaults), random });
+  const preset = url.preset ? null : display ? display.last_preset_id : (defaults?.preset ?? null);
+  return { safe, switching, preset };
 }

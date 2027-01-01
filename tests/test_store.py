@@ -92,6 +92,51 @@ async def test_older_display_rows_keep_every_choice(tmp_path: Path) -> None:
     }
 
 
+async def test_reset_display(store: PresetStore) -> None:
+    """Resetting forgets only the named choices, so the display follows the defaults again."""
+    defaults = {"mode": "timer", "timer_seconds": 30, "last_preset_id": "bundled:demo"}
+    await store.set_favourite(ADA, "bundled:demo", favourite=True)
+    await store.set_display("wall-1", CLIENT["display set"]["settings"], defaults)
+    names = CLIENT["display reset"]["settings"]
+    assert await store.reset_display("wall-1", names, defaults) == {
+        **DISPLAY_DEFAULTS,
+        **defaults,
+        "sync_offset_ms": -40,
+        "player_id": "kitchen",
+    }
+    stored = json.loads(store.displays_path.read_text())["wall-1"]
+    assert set(stored) == {"sync_offset_ms", "player_id", "seen"}
+    assert store.list_presets(ADA)["favourites"] == ["bundled:demo"]
+    assert await store.reset_display("wall-2", names, defaults) == {**DISPLAY_DEFAULTS, **defaults}
+    assert "wall-2" not in json.loads(store.displays_path.read_text())
+    for display_id, bad in (
+        ("bad id", []),
+        ("wall-1", ["colour"]),
+        ("wall-1", "mode"),
+        ("wall-1", [1]),
+    ):
+        with pytest.raises(StoreError) as err:
+            await store.reset_display(display_id, bad)
+        assert err.value.code == "bad_request"
+
+
+async def test_reset_older_display_rows(tmp_path: Path) -> None:
+    """Rows written before server defaults follow the defaults once reset."""
+    root = tmp_path / "data"
+    root.mkdir()
+    legacy = {**DISPLAY_DEFAULTS, "sync_offset_ms": 20, "last_preset_id": "bundled:demo", "seen": 1}
+    (root / "displays.json").write_bytes(dumps({"wall-1": legacy}))
+    store = PresetStore(root, logging.getLogger("test"))
+    await store.load()
+    defaults = {"mode": "timer", "favourites_only": True, "last_preset_id": "bundled:other"}
+    names = CLIENT["display reset"]["settings"]
+    assert await store.reset_display("wall-1", names, defaults) == {
+        **DISPLAY_DEFAULTS,
+        **defaults,
+        "sync_offset_ms": 20,
+    }
+
+
 async def test_preset_names(store: PresetStore) -> None:
     """Start preset choices list the bundled presets first, then user presets by name."""
     await store.save(ADA, None, {**PRESET, "meta": {**PRESET["meta"], "name": "zeta"}})

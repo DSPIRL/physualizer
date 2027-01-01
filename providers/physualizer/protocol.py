@@ -46,6 +46,7 @@ REQUEST_TYPES = frozenset(
         "favourites/set",
         "display/get",
         "display/set",
+        "display/reset",
     }
 )
 PLAYER_REQUEST_TYPES = frozenset({"players/list", "player/select"})

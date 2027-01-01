@@ -22,6 +22,7 @@ export type RequestType =
   | "favourites/set"
   | "display/get"
   | "display/set"
+  | "display/reset"
   | "players/list"
   | "player/select";
 
