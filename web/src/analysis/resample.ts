@@ -5,6 +5,7 @@ const CUTOFF = 0.9;
 const SPACING_TOLERANCE = 0.25;
 const MIN_SPEED = 0.25;
 const MAX_SPEED = 4;
+const SPEED_MARGIN = 0.02;
 
 export interface AnalysisBlock {
   readonly timestampUs: number;
@@ -135,7 +136,7 @@ export class AnalysisResampler {
 
   private follows(slope: number, sampleRate: number): boolean {
     const nominal = 1_000_000 / sampleRate;
-    if (slope < nominal * MIN_SPEED || slope > nominal * MAX_SPEED) return false;
+    if (slope < (nominal / MAX_SPEED) * (1 - SPEED_MARGIN) || slope > (nominal / MIN_SPEED) * (1 + SPEED_MARGIN)) return false;
     const near = (reference: number | null) =>
       reference !== null && Math.abs(slope - reference) <= reference * SPACING_TOLERANCE;
     return this.slopeUs === null || near(this.slopeUs) || near(this.lastSlopeUs);

@@ -22,7 +22,7 @@ function resampled(rate: number, seconds: number): AnalysisBlock[] {
   return waveform(rate, seconds).flatMap((frame) => resampler.push(frame, rate, frame.timestampUs));
 }
 
-function played(rate: number, speeds: readonly number[]) {
+function played(rate: number, speeds: readonly number[], jitterUs = 0) {
   const resampler = new AnalysisResampler();
   const packetUs = (1024 / rate) * 1_000_000;
   const edges = [{ clockUs: START_US, mediaUs: 0, speed: speeds[0]! }];
@@ -32,7 +32,7 @@ function played(rate: number, speeds: readonly number[]) {
     if (speed !== edges.at(-1)!.speed) edges.push({ clockUs, mediaUs: f * packetUs, speed });
     clockUs += packetUs / speed;
     const samples = Float32Array.from({ length: 1024 }, (_, i) => u8(signal((f * 1024 + i) / rate)));
-    blocks.push(...resampler.push({ samples }, rate, Math.round(clockUs)));
+    blocks.push(...resampler.push({ samples }, rate, Math.round(clockUs) + (f % 2 ? jitterUs : -jitterUs)));
   });
   const mediaSeconds = (timestampUs: number) => {
     const edge = edges.findLast((e) => e.clockUs <= timestampUs) ?? edges[0]!;
@@ -113,12 +113,12 @@ describe("AnalysisResampler", () => {
     expect(Math.min(...blocks.map((block) => block.timestampUs))).toBeGreaterThan(START_US + 20_000_000);
   });
 
-  for (const speed of [0.5, 1, 2]) {
-    it(`keeps one stream of blocks at ${speed}x playback speed`, () => {
-      const { blocks, mediaSeconds } = played(48_000, Array(300).fill(speed));
+  for (const [speed, jitterUs] of [[0.25, 0], [0.25, 1], [0.5, 0], [1, 0], [1, 1], [2, 0], [4, 0], [4, 1]] as const) {
+    it(`keeps one stream of blocks at ${speed}x playback speed with ${jitterUs} us of timestamp jitter`, () => {
+      const { blocks, mediaSeconds } = played(48_000, Array(300).fill(speed), jitterUs);
       expect(blocks).toHaveLength(Math.floor((((300 * 1024 - 62) * ANALYSIS_RATE) / 48_000 - 1) / ANALYSIS_BLOCK));
       const step = ((ANALYSIS_BLOCK / ANALYSIS_RATE) * 1_000_000) / speed;
-      for (let i = 1; i < blocks.length; i++) expect(Math.abs(blocks[i]!.timestampUs - blocks[i - 1]!.timestampUs - step)).toBeLessThanOrEqual(2);
+      for (let i = 1; i < blocks.length; i++) expect(Math.abs(blocks[i]!.timestampUs - blocks[i - 1]!.timestampUs - step)).toBeLessThanOrEqual(2 + 2 * jitterUs);
       for (const block of blocks.slice(2)) expectOnSignal(block, 48_000, mediaSeconds);
     });
   }
