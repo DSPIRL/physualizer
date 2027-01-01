@@ -121,7 +121,7 @@ export const FLAG_DEFINITIONS = {
   frame_polling: {
     default: true,
     dependsOn: ["frame_feed"],
-    description: "In the app's page frame, poll for the track, artwork and preset changes when the app can not stream the relayed requests, as over Remote Access.",
+    description: "In the app's page frame, poll for the track, artwork and preset changes when the app cannot stream the relayed requests, as over Remote Access.",
   },
   low_power: {
     default: false,
