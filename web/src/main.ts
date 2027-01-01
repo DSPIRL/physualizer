@@ -15,13 +15,14 @@ import { FrameCap, frameRate, frameTimes, QuietTimer } from "./engine/cadence";
 import { FixedStepLoop } from "./engine/loop";
 import { GpuTimer } from "./engine/gputimer";
 import { AdaptiveResolution } from "./engine/resolution";
+import { APP_VISUALIZER_TYPES, AppAudio, appBridge } from "./feed/app";
 import { FeedClient, type FeedState } from "./feed/client";
 import type { ServerClock } from "./feed/clock";
-import { clearsStream, idleStreamState, PhysualizerFeed, type PhysualizerFeedState } from "./feed/physualizer";
-import { waveformChannels } from "./feed/protocol";
+import { clearsStream, idleStreamState, PhysualizerFeed, type PhysualizerFeedState, STATUS_DETAIL } from "./feed/physualizer";
+import { type WaveformFrame, waveformChannels } from "./feed/protocol";
 import { capabilityReport } from "./feed/report";
 import { Freshness, FrameScheduler } from "./feed/scheduler";
-import { FetchSocket, frameFeedUrl } from "./feed/stream";
+import { FetchSocket, FRAME_OPEN_TIMEOUT_MS, frameFeedUrl, framePollUrl, PollSocket } from "./feed/stream";
 import { physualizerFeedUrl } from "./feed/url";
 import { adoptServerFlags, injectedServerFlags, parseFlagParam, resolveFlags, storeDisplayFlag, storedDisplayFlags } from "./flags";
 import { createTranslator } from "./i18n";
@@ -119,6 +120,8 @@ async function main(): Promise<void> {
   }
 
   const frameFeed = context.framed && flags.enabled("frame_feed") && flags.enabled("feed_physualizer");
+  const appWatch = context.framed && flags.enabled("app_audio") ? appBridge(window) : null;
+  const appMissing = context.framed && flags.enabled("app_audio") && !appWatch;
   const source = frameFeed ? "physualizer" : context.framed ? null : flags.enabled("feed_milkdrop") ? "milkdrop" : flags.enabled("feed_physualizer") ? "physualizer" : null;
   const reducedMotionQuery = window.matchMedia?.("(prefers-reduced-motion: reduce)") ?? null;
   const environment = {
@@ -127,11 +130,19 @@ async function main(): Promise<void> {
     reducedMotion: reducedMotionQuery?.matches ?? false,
   };
   let onFrameFeedFailure = (): void => undefined;
+  let framePolling = false;
+  const onFrameStreamFailure = () => {
+    if (appWatch && flags.enabled("frame_polling")) framePolling = true;
+    else onFrameFeedFailure();
+  };
   const feedTransport = () =>
     frameFeed
       ? {
           url: frameFeedUrl(document.baseURI),
-          createSocket: (url: string) => new FetchSocket(url, { onFailure: () => onFrameFeedFailure() }),
+          createSocket: (url: string) =>
+            framePolling
+              ? new PollSocket(framePollUrl(document.baseURI))
+              : new FetchSocket(url, { ...(appWatch ? { openTimeoutMs: FRAME_OPEN_TIMEOUT_MS } : {}), onFailure: onFrameStreamFailure }),
         }
       : { url: physualizerFeedUrl(location, context.mode) };
   const reportFailure = (error: string, glContext: WebGL2RenderingContext | null) => {
@@ -305,8 +316,9 @@ async function main(): Promise<void> {
   };
   if (resolveFlags(serverFlags).enabled("server_defaults") && serverPolicy.hold(revealStage)) canvas.style.visibility = "hidden";
 
-  if (context.framed && !frameFeed) board.set("app", { id: "framed" });
-  else if (!source) board.set("app", { id: "no_feed" });
+  if (context.framed) {
+    if (!frameFeed && !appWatch && !appMissing) board.set("app", { id: "framed" });
+  } else if (!source) board.set("app", { id: "no_feed" });
   else if (source === "milkdrop" && context.mode === "page") board.set("app", { id: "dev_feed_page" });
 
   let frameFeedFailed = false;
@@ -377,6 +389,13 @@ async function main(): Promise<void> {
     tempoBpm = null;
     serverShare = 0;
   };
+  const receiveWaveform = (frame: WaveformFrame) => {
+    for (const block of resampler.push(waveformChannels(frame), frame.sampleRate, frame.endUs)) waveforms.push(block);
+  };
+  const receiveBeat = (hit: BeatHit) => {
+    beatSource.noteServerBeat();
+    beats.push(hit);
+  };
   const resetStream = () => {
     waveforms.clear();
     resampler.reset();
@@ -412,12 +431,32 @@ async function main(): Promise<void> {
       void startFeed(t.t("token.refused"));
     }
   };
+  const appIdleDetail = () => (serverStatus ? STATUS_DETAIL[serverStatus] : undefined) ?? "Waiting for playback";
+  const appAudio = appWatch
+    ? new AppAudio(
+        appWatch,
+        {
+          onWaveform: (frame) => {
+            if (feedState !== "streaming") onState("streaming");
+            receiveWaveform(frame);
+          },
+          onBeat: receiveBeat,
+          onColors: (colors) => {
+            palette = paletteFromServer(colors);
+            physualizer?.refresh();
+          },
+          onStopped: () => onState("waiting", appIdleDetail()),
+        },
+        { types: APP_VISUALIZER_TYPES },
+      )
+    : null;
   const restartFeed = () => {
     const previous = feed;
     feed = null;
     previous?.stop();
     player = null;
     resetStream();
+    appAudio?.watch(requested.player);
     void startFeed();
   };
   const switchPlayer = (next: string | null) => {
@@ -485,16 +524,12 @@ async function main(): Promise<void> {
         ...feedTransport(),
         token: needsToken ? token : null,
         player: requested.player,
+        audio: !appAudio,
         features: serverFeatureTypes(flags),
         handlers: {
-          onWaveform: (frame) => {
-            for (const block of resampler.push(waveformChannels(frame), frame.sampleRate, frame.endUs)) waveforms.push(block);
-          },
+          onWaveform: receiveWaveform,
           onFeature: (frame) => send({ type: "feature", frame }),
-          onBeat: (frame) => {
-            beatSource.noteServerBeat();
-            beats.push(frame);
-          },
+          onBeat: receiveBeat,
           onTrack: (track) => {
             const key = track ? (track.queueItemId ?? `${track.title}|${track.artist}`) : null;
             if (key !== trackKey) {
@@ -512,7 +547,9 @@ async function main(): Promise<void> {
             if (feed === client) void artwork.receive(frame);
           },
           onStatus: (state) => {
-            if (feed === client) serverStatus = state;
+            if (feed !== client) return;
+            serverStatus = state;
+            if (appAudio && feedState !== "streaming") onState("waiting", appIdleDetail());
           },
           onPlayer: (id, name) => {
             if (feed !== client) return;
@@ -524,13 +561,15 @@ async function main(): Promise<void> {
             player = null;
             playerMissing = true;
             void client.followForNow().catch(() => undefined);
+            appAudio?.watch(null);
             board.notice({ id: "player_gone" }, performance.now(), 6_000);
             void panel?.players?.refresh();
           },
-          onStreamReset: resetStream,
+          ...(appAudio ? {} : { onStreamReset: resetStream }),
           onState: (state, detail) => {
             if (feed !== client) return;
-            onState(state, detail, client.stalled);
+            if (!appAudio || state === "incompatible") onState(state, detail, client.stalled);
+            else if (feedAccepted(state)) revealOnboarding();
             syncPlayers();
             if (state === "connecting" || state === "stopped") {
               synced = false;
@@ -591,6 +630,17 @@ async function main(): Promise<void> {
       if (store) void connectStore(store);
     } else restartFeed();
   };
+  if (appAudio) {
+    onState("connecting");
+    appAudio.watch(requested.player);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") appAudio.stop();
+      else if (!appAudio.watching) {
+        resetStream();
+        appAudio.watch(requested.player);
+      }
+    });
+  }
   if (source === "physualizer" || (source === "milkdrop" && context.mode === "route")) void startFeed();
   else revealOnboarding();
 
@@ -732,7 +782,7 @@ async function main(): Promise<void> {
     const tap: TapPanel = new TapPanel({
       t,
       currentOffsetMs: () => syncOffsetMs,
-      serverNowUs: () => feed?.clock.toServer(Math.round(performance.now() * 1000)) ?? null,
+      serverNowUs: () => (appAudio ? Math.round(performance.now() * 1000) : (feed?.clock.toServer(Math.round(performance.now() * 1000)) ?? null)),
       beats: () => beatTimes.values,
       onPreview: (ms) => {
         syncOffsetMs = ms;
@@ -1152,9 +1202,9 @@ async function main(): Promise<void> {
     }
     const { wallSec, stepSec: dt } = frameTimes(intervalMs, tick !== null);
     if (!tick || tick.draw) fps += (1000 / Math.max(1, intervalMs) - fps) * 0.05;
-    const serverNow = feed?.clock.toServer(Math.round(nowMs * 1000)) ?? null;
+    const serverNow = appAudio ? Math.round(nowMs * 1000) : (feed?.clock.toServer(Math.round(nowMs * 1000)) ?? null);
     if (serverNow !== null) {
-      const playhead = serverNow - syncOffsetMs * 1000;
+      const playhead = serverNow - (appAudio ? Math.max(0, syncOffsetMs) : syncOffsetMs) * 1000;
       if (freshness.expired(playhead)) {
         clearFeatures();
         legacyAudio?.clear();
