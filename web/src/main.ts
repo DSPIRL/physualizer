@@ -338,6 +338,7 @@ async function main(): Promise<void> {
   let spectrum: Float32Array = new Float32Array(SPECTRUM_BINS);
   let tempoBpm: number | null = null;
   let beatConfidence = 0;
+  let serverShare = 0;
   let configuredRate = 0;
   let feedState: FeedState | PhysualizerFeedState = "connecting";
   let streamedBefore = false;
@@ -356,6 +357,7 @@ async function main(): Promise<void> {
     spectrum = result.spectrum;
     tempoBpm = result.tempoBpm;
     beatConfidence = result.beatConfidence;
+    serverShare = result.serverShare;
     if (beatSource.accepts("estimated")) {
       for (const hit of result.beats) {
         beat.hit(hit.downbeat);
@@ -371,6 +373,7 @@ async function main(): Promise<void> {
     waveform = new Float32Array(WAVEFORM_POINTS * 2);
     spectrum = new Float32Array(SPECTRUM_BINS);
     tempoBpm = null;
+    serverShare = 0;
   };
   const resetStream = () => {
     waveforms.clear();
@@ -1205,7 +1208,7 @@ async function main(): Promise<void> {
         `cpu ${cpuMs.toFixed(2)} ms  gpu ${gpuTimer?.ms === null || gpuTimer?.ms === undefined ? (gpuTimer?.supported ? "…" : "n/a") : `${gpuTimer.ms.toFixed(2)} ms`}`,
         `fps ${fps.toFixed(0)}  scale ${scale.toFixed(2)}  internal ${width}x${height}  ${stats?.floatTargets ? "f16" : "rgba8"}  shapes ${stats?.shapes ?? 0}${stage.shapesDropped ? ` (+${stage.shapesDropped} dropped)` : ""}`,
         `rms ${levels.rms.fast.toFixed(2)}  bass ${levels.bass.fast.toFixed(2)}  mid ${levels.mid.fast.toFixed(2)}  treb ${levels.treb.fast.toFixed(2)}`,
-        `flux ${levels.flux.fast.toFixed(2)}  centroid ${levels.centroid.fast.toFixed(2)}  balance ${levels.balance.fast.toFixed(2)}`,
+        `flux ${levels.flux.fast.toFixed(2)}  centroid ${levels.centroid.fast.toFixed(2)}  balance ${levels.balance.fast.toFixed(2)}  spectrum ${serverShare === 0 ? "wave" : serverShare === 1 ? "server" : `server ${serverShare.toFixed(2)}`}`,
         `bands ${[...bands.fast].map((v) => v.toFixed(1)).join(" ")}`,
         `beat ${beat.pulse.toFixed(2)}  downbeat ${beat.downbeat.toFixed(2)}  source ${beatSource.source}  tempo ${tempoBpm ? tempoBpm.toFixed(0) : "?"} (${beatConfidence.toFixed(2)})`,
       ].join("\n");
