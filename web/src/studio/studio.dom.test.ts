@@ -606,6 +606,16 @@ describe("preview frame", () => {
     frame.setStale(false);
     expect(frame.label.hidden).toBe(true);
   });
+
+  it("says when the server requires Safe Mode", () => {
+    const frame = new PreviewFrame(document.createElement("canvas"), t);
+    expect(frame.safe.hidden).toBe(true);
+    frame.setSafeRequired(true);
+    expect(frame.safe.hidden).toBe(false);
+    expect(frame.safe.textContent).toBe("The server requires Safe Mode");
+    frame.setSafeRequired(false);
+    expect(frame.safe.hidden).toBe(true);
+  });
 });
 
 describe("editor keyboard escape", () => {

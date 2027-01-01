@@ -132,8 +132,16 @@ export class ServerPolicy {
   }
 }
 
-export function guardStage(stage: { setFlashLimit(enabled: boolean): void }, storage: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null): ServerPolicy {
-  const policy = new ServerPolicy(storage, { lock: (locked) => stage.setFlashLimit(locked) });
-  stage.setFlashLimit(policy.locked);
+export function guardStage(
+  stage: { setFlashLimit(enabled: boolean): void },
+  storage: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null,
+  onLock: (locked: boolean) => void = () => undefined,
+): ServerPolicy {
+  const lock = (locked: boolean) => {
+    stage.setFlashLimit(locked);
+    onLock(locked);
+  };
+  const policy = new ServerPolicy(storage, { lock });
+  lock(policy.locked);
   return policy;
 }

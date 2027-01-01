@@ -187,10 +187,12 @@ describe("server Safe Mode policy", () => {
   it("limits flashes in the Studio preview while the server requires Safe Mode", () => {
     const limits: boolean[] = [];
     const stage = { setFlashLimit: (enabled: boolean) => limits.push(enabled) };
-    const policy = guardStage(stage, new BrokenStorage());
+    const hints: boolean[] = [];
+    const policy = guardStage(stage, new BrokenStorage(), (locked) => hints.push(locked));
     policy.receive(sent);
     policy.receive(device);
     expect(limits).toEqual([false, true, false]);
+    expect(hints).toEqual(limits);
     const cached = new MemoryStorage();
     adoptServerDefaults(cached, null, sent);
     guardStage(stage, cached);

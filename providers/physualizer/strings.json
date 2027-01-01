@@ -30,7 +30,7 @@
     },
     "safe_mode": {
       "label": "Safe Mode",
-      "description": "Built-in presets only, fewer large-area flashes and no camera shake. It reduces flashes and motion but cannot guarantee protection against all flashing patterns. Follow device turns it on when a device asks for reduced motion; Always on is enforced and displays cannot turn it off.",
+      "description": "Built-in presets only, fewer flashes and no camera shake. It reduces flashes and motion but cannot guarantee protection against all flashing patterns. Follow device turns it on when a device asks for reduced motion; Always on is enforced and displays cannot turn it off.",
       "options": {
         "off": "Off",
         "device": "Follow device",

@@ -519,6 +519,13 @@ button, select, input[type="text"] {
   pointer-events: none;
 }
 
+.preview-safe {
+  top: auto;
+  bottom: var(--sp-2);
+  border-color: var(--border-subtle);
+  color: var(--ink-secondary);
+}
+
 .row {
   display: flex;
   gap: var(--sp-2);

@@ -42,6 +42,7 @@ export function renderTab(button: HTMLButtonElement, label: string, state: TabSt
 export class PreviewFrame {
   readonly element: HTMLElement;
   readonly label: HTMLElement;
+  readonly safe: HTMLElement;
 
   constructor(canvas: HTMLCanvasElement, t: Translator) {
     this.element = document.createElement("div");
@@ -50,7 +51,14 @@ export class PreviewFrame {
     this.label.append(icon("alert", { size: 14 }), span("", t.t("studio.last_valid")));
     this.label.hidden = true;
     this.label.setAttribute("role", "status");
-    this.element.append(canvas, this.label);
+    this.safe = span("preview-label preview-safe");
+    this.safe.append(icon("shield", { size: 14 }), span("", t.t("hud.safe_required")));
+    this.safe.hidden = true;
+    this.element.append(canvas, this.label, this.safe);
+  }
+
+  setSafeRequired(required: boolean): void {
+    this.safe.hidden = !required;
   }
 
   get stale(): boolean {

@@ -305,7 +305,7 @@ function start(
       showDiagnostics();
     },
   });
-  const serverPolicy = guardStage(stage, storage);
+  const serverPolicy = guardStage(stage, storage, (locked) => previewFrame.setSafeRequired(locked));
 
   let editable = new Set<string>();
   const doc = new StudioDocument(fallback.preset);
