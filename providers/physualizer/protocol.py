@@ -48,6 +48,7 @@ AUTH_FAILED_CODE = 4001
 PROTOCOL_MISMATCH_CODE = 4002
 
 WAVEFORM_EXTENSION = "waveform"
+WAVEFORM_TYPE = "waveform"
 EXTENSIONS = ("presets", "artwork", WAVEFORM_EXTENSION)
 FEATURE_EXTENSIONS = ("spectrum", "loudness", "peak")
 PLAYERS_EXTENSION = "players"

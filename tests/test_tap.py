@@ -20,6 +20,7 @@ from music_assistant_models.enums import PlaybackState
 from orjson import loads
 from physualizer import tap as tap_module
 from physualizer.protocol import (
+    ARTWORK_KIND,
     ArtworkFrame,
     BeatFrame,
     FeatureFrame,
@@ -421,6 +422,22 @@ async def test_whole_track_beats_are_held_back() -> None:
         await manager.close()
     finally:
         await mass.close()
+
+
+async def test_control_viewer_takes_no_audio(mass: FakeMass) -> None:
+    """A viewer that takes no audio gets the lifecycle and metadata, joining or not."""
+    manager = _manager(mass)
+    mass.play(ToneBuffer())
+    tap, audio = await _watch(manager)
+    await _until(lambda: len(_waveforms(list(audio._items))) >= 5)
+    control = ViewerQueue(audio=False)
+    manager.attach(tap, control)
+    await asyncio.sleep(0.2)
+    items = _drain(control)
+    assert not [item for item in items if isinstance(item, bytes) and item[0] != ARTWORK_KIND]
+    assert {"status", "track", "palette", "stream/start"} <= {m["type"] for m in _texts(items)}
+    assert any(isinstance(item, bytes) and item[0] == ARTWORK_KIND for item in items)
+    await manager.close()
 
 
 async def test_optional_types_only_while_asked_for(mass: FakeMass) -> None:

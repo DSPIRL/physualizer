@@ -48,6 +48,7 @@ from .protocol import (
     PROTOCOL_MISMATCH_CODE,
     REQUEST_TYPES,
     SUPPORTED_PROTOCOLS,
+    WAVEFORM_TYPE,
     accepts,
     hello,
     message,
@@ -659,10 +660,16 @@ class Session:
             return
         self.greeted = True
         types = data.get("types")
+        audio = self.channel.carries_audio and (
+            not isinstance(types, list) or WAVEFORM_TYPE in types
+        )
         types = (
             {kind for kind in types if isinstance(kind, str)} if isinstance(types, list) else set()
         )
-        self.queue.features = frozenset(types) & frozenset(FEATURE_EXTENSIONS)
+        self.queue.audio = audio
+        self.queue.features = (
+            frozenset(types) & frozenset(FEATURE_EXTENSIONS) if audio else frozenset()
+        )
         query = self.request.query.get("player") or data.get("player") or self.auth.get("player")
         query = query if isinstance(query, str) and query else None
         self.auto = query is None

@@ -149,18 +149,24 @@ class ViewerQueue:
     """
 
     def __init__(
-        self, capacity: int = VIEWER_QUEUE_ITEMS, features: frozenset[str] = frozenset()
+        self,
+        capacity: int = VIEWER_QUEUE_ITEMS,
+        features: frozenset[str] = frozenset(),
+        *,
+        audio: bool = True,
     ) -> None:
         """
         Initialize the queue.
 
         :param capacity: Items held before eviction starts.
         :param features: The optional visualizer types this viewer asked for.
+        :param audio: Whether the viewer takes the waveform and beats, or only the artwork.
         """
         self._items: deque[bytes | str] = deque()
         self._capacity = capacity
         self._wakeup = asyncio.Event()
         self.features = features
+        self.audio = audio
 
     def __len__(self) -> int:
         """Return the number of queued items."""
@@ -168,6 +174,10 @@ class ViewerQueue:
 
     def wants(self, frame: bytes) -> bool:
         """Return whether a binary frame is for this viewer."""
+        if frame[0] == ARTWORK_KIND:
+            return True
+        if not self.audio:
+            return False
         name = FEATURE_NAMES.get(frame[0])
         return name is None or name in self.features
 
@@ -257,7 +267,11 @@ class Tap:
         if self.streaming:
             items.append(self.stream_start_message())
             items.extend(frame for frame in self.ring if queue is None or queue.wants(frame))
-            items.extend(frame for ts, frame in self.beats if ts > now_us)
+            items.extend(
+                frame
+                for ts, frame in self.beats
+                if ts > now_us and (queue is None or queue.wants(frame))
+            )
         return items
 
     def discard_schedule(self) -> None:

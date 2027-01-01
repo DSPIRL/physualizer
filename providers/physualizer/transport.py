@@ -64,6 +64,8 @@ def close_record(code: int, reason: str) -> bytes:
 class Channel(Protocol):
     """What a viewer session needs from its transport."""
 
+    carries_audio: bool
+
     @property
     def closed(self) -> bool:
         """Return whether the transport has closed."""
@@ -83,6 +85,8 @@ class Channel(Protocol):
 
 class WebSocketChannel:
     """A session's WebSocket."""
+
+    carries_audio = True
 
     def __init__(self, ws: web.WebSocketResponse) -> None:
         """
@@ -118,6 +122,8 @@ class WebSocketChannel:
 
 class StreamChannel:
     """A session's streamed response, with the messages the viewer posts in an inbox."""
+
+    carries_audio = True
 
     def __init__(self, response: web.StreamResponse, request: web.Request) -> None:
         """
