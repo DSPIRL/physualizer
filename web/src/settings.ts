@@ -259,6 +259,7 @@ export interface DisplayResetHooks {
 export async function resetDisplay(hooks: DisplayResetHooks): Promise<ServerChoices> {
   hooks.memory.cancel();
   const display = hooks.server ? await hooks.server() : null;
+  hooks.memory.cancel();
   if (!forgetDisplayChoices(hooks.storage)) throw new Error(hooks.storageError);
   const choices = serverChoices(hooks.sources(display));
   hooks.apply(choices);
