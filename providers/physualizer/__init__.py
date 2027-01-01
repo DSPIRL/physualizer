@@ -1,8 +1,8 @@
 """
 Physualizer plugin for Music Assistant.
 
-Reads the PCM Music Assistant already decodes for a playing player and relays it to the
-Physualizer web app, which renders presets with WebGL2.
+Relays Music Assistant's visualizer data for a playing player to the Physualizer web app,
+which renders presets with WebGL2.
 """
 
 from __future__ import annotations
