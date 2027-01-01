@@ -4,6 +4,7 @@ import {
   type ArtworkFrame,
   type BeatFrame,
   type PcmFrame,
+  DISPLAY_RESET_EXTENSION,
   PLAYERS_EXTENSION,
   type PlayerEntry,
   PRESETS_EXTENSION,
@@ -170,6 +171,10 @@ export class PhysualizerFeed {
 
   get supportsPlayers(): boolean {
     return this.extensions?.includes(PLAYERS_EXTENSION) ?? false;
+  }
+
+  get supportsDisplayReset(): boolean {
+    return this.extensions?.includes(DISPLAY_RESET_EXTENSION) ?? false;
   }
 
   get chosenPlayer(): string | null {
@@ -442,6 +447,6 @@ export class PhysualizerFeed {
 }
 
 function unsupported(extension: string): RequestFailure {
-  const missing = extension === PLAYERS_EXTENSION ? "can not choose players" : "has no preset store";
+  const missing = extension === PLAYERS_EXTENSION ? "can not choose players" : extension === DISPLAY_RESET_EXTENSION ? "can not reset displays" : "has no preset store";
   return new RequestFailure("unsupported", `This Physualizer plugin ${missing}; update the plugin`);
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { adoptServerFlags, parseFlagParam, resolveFlags, resolveValues, SERVER_FLAGS_KEY, storeDisplayFlag, storedDisplayFlags, storedServerFlags } from "./flags";
+import { forgetDisplayChoices } from "./settings";
 
 describe("parseFlagParam", () => {
   it("reads enabled and disabled flags", () => {
@@ -109,5 +110,29 @@ describe("server flags", () => {
     expect(adoptServerFlags(broken, applied, {}, { particles: false })).toBe(false);
     const throwing = { getItem: () => { throw new Error("denied"); }, setItem: () => undefined };
     expect(storedServerFlags(throwing)).toEqual({});
+  });
+});
+
+describe("reset to server defaults", () => {
+  it("is only offered with server defaults and the controls", () => {
+    expect(resolveFlags().enabled("settings_reset")).toBe(true);
+    expect(resolveFlags({ server_defaults: false }).enabled("settings_reset")).toBe(false);
+    expect(resolveFlags({ hud: false }).enabled("settings_reset")).toBe(false);
+  });
+
+  it("lets a later server change to low power through once the display's own choice is gone", () => {
+    const items = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => items.get(key) ?? null,
+      setItem: (key: string, value: string) => void items.set(key, value),
+      removeItem: (key: string) => void items.delete(key),
+    };
+    storeDisplayFlag(storage, "low_power", true);
+    const atLoad = storedDisplayFlags(storage);
+    const applied = resolveFlags(storedServerFlags(storage), atLoad);
+    expect(applied.enabled("low_power")).toBe(true);
+    expect(forgetDisplayChoices(storage)).toBe(true);
+    expect(adoptServerFlags(storage, applied, {}, { low_power: false }, atLoad)).toBe(false);
+    expect(adoptServerFlags(storage, applied, {}, { low_power: false }, storedDisplayFlags(storage))).toBe(true);
   });
 });

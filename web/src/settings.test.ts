@@ -8,6 +8,9 @@ import {
   FIRST_DEFAULTS_WAIT_MS,
   forgetDisplayChoices,
   guardStage,
+  PresetMemory,
+  REMEMBER_DELAY_MS,
+  resetDisplay,
   holdForDefaults,
   injectedPolicy,
   parseServerDefaults,
@@ -342,5 +345,78 @@ describe("reset to server defaults", () => {
     expect(serverChoices(off).safe).toBe(true);
     expect(serverChoices({ ...off, defaults: null, locked: true }).safe).toBe(true);
     expect(serverChoices({ ...off, locked: true, safeAvailable: false }).safe).toBe(true);
+  });
+});
+
+describe("resetting a display", () => {
+  afterEach(() => vi.useRealTimers());
+
+  const display: DisplaySettings = { mode: "timer", timer_seconds: 30, favourites_only: true, sync_offset_ms: 0, last_preset_id: "bundled:demo", player_id: null };
+  const sources = (settings: DisplaySettings | null) => ({
+    defaults: parseServerDefaults(sent),
+    locked: true,
+    display: settings,
+    url: { safe: false, preset: null, switching: {} },
+    safeAvailable: true,
+    reducedMotion: false,
+    random: true,
+  });
+
+  it("remembers a picked preset once, after a pause", () => {
+    vi.useFakeTimers();
+    const saved: string[] = [];
+    const memory = new PresetMemory((id) => saved.push(id));
+    memory.remember("bundled:a");
+    memory.remember("bundled:b");
+    vi.advanceTimersByTime(REMEMBER_DELAY_MS);
+    expect(saved).toEqual(["bundled:b"]);
+    expect(memory.pending).toBe(false);
+  });
+
+  it("drops a pending save so the reset is not undone, then applies the server's choices", async () => {
+    vi.useFakeTimers();
+    const saved: string[] = [];
+    const memory = new PresetMemory((id) => saved.push(id));
+    memory.remember("bundled:picked");
+    const storage = new MemoryStorage();
+    storeSafeMode(storage, false);
+    const applied: unknown[] = [];
+    const order: string[] = [];
+    const choices = await resetDisplay({
+      memory,
+      server: () => {
+        order.push(memory.pending ? "server while pending" : "server");
+        return Promise.resolve(display);
+      },
+      storage,
+      storageError: "blocked",
+      sources,
+      apply: (next) => applied.push(next),
+    });
+    vi.advanceTimersByTime(REMEMBER_DELAY_MS * 2);
+    expect(order).toEqual(["server"]);
+    expect(saved).toEqual([]);
+    expect(storedSafeMode(storage)).toBeNull();
+    expect(choices).toEqual({ safe: true, switching: sanitizeSwitch({ mode: "timer", intervalSec: 30, random: true, favouritesOnly: true }), preset: "bundled:demo" });
+    expect(applied).toEqual([choices]);
+  });
+
+  it("keeps local choices when the server refuses and says when the browser refuses", async () => {
+    const storage = new MemoryStorage();
+    storeSafeMode(storage, false);
+    const memory = new PresetMemory(() => undefined);
+    const apply = vi.fn();
+    const refused = resetDisplay({ memory, server: () => Promise.reject(new Error("offline")), storage, storageError: "blocked", sources, apply });
+    await expect(refused).rejects.toThrow("offline");
+    expect(storedSafeMode(storage)).toBe(false);
+    const blocked = resetDisplay({ memory, server: null, storage: new BrokenStorage(), storageError: "blocked", sources, apply });
+    await expect(blocked).rejects.toThrow("blocked");
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it("keeps Safe Mode on without a preset store when the server requires it", async () => {
+    const choices = await resetDisplay({ memory: new PresetMemory(() => undefined), server: null, storage: new MemoryStorage(), storageError: "blocked", sources, apply: () => undefined });
+    expect(choices.safe).toBe(true);
+    expect(choices.preset).toBe("bundled:demo");
   });
 });

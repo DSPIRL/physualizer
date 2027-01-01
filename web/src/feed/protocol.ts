@@ -12,6 +12,7 @@ export const MAX_FRAME_SAMPLES = 8192;
 export const PROTOCOL_MISMATCH_CODE = 4002;
 export const PRESETS_EXTENSION = "presets";
 export const PLAYERS_EXTENSION = "players";
+export const DISPLAY_RESET_EXTENSION = "display_reset";
 export const MAX_REQUEST_ID = 64;
 
 export type RequestType =
@@ -27,7 +28,7 @@ export type RequestType =
   | "player/select";
 
 export const requestExtension = (type: RequestType): string =>
-  type === "players/list" || type === "player/select" ? PLAYERS_EXTENSION : PRESETS_EXTENSION;
+  type === "players/list" || type === "player/select" ? PLAYERS_EXTENSION : type === "display/reset" ? DISPLAY_RESET_EXTENSION : PRESETS_EXTENSION;
 
 export interface PlayerEntry {
   readonly playerId: string;

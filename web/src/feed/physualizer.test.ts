@@ -379,6 +379,25 @@ describe("PhysualizerFeed requests", () => {
     expect((await failure(feed.request("presets/list"))).code).toBe("unsupported");
   });
 
+  it("offers a display reset only when the server advertises it", async () => {
+    const { feed, sockets, requests } = requestSetup();
+    feed.start();
+    sockets[0]!.open();
+    sockets[0]!.text(server["hello"]);
+    expect(feed.supportsDisplayReset).toBe(false);
+    const refused = await failure(feed.request("display/reset", { display_id: "wall-1", settings: ["mode"] }));
+    expect(refused.code).toBe("unsupported");
+    expect(refused.message).toContain("reset");
+    expect(requests(sockets[0]!)).toEqual([]);
+    const later = requestSetup();
+    later.feed.start();
+    later.sockets[0]!.open();
+    later.sockets[0]!.text({ ...(server["hello"] as object), extensions: ["presets", "artwork", "display_reset"] });
+    expect(later.feed.supportsDisplayReset).toBe(true);
+    void later.feed.request("display/reset", { display_id: "wall-1", settings: ["mode"] });
+    expect(later.requests(later.sockets[0]!)).toEqual([{ type: "display/reset", id: "r1", display_id: "wall-1", settings: ["mode"] }]);
+  });
+
   it("fails everything when stopped", async () => {
     const { feed } = requestSetup();
     expect((await failure(feed.request("presets/list"))).code).toBe("stopped");

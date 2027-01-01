@@ -8,8 +8,16 @@ export interface AutoSwitchOptions {
   readonly lowPower: boolean;
   readonly lowPowerLock: "url" | "storage" | null;
   readonly onLowPower: (on: boolean) => boolean;
-  readonly reset?: { readonly available: () => boolean; readonly run: () => Promise<void> };
+  readonly reset?: { readonly state: () => ResetAvailability; readonly run: () => Promise<void> };
 }
+
+export type ResetAvailability = "ready" | "offline" | "storage" | "unsupported";
+
+const RESET_HINTS: Readonly<Record<Exclude<ResetAvailability, "unsupported">, MessageKey>> = {
+  ready: "browser.reset_hint",
+  offline: "browser.reset_offline",
+  storage: "browser.reset_storage_blocked",
+};
 
 const MODES: readonly SwitchMode[] = ["manual", "timer", "track", "downbeat"];
 
@@ -41,7 +49,7 @@ export class AutoSwitchControls {
   private readonly resetRow: HTMLElement | null = null;
   private resetState: "idle" | "confirm" | "busy" = "idle";
   private resetNote: { readonly text: string; readonly error: boolean } | null = null;
-  private resetShown: boolean | null = null;
+  private resetShown: ResetAvailability | null = null;
 
   constructor(private readonly options: AutoSwitchOptions) {
     const { t } = options;
@@ -87,6 +95,7 @@ export class AutoSwitchControls {
         }),
       );
       this.refresh(true);
+      this.clearResetNote();
     };
     this.mode.addEventListener("change", commit);
     this.interval.addEventListener("change", commit);
@@ -121,9 +130,10 @@ export class AutoSwitchControls {
     const reset = this.options.reset;
     if (!row || !reset) return;
     const { t } = this.options;
-    const available = reset.available();
-    this.resetShown = available;
-    if (!available && this.resetState === "confirm") this.resetState = "idle";
+    const state = reset.state();
+    this.resetShown = state;
+    row.hidden = state === "unsupported";
+    if (state !== "ready" && this.resetState === "confirm") this.resetState = "idle";
     const text = document.createElement("p");
     text.className = "switch-hint";
     text.id = `switch-reset-hint-${nextId++}`;
@@ -152,13 +162,19 @@ export class AutoSwitchControls {
       this.resetState = "confirm";
       this.renderReset("confirm");
     });
-    start.disabled = !available;
+    start.disabled = state !== "ready";
     start.setAttribute("aria-describedby", text.id);
-    text.textContent = this.resetNote?.text ?? t.t(available ? "browser.reset_hint" : "browser.reset_offline");
+    text.textContent = this.resetNote?.text ?? t.t(state === "unsupported" ? RESET_HINTS.offline : RESET_HINTS[state]);
     text.classList.toggle("switch-error", this.resetNote?.error === true);
     text.setAttribute("role", "status");
     row.replaceChildren(start, text);
     if (focus === "reset") start.focus();
+  }
+
+  private clearResetNote(): void {
+    if (!this.resetNote) return;
+    this.resetNote = null;
+    if (this.resetState === "idle") this.renderReset();
   }
 
   private async confirmReset(): Promise<void> {
@@ -171,7 +187,8 @@ export class AutoSwitchControls {
       await reset.run();
       this.resetNote = { text: t.t("browser.reset_done"), error: false };
     } catch (error) {
-      this.resetNote = { text: t.t("browser.reset_failed", error instanceof Error ? error.message : String(error)), error: true };
+      const reason = (error instanceof Error ? error.message : String(error)).replace(/[.\s]+$/, "");
+      this.resetNote = { text: t.t("browser.reset_failed", reason), error: true };
     }
     this.resetState = "idle";
     this.refresh(true);
@@ -184,6 +201,6 @@ export class AutoSwitchControls {
     if (force || this.element.ownerDocument.activeElement !== this.interval) this.interval.value = String(settings.intervalSec);
     this.intervalField.hidden = settings.mode === "manual" || settings.mode === "track";
     this.favourites.checked = settings.favouritesOnly;
-    if (this.resetState === "idle" && this.options.reset && this.options.reset.available() !== this.resetShown) this.renderReset();
+    if (this.resetState !== "busy" && this.options.reset && this.options.reset.state() !== this.resetShown) this.renderReset();
   }
 }

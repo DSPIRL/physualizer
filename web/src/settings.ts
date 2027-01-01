@@ -218,3 +218,49 @@ export function serverChoices(sources: ResetSources): ServerChoices {
   const preset = url.preset ? null : display ? display.last_preset_id : (defaults?.preset ?? null);
   return { safe, switching, preset };
 }
+
+export const REMEMBER_DELAY_MS = 2_000;
+
+export class PresetMemory {
+  private timer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(
+    private readonly save: (id: string) => void,
+    private readonly delayMs = REMEMBER_DELAY_MS,
+  ) {}
+
+  get pending(): boolean {
+    return this.timer !== null;
+  }
+
+  remember(id: string): void {
+    this.cancel();
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.save(id);
+    }, this.delayMs);
+  }
+
+  cancel(): void {
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.timer = null;
+  }
+}
+
+export interface DisplayResetHooks {
+  readonly memory: Pick<PresetMemory, "cancel">;
+  readonly server: (() => Promise<DisplaySettings>) | null;
+  readonly storage: Pick<Storage, "getItem" | "removeItem"> | null;
+  readonly storageError: string;
+  readonly sources: (display: DisplaySettings | null) => ResetSources;
+  readonly apply: (choices: ServerChoices) => void;
+}
+
+export async function resetDisplay(hooks: DisplayResetHooks): Promise<ServerChoices> {
+  hooks.memory.cancel();
+  const display = hooks.server ? await hooks.server() : null;
+  if (!forgetDisplayChoices(hooks.storage)) throw new Error(hooks.storageError);
+  const choices = serverChoices(hooks.sources(display));
+  hooks.apply(choices);
+  return choices;
+}

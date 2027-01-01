@@ -590,6 +590,10 @@ body.controls-visible .controls {
   border-top: 1px solid var(--border-subtle);
 }
 
+.switch-reset[hidden] {
+  display: none;
+}
+
 .switch-reset .switch-hint {
   flex: 1 1 100%;
   margin: 0;

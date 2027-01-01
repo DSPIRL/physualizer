@@ -85,8 +85,8 @@ export const FLAG_DEFINITIONS = {
   },
   settings_reset: {
     default: true,
-    dependsOn: ["hud"],
-    description: "Offer Reset to server defaults in the display settings: forget this display's own switching, Safe Mode and low power choices.",
+    dependsOn: ["hud", "server_defaults"],
+    description: "Offer Reset to server defaults in the display settings: clear this display's own switching, start preset, Safe Mode and low power choices.",
   },
   studio: {
     default: true,

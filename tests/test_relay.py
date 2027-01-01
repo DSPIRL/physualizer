@@ -253,7 +253,7 @@ async def _viewer(
     ws = await session.ws_connect(relay_url)
     await _send(ws, type="auth", token=token)
     assert await _receive(ws) == {"type": "auth_ok"}
-    assert (await _receive(ws))["extensions"] == ["presets", "artwork", "players"]
+    assert (await _receive(ws))["extensions"] == ["presets", "artwork", "display_reset", "players"]
     await _send(ws, type="client/hello", protocol=[1])
     assert (await _receive(ws))["type"] in {"status", "player"}
     return ws
@@ -569,7 +569,7 @@ async def test_player_choice_can_be_turned_off(
         await _send(ws, type="auth", token=token)
         await _receive(ws)
         greeting = await _receive(ws)
-        assert greeting["extensions"] == ["presets", "artwork"]
+        assert greeting["extensions"] == ["presets", "artwork", "display_reset"]
         await _send(ws, type="client/hello", protocol=[1])
         await _receive(ws)
         refused = await _ask(ws, **CLIENT["players list"])
@@ -618,6 +618,9 @@ async def test_server_defaults_reach_displays(
         assert reset["data"]["settings"]["timer_seconds"] == 90
         refused = await _ask(ws, **{**CLIENT["display reset"], "settings": ["colour"]})
         assert refused["error"]["code"] == "bad_request"
+        unknown = await _ask(ws, type="display/forget", id="later")
+        assert (unknown["id"], unknown["ok"]) == ("later", False)
+        assert unknown["error"]["code"] == "unsupported"
 
 
 async def test_no_server_defaults_when_turned_off(

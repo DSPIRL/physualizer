@@ -35,7 +35,7 @@ import { sanitizeSwitch, step, SwitchPolicy, type SwitchSettings, switchingOverr
 import type { PresetEntry, RuntimeProblem } from "./preset/runtime";
 import { Stage } from "./preset/stage";
 import { displayId, PresetApi } from "./presets/api";
-import { AutoSwitchControls } from "./ui/autoswitch";
+import { AutoSwitchControls, type ResetAvailability } from "./ui/autoswitch";
 import { PresetBrowser } from "./ui/browser";
 import { CustomizerPanel } from "./ui/customizer";
 import { bundledShaderSet, ParamSession, usesOnlyBundledShaders } from "./ui/customizerModel";
@@ -51,7 +51,7 @@ import { icon } from "./ui/icons";
 import { feedAccepted, markOnboardingSeen, OnboardingCard, onboardingSeen, PresetFlash } from "./ui/onboarding";
 import { askForToken, forgetToken, rememberedToken } from "./ui/token";
 import { viewerContext, withIngress } from "./viewer";
-import { forgetDisplayChoices, injectedPolicy, SERVER_DISPLAY_SETTINGS, type ServerDefaults, ServerPolicy, serverChoices, startPreset, withServerSwitch } from "./settings";
+import { injectedPolicy, PresetMemory, resetDisplay, SERVER_DISPLAY_SETTINGS, type ServerDefaults, ServerPolicy, startPreset, withServerSwitch } from "./settings";
 
 interface AudioBlock {
   readonly timestampUs: number;
@@ -92,7 +92,7 @@ async function main(): Promise<void> {
   const flags = resolveFlags(storedServerFlags(storage), displayFlags, urlFlags);
   const context = withIngress(located, flags.enabled("ingress"));
   const onServerFlags = (received: unknown) => {
-    if (adoptServerFlags(storage, flags, urlFlags, received, displayFlags)) location.reload();
+    if (adoptServerFlags(storage, flags, urlFlags, received, storedDisplayFlags(storage))) location.reload();
   };
   const serverPolicy = new ServerPolicy(storage, {
     lock: (locked) => lockSafe(locked),
@@ -225,9 +225,9 @@ async function main(): Promise<void> {
   const display = displayId(storage);
   let store: PresetApi | null = null;
   let displayLoaded = false;
+  let storeOnline = false;
   let syncOffsetMs = 0;
   let pinnedPlayer: string | null = null;
-  let rememberTimer: ReturnType<typeof setTimeout> | null = null;
   const saveDisplay = (changes: Parameters<PresetApi["setDisplay"]>[1]) => {
     if (!store) return Promise.reject(new Error(t.t("status.store_unavailable")));
     return store.setDisplay(display, changes).catch((error: unknown) => {
@@ -235,23 +235,18 @@ async function main(): Promise<void> {
       throw error;
     });
   };
-  const remember = (id: string) => {
-    if (!displayLoaded) return;
-    if (rememberTimer !== null) clearTimeout(rememberTimer);
-    rememberTimer = setTimeout(() => {
-      rememberTimer = null;
-      saveDisplay({ last_preset_id: id }).catch((error: unknown) => console.warn("Could not remember the preset", error));
-    }, 2_000);
-  };
+  const memory = new PresetMemory((id) => {
+    saveDisplay({ last_preset_id: id }).catch((error: unknown) => console.warn("Could not remember the preset", error));
+  });
   const eligible = () => eligibleEntries(library.entries, safe).filter((e) => legacyAudio !== null || !e.preset.milkdrop);
   const ids = () => eligible().map((e) => e.id);
   const allowed = (entry: PresetEntry | undefined): boolean => !!entry && (!safe || safeEligible(entry));
   const sessionParams = new ParamSession();
-  const select = (id: string | null, crossfade = true) => {
+  const select = (id: string | null, crossfade = true, persist = true) => {
     const entry = library.find(id);
     if (!entry || !allowed(entry) || !stage.activate(entry, sessionParams.get(entry.id), crossfade)) return;
     policy.switched();
-    remember(entry.id);
+    if (persist && displayLoaded) memory.remember(entry.id);
     refreshBrowser();
   };
   const leaveRemoved = (rotation: readonly string[]) => {
@@ -275,14 +270,14 @@ async function main(): Promise<void> {
     }
     applySafe(value);
   };
-  const applySafe = (value: boolean) => {
+  const applySafe = (value: boolean, persist = true) => {
     if (value === safe) return;
     safe = value;
     stage.setFlashLimit(safe);
     refreshBrowser();
     if (safe && !allowed(stage.activeEntry ?? undefined)) {
       const next = allowed(fallback) ? fallback.id : (ids()[0] ?? null);
-      if (next) select(next);
+      if (next) select(next, true, persist);
       else board.notice({ id: "no_preset_in_safe_mode" }, performance.now());
     }
   };
@@ -424,6 +419,7 @@ async function main(): Promise<void> {
       const settings = await api.getDisplay(display);
       if (store !== api) return;
       displayLoaded = true;
+      storeOnline = true;
       syncOffsetMs = clampOffset(settings.sync_offset_ms);
       if (!switchingOverridden(context.switching)) policy.settings = switchFromDisplay(settings, policy.settings);
       refreshBrowser();
@@ -518,7 +514,13 @@ async function main(): Promise<void> {
             if (feed !== client) return;
             onState(state, detail);
             syncPlayers();
-            if (state === "connecting" || state === "stopped") synced = false;
+            if (state === "connecting" || state === "stopped") {
+              synced = false;
+              if (storeOnline) {
+                storeOnline = false;
+                refreshBrowser();
+              }
+            }
             else if (store && !synced && (state === "streaming" || state === "waiting")) {
               synced = true;
               void connectStore(store);
@@ -768,29 +770,41 @@ async function main(): Promise<void> {
     location.reload();
     return true;
   };
-  const canReset = () => storage !== null && (!flags.enabled("preset_store") || (store !== null && displayLoaded));
+  const resetState = (): ResetAvailability => {
+    if (!storage) return "storage";
+    if (!flags.enabled("preset_store")) return "ready";
+    if (!store || !displayLoaded || !storeOnline) return "offline";
+    return physualizer?.supportsDisplayReset ? "ready" : "unsupported";
+  };
   const resetToServer = async () => {
-    if (!canReset()) throw new Error(t.t("browser.reset_offline"));
+    const state = resetState();
+    if (state !== "ready") throw new Error(t.t(state === "storage" ? "browser.reset_storage_blocked" : "browser.reset_offline"));
     const api = flags.enabled("preset_store") ? store : null;
-    const settings = api ? await api.resetDisplay(display, SERVER_DISPLAY_SETTINGS) : null;
-    if (!forgetDisplayChoices(storage)) throw new Error(t.t("browser.reset_storage"));
-    storedSafe = null;
-    safeExplicit = context.safe !== null;
-    const next = serverChoices({
-      defaults: serverDefaults,
-      locked: safeLocked,
-      display: settings,
-      url: context,
-      safeAvailable,
-      reducedMotion: reducedMotionQuery?.matches ?? false,
-      random: policy.settings.random,
+    await resetDisplay({
+      memory,
+      server: api ? () => api.resetDisplay(display, SERVER_DISPLAY_SETTINGS) : null,
+      storage,
+      storageError: t.t("browser.reset_storage"),
+      sources: (settings) => ({
+        defaults: serverDefaults,
+        locked: safeLocked,
+        display: settings,
+        url: context,
+        safeAvailable,
+        reducedMotion: reducedMotionQuery?.matches ?? false,
+        random: policy.settings.random,
+      }),
+      apply: (next) => {
+        storedSafe = null;
+        safeExplicit = context.safe !== null;
+        applySafe(next.safe, false);
+        if (next.switching) {
+          policy.settings = next.switching;
+          policy.switched();
+        }
+        if (next.preset && next.preset !== stage.activeEntry?.id && allowed(library.find(next.preset))) select(next.preset, true, false);
+      },
     });
-    applySafe(next.safe);
-    if (next.switching) {
-      policy.settings = next.switching;
-      policy.switched();
-    }
-    if (next.preset && next.preset !== stage.activeEntry?.id && allowed(library.find(next.preset))) select(next.preset);
     refreshBrowser();
     flushControls();
     if (resolveFlags(storedServerFlags(storage), urlFlags).enabled("low_power") !== lowPower) location.reload();
@@ -846,7 +860,7 @@ async function main(): Promise<void> {
         lowPower,
         lowPowerLock: urlFlags.low_power !== undefined ? "url" : storage ? null : "storage",
         onLowPower: setLowPower,
-        ...(flags.enabled("settings_reset") ? { reset: { available: canReset, run: resetToServer } } : {}),
+        ...(flags.enabled("settings_reset") ? { reset: { state: resetState, run: resetToServer } } : {}),
       }),
     });
     showPanel(browser.element, "browser", { browser });

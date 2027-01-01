@@ -38,6 +38,8 @@ from music_assistant.controllers.webserver.helpers.auth_middleware import (
 from .config import display_defaults
 from .protocol import (
     AUTH_FAILED_CODE,
+    CLIENT_MESSAGES,
+    DISPLAY_RESET_EXTENSION,
     EXTENSIONS,
     PLAYER_REQUEST_TYPES,
     PLAYERS_EXTENSION,
@@ -366,7 +368,8 @@ class Relay:
 
     def extensions(self) -> tuple[str, ...]:
         """Return the optional features offered to viewers."""
-        return (*EXTENSIONS, PLAYERS_EXTENSION) if self.players_enabled() else EXTENSIONS
+        players = (PLAYERS_EXTENSION,) if self.players_enabled() else ()
+        return (*EXTENSIONS, DISPLAY_RESET_EXTENSION, *players)
 
     def may_view(self, user: User, player: Any) -> bool:
         """
@@ -526,6 +529,10 @@ class Session:
             self._report(data.get("report"))
         elif kind in REQUEST_TYPES or kind in PLAYER_REQUEST_TYPES:
             self._start_request(kind, data)
+        elif kind not in CLIENT_MESSAGES and (rid := request_id(data.get("id"))) is not None:
+            self.queue.push(
+                result_error(rid, "unsupported", "This server does not know that request")
+            )
 
     def _start_request(self, kind: str, data: dict[str, Any]) -> None:
         """Answer a preset request in the background, a bounded number at a time."""

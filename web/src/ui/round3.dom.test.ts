@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createTranslator } from "../i18n";
 import { DEFAULT_SWITCH, type SwitchSettings, switchingOverridden } from "../preset/policy";
 import type { PresetEntry } from "../preset/runtime";
-import { AutoSwitchControls } from "./autoswitch";
+import { AutoSwitchControls, type ResetAvailability } from "./autoswitch";
 import { filterByKind, PresetBrowser } from "./browser";
 import { attachSwipe, attachWake } from "./input";
 import { StatusBoard, StatusView } from "./status";
@@ -188,7 +188,7 @@ describe("auto-switch controls", () => {
 });
 
 describe("reset to server defaults", () => {
-  const make = (run: () => Promise<void>, available = () => true) => {
+  const make = (run: () => Promise<void>, state: () => ResetAvailability = () => "ready") => {
     let settings: SwitchSettings = { ...DEFAULT_SWITCH, mode: "timer" };
     const runs: SwitchSettings[] = [];
     const controls = new AutoSwitchControls({
@@ -199,7 +199,7 @@ describe("reset to server defaults", () => {
       lowPowerLock: null,
       onLowPower: () => true,
       reset: {
-        available,
+        state,
         run: async () => {
           runs.push(settings);
           await run();
@@ -242,24 +242,75 @@ describe("reset to server defaults", () => {
     expect(text()).toBe(t.t("browser.reset_done"));
   });
 
-  it("says why a reset failed", async () => {
-    const { buttons, text } = make(() => Promise.reject(new Error("offline")));
+  it("says why a reset failed without doubling the full stop", async () => {
+    const { buttons, text } = make(() => Promise.reject(new Error(t.t("browser.reset_offline"))));
     buttons()[0]!.click();
     buttons()[1]!.click();
     await flush();
-    expect(text()).toBe(t.t("browser.reset_failed", "offline"));
+    expect(text()).toBe(t.t("browser.reset_failed", t.t("browser.reset_offline").replace(/\.$/, "")));
+    expect(text()).not.toContain("..");
     expect(buttons()[0]!.parentElement?.querySelector(".switch-hint")?.classList.contains("switch-error")).toBe(true);
   });
 
   it("waits for the server before offering a reset", () => {
-    let ready = false;
-    const { controls, buttons, text } = make(() => Promise.resolve(), () => ready);
+    let state: ResetAvailability = "offline";
+    const { controls, buttons, text } = make(() => Promise.resolve(), () => state);
     expect(buttons()[0]!.disabled).toBe(true);
     expect(text()).toBe(t.t("browser.reset_offline"));
-    ready = true;
+    state = "ready";
     controls.refresh();
     expect(buttons()[0]!.disabled).toBe(false);
     expect(text()).toBe(t.t("browser.reset_hint"));
+  });
+
+  it("explains blocked browser storage instead of asking to connect", () => {
+    const { buttons, text } = make(() => Promise.resolve(), () => "storage");
+    expect(buttons()[0]!.disabled).toBe(true);
+    expect(text()).toBe(t.t("browser.reset_storage_blocked"));
+  });
+
+  it("hides the action when the server cannot reset displays", () => {
+    let state: ResetAvailability = "unsupported";
+    const { controls } = make(() => Promise.resolve(), () => state);
+    const row = controls.element.querySelector(".switch-reset") as HTMLElement;
+    expect(row.hidden).toBe(true);
+    state = "ready";
+    controls.refresh();
+    expect(row.hidden).toBe(false);
+  });
+
+  it("closes the question when the display disconnects", () => {
+    let state: ResetAvailability = "ready";
+    const { controls, runs, buttons, text } = make(() => Promise.resolve(), () => state);
+    buttons()[0]!.click();
+    expect(text()).toBe(t.t("browser.reset_confirm"));
+    state = "offline";
+    controls.refresh();
+    expect(buttons().map((b) => b.textContent)).toEqual([t.t("browser.reset")]);
+    expect(buttons()[0]!.disabled).toBe(true);
+    state = "ready";
+    controls.refresh();
+    buttons()[0]!.click();
+    expect(runs).toEqual([]);
+  });
+
+  it("clears the done note once a switching control changes", async () => {
+    const { controls, buttons, text } = make(() => Promise.resolve());
+    buttons()[0]!.click();
+    buttons()[1]!.click();
+    await flush();
+    expect(text()).toBe(t.t("browser.reset_done"));
+    const select = controls.element.querySelector("select") as HTMLSelectElement;
+    select.value = "track";
+    select.dispatchEvent(new Event("change"));
+    expect(text()).toBe(t.t("browser.reset_hint"));
+  });
+
+  it("mentions the start preset and the reload in its copy", () => {
+    expect(t.t("browser.reset_hint")).toContain("start preset");
+    expect(t.t("browser.reset_confirm")).toContain("start preset");
+    expect(t.t("browser.reset_confirm")).toContain("reloads");
+    expect(t.t("browser.reset_confirm")).toContain("Favourites, presets and the chosen player stay.");
   });
 
   it("is not offered without a reset handler", () => {

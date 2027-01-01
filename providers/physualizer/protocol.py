@@ -37,6 +37,7 @@ PROTOCOL_MISMATCH_CODE = 4002
 
 EXTENSIONS = ("presets", "artwork")
 PLAYERS_EXTENSION = "players"
+DISPLAY_RESET_EXTENSION = "display_reset"
 REQUEST_TYPES = frozenset(
     {
         "presets/list",
@@ -50,6 +51,7 @@ REQUEST_TYPES = frozenset(
     }
 )
 PLAYER_REQUEST_TYPES = frozenset({"players/list", "player/select"})
+CLIENT_MESSAGES = frozenset({"auth", "client/time", "client/hello", "client/report"})
 MAX_REQUEST_ID = 64
 
 
