@@ -129,7 +129,7 @@ jobs:
           echo "Draft: $(gh release view "$TAG" --json url -q .url). Write what's new, then publish." >> "$GITHUB_STEP_SUMMARY"
 
   branch:
-    name: Point the release branch at the published release
+    name: Point the release branch at the latest release
     if: github.event_name == 'release' && github.server_url == 'https://github.com'
     runs-on: ubuntu-latest
     concurrency:
@@ -138,17 +138,16 @@ jobs:
     permissions:
       contents: write
     env:
-      TAG: ${{ github.event.release.tag_name }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: refs/tags/${{ github.event.release.tag_name }}
           persist-credentials: true
 
-      - name: Move the release branch
+      - name: Move the release branch to the latest release
         run: |
+          TAG=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" -q .tag_name)
+          git fetch --depth 1 origin "+refs/tags/$TAG:refs/tags/$TAG"
+          git checkout -q --detach "refs/tags/$TAG^{commit}"
           git ls-tree -d --name-only HEAD providers/physualizer/ | grep -qx providers/physualizer/www || { echo "$TAG is not a release commit"; exit 1; }
-          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" -q .tag_name)
-          [ "$latest" = "$TAG" ] || { echo "$TAG is not the latest release ($latest); leaving the release branch alone"; exit 0; }
           git push -f origin "HEAD:refs/heads/release"
