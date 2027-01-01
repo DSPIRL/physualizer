@@ -127,6 +127,7 @@ Derived from the waveform per display in a Web Worker after clock-synchronised s
 
 - Auto-gain normalises levels against a rolling slow envelope, with a gain floor so silence is not amplified into noise.
 - When MA downbeats are unavailable, a client-side onset estimator provides beat events with `beat.source = "estimated"`.
+- While a running stream waits for data (`waiting_data`), the display says so but keeps the stream and its scheduled beats; only the features rest, and the stream carries on with the next frame or `playing`. A stream that ends or is replaced is cleared.
 - Silence, pause, stream end, and "no visualizer audio" (sources without visualizer data) are distinct engine states exposed to presets (`stream.state`).
 
 ### 4.1 Synchronisation

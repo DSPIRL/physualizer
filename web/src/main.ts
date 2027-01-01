@@ -16,7 +16,7 @@ import { GpuTimer } from "./engine/gputimer";
 import { AdaptiveResolution } from "./engine/resolution";
 import { FeedClient, type FeedState } from "./feed/client";
 import type { ServerClock } from "./feed/clock";
-import { idleStreamState, PhysualizerFeed, type PhysualizerFeedState } from "./feed/physualizer";
+import { clearsStream, idleStreamState, PhysualizerFeed, type PhysualizerFeedState } from "./feed/physualizer";
 import { waveformChannels } from "./feed/protocol";
 import { capabilityReport } from "./feed/report";
 import { Freshness, FrameScheduler } from "./feed/scheduler";
@@ -389,7 +389,7 @@ async function main(): Promise<void> {
   let feed: { readonly clock: ServerClock; readonly stats?: { gaps: number; stale: number }; stop(): void } | null = null;
   let token: string | null = null;
   let requested = choosePlayer(context.player, playerHint(storage));
-  const onState = (state: FeedState | PhysualizerFeedState, detail?: string) => {
+  const onState = (state: FeedState | PhysualizerFeedState, detail?: string, stalled = false) => {
     feedState = state;
     if (state === "streaming") streamedBefore = true;
     if (frameFeedFailed && (state === "waiting" || state === "streaming")) {
@@ -398,7 +398,7 @@ async function main(): Promise<void> {
     }
     board.set("feed", feedStatus(state, detail, streamedBefore));
     if (feedAccepted(state)) revealOnboarding();
-    if (state === "waiting") resetStream();
+    if (clearsStream(state, stalled)) resetStream();
     if (state === "auth_failed") {
       forgetToken(storage);
       token = null;
@@ -522,7 +522,7 @@ async function main(): Promise<void> {
           onStreamReset: resetStream,
           onState: (state, detail) => {
             if (feed !== client) return;
-            onState(state, detail);
+            onState(state, detail, client.stalled);
             syncPlayers();
             if (state === "connecting" || state === "stopped") {
               synced = false;

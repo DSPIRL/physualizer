@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fixtures from "../../../tests/fixtures/protocol_v2.json";
 import { AUTH_FAILED_CODE, type SocketLike } from "./client";
-import { idleStreamState, PhysualizerFeed, type PhysualizerFeedState, RequestFailure } from "./physualizer";
+import { clearsStream, idleStreamState, PhysualizerFeed, type PhysualizerFeedState, RequestFailure } from "./physualizer";
 import { PROTOCOL_MISMATCH_CODE } from "./protocol";
 import { physualizerFeedUrl } from "./url";
 
@@ -170,6 +170,58 @@ describe("PhysualizerFeed", () => {
     expect(resets).toEqual([7, 8, null]);
     expect(states.at(-1)).toEqual(["waiting", "Playback stopped"]);
     expect(feed.stats.stale).toBe(3);
+  });
+
+  it("waits through a stall in a running stream and resumes it with its beats", () => {
+    const { feed, sockets, waveforms, beats, resets, states } = setup();
+    feed.start();
+    sockets[0]!.open();
+    sockets[0]!.text(server["hello"]);
+    sockets[0]!.text(server["stream start"]);
+    sockets[0]!.binary(binary["mono u8 waveform"]!);
+    sockets[0]!.binary(binary["downbeat"]!);
+    expect(states.at(-1)?.[0]).toBe("streaming");
+
+    sockets[0]!.text(server["waiting for data"]);
+    expect(states.at(-1)).toEqual(["waiting", "Waiting for visualizer audio"]);
+    expect(feed.stalled).toBe(true);
+    expect(clearsStream("waiting", feed.stalled)).toBe(false);
+    expect(feed.generation).toBe(7);
+    sockets[0]!.binary(binary["downbeat"]!);
+    sockets[0]!.text({ type: "status", state: "playing" });
+    expect(states.at(-1)?.[0]).toBe("streaming");
+    expect(feed.stalled).toBe(false);
+
+    sockets[0]!.text(server["waiting for data"]);
+    sockets[0]!.binary(binary["mono u8 waveform"]!);
+    expect(states.at(-1)?.[0]).toBe("streaming");
+    expect(feed.stalled).toBe(false);
+    expect(resets).toEqual([7]);
+    expect(beats).toEqual([true, true]);
+    expect(waveforms).toHaveLength(2);
+  });
+
+  it("clears the stream when it really ends or is replaced, stalled or not", () => {
+    const { feed, sockets, resets, states } = setup();
+    feed.start();
+    sockets[0]!.open();
+    sockets[0]!.text(server["hello"]);
+    expect(clearsStream(states.at(-1)![0], feed.stalled)).toBe(true);
+    sockets[0]!.text(server["waiting for data"]);
+    expect(feed.stalled).toBe(false);
+    expect(clearsStream(states.at(-1)![0], feed.stalled)).toBe(true);
+    sockets[0]!.text(server["stream start"]);
+    sockets[0]!.text(server["waiting for data"]);
+    sockets[0]!.text(server["stream clear"]);
+    expect(feed.stalled).toBe(false);
+    expect(resets).toEqual([7, 8]);
+    expect(states.at(-1)?.[0]).toBe("streaming");
+    sockets[0]!.text(server["waiting for data"]);
+    sockets[0]!.text(server["stream end"]);
+    expect(feed.stalled).toBe(false);
+    expect(resets).toEqual([7, 8, null]);
+    expect(states.at(-1)).toEqual(["waiting", "Playback stopped"]);
+    expect(clearsStream(states.at(-1)![0], feed.stalled)).toBe(true);
   });
 
   it("passes artwork on whatever the stream generation", () => {

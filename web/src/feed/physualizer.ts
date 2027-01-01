@@ -101,6 +101,10 @@ export function idleStreamState(status: string | null): "paused" | "ended" | "no
   return "waiting";
 }
 
+export function clearsStream(state: string, stalled: boolean): boolean {
+  return state === "waiting" && !stalled;
+}
+
 export const STATUS_DETAIL: Readonly<Record<string, string>> = {
   idle: "Nothing is playing",
   paused: "Paused",
@@ -128,6 +132,7 @@ export class PhysualizerFeed {
   readonly clock: ServerClock;
   readonly stats: FeedStats = { received: 0, stale: 0, gaps: 0, malformed: 0 };
   generation: number | null = null;
+  stalled = false;
   private socket: SocketLike | null = null;
   private attempt = 0;
   private running = false;
@@ -335,7 +340,13 @@ export class PhysualizerFeed {
         break;
       case "status":
         handlers.onStatus?.(message.state);
-        if (message.state !== "playing" && this.generation === null) {
+        if (message.state === "waiting_data" && this.generation !== null) {
+          this.stalled = true;
+          this.setState("waiting", STATUS_DETAIL[message.state]);
+        } else if (message.state === "playing" && this.stalled) {
+          this.stalled = false;
+          this.setState("streaming");
+        } else if (message.state !== "playing" && this.generation === null) {
           this.setState("waiting", STATUS_DETAIL[message.state] ?? message.state);
         }
         break;
@@ -405,12 +416,14 @@ export class PhysualizerFeed {
     if (this.nextEndUs !== null && frame.endUs - this.nextEndUs > window / 2) this.stats.gaps++;
     this.nextEndUs = frame.endUs + window;
     this.stats.received++;
+    this.stalled = false;
     this.setState("streaming");
     this.options.handlers.onWaveform?.(frame);
   }
 
   private beginGeneration(generation: number): void {
     this.generation = generation;
+    this.stalled = false;
     this.nextEndUs = null;
     this.options.handlers.onStreamReset?.(generation);
     this.setState("streaming");
@@ -419,6 +432,7 @@ export class PhysualizerFeed {
   private endGeneration(): void {
     if (this.generation === null) return;
     this.generation = null;
+    this.stalled = false;
     this.nextEndUs = null;
     this.options.handlers.onStreamReset?.(null);
   }
