@@ -424,3 +424,64 @@ describe("ServerSpectrumTimeline", () => {
     expect(aligned?.result.features.levels.rms.value).toBeGreaterThan(0);
   });
 });
+
+describe("the Analyzer's server spectrum across resets and playback speeds", () => {
+  const spectrum = (timestampUs: number, value: number, generation = 1): FeatureFrame => ({
+    kind: "spectrum",
+    generation,
+    timestampUs,
+    values: new Uint16Array(64).fill(value),
+  });
+  const silence = () => new Float32Array(ANALYSIS_BLOCK);
+  const configured = () => {
+    const analyzer = new Analyzer();
+    analyzer.handle({ type: "configure", sampleRate: ANALYSIS_RATE });
+    return analyzer;
+  };
+
+  it("drops the spectrum of a stream that a reset ends", () => {
+    const analyzer = configured();
+    for (let t = 1_000_000; t < 1_300_000; t += 33_334) analyzer.handle({ type: "feature", frame: spectrum(t, 60_000) });
+    analyzer.handle({ type: "reset" });
+    const result = analyzer.handle({ type: "block", generation: 2, timestampUs: 1_100_000, samples: silence() })!.result;
+    expect(result.features.levels.rms.value).toBe(0);
+    expect(result.features.levels.mid.value).toBe(0);
+    expect(Math.max(...result.spectrum)).toBe(0);
+    expect(result.serverShare).toBe(0);
+  });
+
+  it("keeps the spectrum that arrives before the first block of a stream", () => {
+    const analyzer = new Analyzer();
+    for (let t = 1_000_000; t < 1_300_000; t += 33_334) analyzer.handle({ type: "feature", frame: spectrum(t, 60_000) });
+    analyzer.handle({ type: "configure", sampleRate: ANALYSIS_RATE });
+    const result = analyzer.handle({ type: "block", timestampUs: 1_100_000, samples: silence() })!.result;
+    expect(result.serverShare).toBeGreaterThan(0);
+    expect(result.features.levels.rms.value).toBeGreaterThan(0);
+  });
+
+  it.each([0.25, 0.5, 1, 2, 4])("takes the frame at the middle of each block at %s× speed", (speed) => {
+    const analyzer = configured();
+    const spanUs = BLOCK_US / speed;
+    const stepUs = 33_334 / speed;
+    const centerUs = 10_000_000;
+    for (let t = centerUs - 20 * stepUs; t <= centerUs + 20 * stepUs; t += stepUs) {
+      analyzer.handle({ type: "feature", frame: spectrum(Math.round(t), Math.abs(t - centerUs) < 1 ? 60_000 : 0) });
+    }
+    const first = analyzer.handle({ type: "block", timestampUs: Math.round(centerUs - spanUs / 2), samples: silence() })!.result;
+    const middle = analyzer.handle({ type: "block", timestampUs: Math.round(centerUs + spanUs / 2), samples: silence() })!.result;
+    expect(first.features.levels.rms.value).toBe(0);
+    expect(middle.features.levels.rms.value).toBeGreaterThan(0);
+  });
+
+  it.each([0.25, 0.5, 1, 2, 4])("finds a frame for every block at %s× speed", (speed) => {
+    const analyzer = configured();
+    const spanUs = BLOCK_US / speed;
+    const stepUs = 33_334 / speed;
+    for (let t = 0; t < 30 * spanUs; t += stepUs) analyzer.handle({ type: "feature", frame: spectrum(Math.round(t), 50_000) });
+    const shares: number[] = [];
+    for (let block = 1; block <= 8; block++) {
+      shares.push(analyzer.handle({ type: "block", timestampUs: Math.round(block * spanUs), samples: silence() })!.result.serverShare);
+    }
+    shares.forEach((share, i) => expect(share).toBeCloseTo(Math.min(1, ((i + 1) * BLOCK_US) / 250_000), 5));
+  });
+});

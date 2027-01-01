@@ -29,4 +29,5 @@ export interface AnalysisResult {
   readonly beats: readonly EstimatedBeatEvent[];
   readonly tempoBpm: number | null;
   readonly beatConfidence: number;
+  readonly serverShare: number;
 }

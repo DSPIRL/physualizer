@@ -3,9 +3,9 @@ export const ANALYSIS_BLOCK = 1024;
 const FILTER_TAPS = 63;
 const CUTOFF = 0.9;
 const SPACING_TOLERANCE = 0.25;
-const MIN_SPEED = 0.25;
-const MAX_SPEED = 4;
-const SPEED_MARGIN = 0.02;
+export const MIN_SPEED = 0.25;
+export const MAX_SPEED = 4;
+export const SPEED_MARGIN = 0.02;
 
 export interface AnalysisBlock {
   readonly timestampUs: number;

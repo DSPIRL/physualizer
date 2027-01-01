@@ -103,7 +103,7 @@ export class ServerSpectrumTimeline {
     }
   }
 
-  at(centerUs: number): Uint16Array | null {
+  at(centerUs: number, maxSkewUs = MAX_SKEW_US): Uint16Array | null {
     let stale = 0;
     while (stale < this.times.length && (this.times[stale] ?? 0) < centerUs - HISTORY_US) stale++;
     if (stale > 0) {
@@ -111,7 +111,7 @@ export class ServerSpectrumTimeline {
       this.values.splice(0, stale);
     }
     let best = -1;
-    let bestSkew = MAX_SKEW_US;
+    let bestSkew = maxSkewUs;
     for (let i = 0; i < this.times.length; i++) {
       const skew = Math.abs((this.times[i] ?? 0) - centerUs);
       if (skew <= bestSkew) {
