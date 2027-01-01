@@ -63,3 +63,23 @@ export function startPreset(url: string | null, defaults: ServerDefaults | null,
   if (defaults?.preset && allowed(defaults.preset)) return defaults.preset;
   return fallback;
 }
+
+export const FIRST_DEFAULTS_WAIT_MS = 2_000;
+
+export function holdForDefaults(onHello: (received: unknown) => void, onTimeout: () => void, waitMs = FIRST_DEFAULTS_WAIT_MS): { receive(received: unknown): boolean } {
+  let waiting = true;
+  const timer = setTimeout(() => {
+    if (!waiting) return;
+    waiting = false;
+    onTimeout();
+  }, waitMs);
+  return {
+    receive(received) {
+      if (!waiting) return false;
+      waiting = false;
+      clearTimeout(timer);
+      onHello(received);
+      return true;
+    },
+  };
+}

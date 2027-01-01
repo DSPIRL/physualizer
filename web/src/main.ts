@@ -51,7 +51,7 @@ import { icon } from "./ui/icons";
 import { feedAccepted, markOnboardingSeen, OnboardingCard, onboardingSeen, PresetFlash } from "./ui/onboarding";
 import { askForToken, forgetToken, rememberedToken } from "./ui/token";
 import { viewerContext, withIngress } from "./viewer";
-import { adoptServerDefaults, startPreset, storedServerDefaults, withServerSwitch } from "./settings";
+import { adoptServerDefaults, holdForDefaults, parseServerDefaults, startPreset, storedServerDefaults, withServerSwitch } from "./settings";
 
 interface AudioBlock {
   readonly timestampUs: number;
@@ -94,8 +94,9 @@ async function main(): Promise<void> {
   const onServerFlags = (received: unknown) => {
     if (adoptServerFlags(storage, flags, urlFlags, received, displayFlags)) location.reload();
   };
-  const serverDefaults = flags.enabled("server_defaults") ? storedServerDefaults(storage) : null;
+  let serverDefaults = flags.enabled("server_defaults") ? storedServerDefaults(storage) : null;
   const onServerDefaults = (received: unknown) => {
+    if (firstDefaults?.receive(received)) return;
     if (flags.enabled("server_defaults") && adoptServerDefaults(storage, serverDefaults, received)) location.reload();
   };
   const t = createTranslator({ url: context.lang, storage, languages: navigator.languages ?? [navigator.language] });
@@ -210,7 +211,7 @@ async function main(): Promise<void> {
   const artwork = new ArtworkLoader((image) => stage.setArtwork(image));
 
   const safeAvailable = flags.enabled("safe_mode");
-  const safeLocked = serverDefaults?.safeMode === "always";
+  let safeLocked = serverDefaults?.safeMode === "always";
   const storedSafe = storedSafeMode(storage);
   let safeExplicit = context.safe !== null || storedSafe !== null;
   let safe = initialSafeMode({ available: safeAvailable, url: context.safe, stored: storedSafe, reducedMotion: environment.reducedMotion, server: serverDefaults?.safeMode ?? "device" });
@@ -268,6 +269,9 @@ async function main(): Promise<void> {
       safeExplicit = true;
       storeSafeMode(storage, value);
     }
+    applySafe(value);
+  };
+  const applySafe = (value: boolean) => {
     if (value === safe) return;
     safe = value;
     stage.setFlashLimit(safe);
@@ -281,6 +285,23 @@ async function main(): Promise<void> {
   reducedMotionQuery?.addEventListener?.("change", (event) => {
     if (!safeExplicit && serverDefaults?.safeMode !== "off") setSafe(event.matches, false);
   });
+  const revealStage = () => {
+    canvas.style.visibility = "";
+  };
+  const applyFirstDefaults = (received: unknown) => {
+    adoptServerDefaults(storage, serverDefaults, received);
+    const next = parseServerDefaults(received);
+    serverDefaults = next;
+    if (next) {
+      applySafe(initialSafeMode({ available: safeAvailable, url: context.safe, stored: storedSafe, reducedMotion: environment.reducedMotion, server: next.safeMode }));
+      safeLocked = next.safeMode === "always";
+      if (!switchingOverridden(context.switching)) policy.settings = sanitizeSwitch(withServerSwitch(context.switching, next));
+      if (!context.preset && next.preset && allowed(library.find(next.preset))) select(next.preset, false);
+    }
+    revealStage();
+  };
+  const firstDefaults = !serverDefaults && flags.enabled("server_defaults") && source === "physualizer" ? holdForDefaults(applyFirstDefaults, revealStage) : null;
+  if (firstDefaults) canvas.style.visibility = "hidden";
 
   if (context.framed && !frameFeed) board.set("app", { id: "framed" });
   else if (!source) board.set("app", { id: "no_feed" });

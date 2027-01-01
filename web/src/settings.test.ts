@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import fixtures from "../../tests/fixtures/protocol_v1.json";
 import { sanitizeSwitch } from "./preset/policy";
-import { adoptServerDefaults, parseServerDefaults, SERVER_DEFAULTS_KEY, startPreset, storedServerDefaults, withServerSwitch } from "./settings";
+import { adoptServerDefaults, FIRST_DEFAULTS_WAIT_MS, holdForDefaults, parseServerDefaults, SERVER_DEFAULTS_KEY, startPreset, storedServerDefaults, withServerSwitch } from "./settings";
 import { initialSafeMode } from "./ui/safety";
 
 const server = Object.fromEntries(fixtures.server.map((entry) => [entry.name, entry.message]));
@@ -71,5 +71,40 @@ describe("server defaults", () => {
     expect(initialSafeMode({ ...base, available: false, server: "always" })).toBe(true);
     expect(initialSafeMode({ ...base, available: false, server: "device" })).toBe(false);
     expect(initialSafeMode({ ...base, url: false, server: "device" })).toBe(false);
+  });
+});
+
+describe("first visit hold", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("releases once, with the first hello's defaults", () => {
+    vi.useFakeTimers();
+    const hellos: unknown[] = [];
+    let timeouts = 0;
+    const hold = holdForDefaults((received) => hellos.push(received), () => timeouts++);
+    vi.advanceTimersByTime(FIRST_DEFAULTS_WAIT_MS - 1);
+    expect(hold.receive(sent)).toBe(true);
+    expect(hold.receive(null)).toBe(false);
+    vi.advanceTimersByTime(FIRST_DEFAULTS_WAIT_MS);
+    expect(hellos).toEqual([sent]);
+    expect(timeouts).toBe(0);
+  });
+
+  it("gives up after the wait and leaves later hellos to the usual path", () => {
+    vi.useFakeTimers();
+    const hellos: unknown[] = [];
+    let timeouts = 0;
+    const hold = holdForDefaults((received) => hellos.push(received), () => timeouts++);
+    vi.advanceTimersByTime(FIRST_DEFAULTS_WAIT_MS);
+    expect(timeouts).toBe(1);
+    expect(hold.receive(sent)).toBe(false);
+    expect(hellos).toEqual([]);
+  });
+
+  it("starts in Safe Mode when the first hello requires it, whatever the display chose", () => {
+    const required = parseServerDefaults(sent)!;
+    expect(initialSafeMode({ available: true, url: false, stored: false, reducedMotion: false, server: required.safeMode })).toBe(true);
   });
 });
