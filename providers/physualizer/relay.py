@@ -406,10 +406,17 @@ class Relay:
                 return True
         return False
 
-    def is_playing(self, player_id: str) -> bool:
+    def queue_playing(self, player_id: str) -> bool:
         """Return whether a player's active queue is playing."""
         queue = self.mass.player_queues.get_active_queue(player_id)
         return queue is not None and queue.state == PlaybackState.PLAYING
+
+    def is_playing(self, player_id: str) -> bool:
+        """Return whether a player plays, from its queue or from a source of its own."""
+        if self.queue_playing(player_id):
+            return True
+        player = self.mass.players.get_player(player_id)
+        return getattr(player, "playback_state", None) == PlaybackState.PLAYING
 
     def viewable_players(self, user: User) -> list[dict[str, Any]]:
         """
@@ -445,7 +452,8 @@ class Relay:
         """
         Return the id of the player to show, among those the user may view.
 
-        :param query: The player the viewer asked for; without one, whichever player is playing.
+        :param query: The player the viewer asked for; without one, whichever player is playing,
+            one that plays a queue before one that plays a source of its own.
         :param user: The connected user.
         """
         if query:
@@ -453,9 +461,10 @@ class Relay:
             if player is None or not self.usable(user, player):
                 return None
             return str(player.player_id)
-        for player in self.mass.players:
-            if self.is_playing(str(player.player_id)) and self.usable(user, player):
-                return str(player.player_id)
+        for playing in (self.queue_playing, self.is_playing):
+            for player in self.mass.players:
+                if playing(str(player.player_id)) and self.usable(user, player):
+                    return str(player.player_id)
         return None
 
     def player_name(self, player_id: str) -> str:
@@ -701,7 +710,9 @@ class Session:
             if self.tap is not None and not self._viewable(self.tap.player_id, user):
                 await self._detach()
                 self.queue.push(message("status", state="no_player"))
-            if user is None or (self.tap is not None and self.tap.state == "playing"):
+            if user is None or (
+                self.tap is not None and self.relay.queue_playing(self.tap.player_id)
+            ):
                 continue
             player_id = self.relay.resolve_player(None, user)
             if player_id is not None and (self.tap is None or player_id != self.tap.player_id):

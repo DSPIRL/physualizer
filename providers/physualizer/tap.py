@@ -50,8 +50,9 @@ PALETTE_FIELDS = tuple(field.name for field in dataclasses.fields(MediaItemPalet
 LEAD_SECONDS = 5.0
 IDLE_POLL_SECONDS = 0.5
 WAITING_GRACE_SECONDS = 3.5
+GRACE_US = int(WAITING_GRACE_SECONDS * 1_000_000)
 RING_PAST_SECONDS = 1.0
-VIEWER_QUEUE_ITEMS = 1024
+VIEWER_QUEUE_ITEMS = 4096
 ARTWORK_SIZE = 512
 BASE_TYPES = ("waveform", "beat", "color")
 UNSUPPORTED_STATE = "unsupported"
@@ -206,6 +207,7 @@ class Tap:
         self.streaming = False
         self.state = "starting"
         self.waiting_since_us: int | None = None
+        self.fresh_until_us = 0
         self.beats: deque[tuple[int, bytes]] = deque()
         self.pending_beats: list[tuple[int, bytes]] = []
         self.ring: deque[bytes] = deque()
@@ -466,6 +468,7 @@ class TapManager:
         tap.generation = next(self._generations)
         tap.sample_rate = int(sample_rate)
         tap.streaming = True
+        tap.fresh_until_us = server_now_us() + GRACE_US
         if previous is None:
             tap.fan_out(tap.stream_start_message())
         else:
@@ -488,6 +491,9 @@ class TapManager:
             return
         if kind == "waveform":
             frame = pack_waveform(tap.generation, timestamp_us, tap.sample_rate, data)
+            tap.fresh_until_us = max(tap.fresh_until_us, timestamp_us + GRACE_US)
+            if tap.state == WAITING_STATE:
+                self._set_state(tap, "playing")
         elif kind in FEATURE_KINDS:
             values = feature_values(kind, data)
             if values is None:
@@ -550,7 +556,8 @@ class TapManager:
             return
         if tap.streaming:
             tap.waiting_since_us = None
-            self._set_state(tap, "playing")
+            fresh = server_now_us() <= tap.fresh_until_us
+            self._set_state(tap, "playing" if fresh else WAITING_STATE)
             return
         queue = self.mass.player_queues.get_active_queue(tap.player_id)
         player = self.mass.players.get_player(tap.player_id)
@@ -564,9 +571,9 @@ class TapManager:
         now_us = server_now_us()
         if tap.waiting_since_us is None:
             tap.waiting_since_us = now_us
-        if now_us - tap.waiting_since_us < WAITING_GRACE_SECONDS * 1_000_000:
+        if now_us - tap.waiting_since_us < GRACE_US:
             self._set_state(tap, "starting")
-        elif queue is None:
+        elif queue_state != PlaybackState.PLAYING:
             self._set_state(tap, NO_VISUALIZER_STATE)
         else:
             self._set_state(tap, WAITING_STATE)

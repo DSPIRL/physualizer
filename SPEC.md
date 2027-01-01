@@ -66,7 +66,8 @@ flowchart LR
 - Subscribes to Music Assistant's visualizer data (`mass.streams.visualizer`, Music Assistant 2.12 and later) for each watched player: one shared subscription per player, whatever number of displays watch it, ended when the last one leaves or the provider unloads. It never reads the playback buffer itself; a server without the visualizer data gets the status `unsupported`.
 - The optional types (spectrum, loudness, peak) are subscribed to only while a display asks for them, and only on a server that computes them.
 - Beats of a whole track, which the visualizer data hands out at once, are held back and released 5 s ahead of being heard.
-- While a player plays and no visualizer data has come for 3.5 s, the status is `waiting_data`; a player that plays a source other than a Music Assistant queue (a live source such as AirPlay or Spotify Connect receivers or an input) gets `no_visualizer`. Dolby Atmos passthrough is not told apart and stays `waiting_data`.
+- While a player plays and no visualizer data has come for 3.5 s, or the newest waveform ended more than 3.5 s ago, the status is `waiting_data` until data comes again; a player that plays while its Music Assistant queue does not (a live source such as AirPlay or Spotify Connect receivers or an input) gets `no_visualizer`. Dolby Atmos passthrough is not told apart and stays `waiting_data`.
+- Following the playing player prefers one whose Music Assistant queue plays, then one that plays a live source, and moves to a queue when one starts. Each display's queue holds at most 4096 frames.
 - A user may view the players Music Assistant gives them access to, and the private player of their own browser or app.
 - Serves a WebSocket relay route and the static web app on the MA webserver.
 - Provides track metadata (title, artist, album), the artwork palette and the artwork itself for the viewed player.

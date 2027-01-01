@@ -402,14 +402,14 @@ async def test_radio_rejoin_starts_a_new_timeline(mass: FakeMass) -> None:
 
 async def test_whole_track_beats_are_held_back() -> None:
     """A whole track of beats at once goes out within the lead, and never crowds out audio."""
-    mass = FakeMass(beats=[i * 0.5 for i in range(1_200)])
+    mass = FakeMass(beats=[i * 0.5 for i in range(5_000)])
     try:
         manager = _manager(mass)
         mass.play(ToneBuffer())
         tap = await manager.acquire(PLAYER)
         queue = ViewerQueue()
         manager.attach(tap, queue)
-        await _until(lambda: len(tap.pending_beats) > 1_000)
+        await _until(lambda: len(tap.pending_beats) > 4_500)
         assert len(tap.pending_beats) + len(tap.beats) > tap_module.VIEWER_QUEUE_ITEMS
         lead_us = time.monotonic_ns() // 1000 + tap_module.LEAD_SECONDS * 1_000_000
         beats = [f for f in _frames(list(queue._items)) if isinstance(f, BeatFrame)]
@@ -584,6 +584,61 @@ async def test_status_waits_before_blaming_the_source(clock: list[int]) -> None:
     manager._sync_state(tap)
     states = [m["state"] for m in _texts(_drain(queue)) if m["type"] == "status"]
     assert states == ["idle", "starting", "no_visualizer", "waiting_data", "playing"]
+
+
+async def test_live_source_beside_an_idle_queue(clock: list[int]) -> None:
+    """A speaker that plays a source of its own while its queue stays idle has no visualizer audio."""
+    mass, _source, manager = _fake()
+    mass.queue = SimpleNamespace(state=PlaybackState.IDLE)  # type: ignore[assignment]
+    tap = await manager.acquire(PLAYER)
+    queue = _attach(manager, tap)
+    mass.player.playback_state = PlaybackState.PLAYING
+    manager._sync_state(tap)
+    assert tap.state == "starting"
+    clock[0] += 4_000_000
+    manager._sync_state(tap)
+    states = [m["state"] for m in _texts(_drain(queue)) if m["type"] == "status"]
+    assert states == ["no_visualizer"]
+
+
+async def test_timeline_without_frames_is_waiting(clock: list[int]) -> None:
+    """A new timeline that brings no waveform is reported as waiting once the grace is over."""
+    _mass, source, manager = _fake()
+    tap = await manager.acquire(PLAYER)
+    queue = _attach(manager, tap)
+    source.send(VisualizerReset(playing=True, sample_rate=44_100))
+    clock[0] += 3_000_000
+    manager._sync_state(tap)
+    assert tap.state == "playing"
+    clock[0] += 1_000_000
+    manager._sync_state(tap)
+    assert tap.state == "waiting_data"
+    assert tap.streaming
+    source.send(VisualizerFrame(VisualizerType.WAVEFORM, clock[0] + 23_220, bytes(1024)))
+    states = [m["state"] for m in _texts(_drain(queue)) if m["type"] == "status"]
+    assert states == ["playing", "waiting_data", "playing"]
+
+
+async def test_stalled_stream_waits_by_end_timestamps(clock: list[int]) -> None:
+    """A stream whose frames stop is waiting once its last window's end is past the grace."""
+    _mass, source, manager = _fake()
+    tap = await manager.acquire(PLAYER)
+    queue = _attach(manager, tap)
+    source.send(VisualizerReset(playing=True, sample_rate=44_100))
+    window_us = round(1024 / 44_100 * 1_000_000)
+    for i in range(1, 216):
+        source.send(VisualizerFrame(VisualizerType.WAVEFORM, clock[0] + i * window_us, bytes(1024)))
+    clock[0] += 8_000_000
+    manager._sync_state(tap)
+    assert tap.state == "playing"
+    clock[0] += 1_000_000
+    manager._sync_state(tap)
+    assert tap.state == "waiting_data"
+    source.send(VisualizerFrame(VisualizerType.WAVEFORM, clock[0] + window_us, bytes(1024)))
+    assert tap.state == "playing"
+    manager._sync_state(tap)
+    states = [m["state"] for m in _texts(_drain(queue)) if m["type"] == "status"]
+    assert states == ["playing", "waiting_data", "playing"]
 
 
 async def test_server_without_visualizer_data() -> None:

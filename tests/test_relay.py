@@ -1,5 +1,6 @@
 """The relay WebSocket on a real server: auth, handshake, clock sync and reports."""
 
+import asyncio
 import logging
 import sys
 from collections.abc import AsyncGenerator
@@ -511,6 +512,21 @@ async def test_players_list_follows_music_assistant_access(
         await narrow.close()
 
 
+@pytest.mark.usefixtures("relay_url")
+async def test_following_prefers_a_queue_then_a_live_source(
+    mass: MusicAssistant, players: dict[str, SimpleNamespace], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Following playback picks a playing queue first, else a player playing a source of its own."""
+    relay = cast("Any", mass.get_provider(DOMAIN))._relay
+    user = await mass.webserver.auth.create_user("follower")
+    players["attic"].playback_state = PlaybackState.PLAYING
+    assert relay.resolve_player(None, user) == "kitchen"
+    listed = {entry["player_id"]: entry["playing"] for entry in relay.viewable_players(user)}
+    assert listed == {"attic": True, "kitchen": True, "office": False}
+    monkeypatch.setattr(mass.player_queues, "get_active_queue", lambda _pid: None)
+    assert relay.resolve_player(None, user) == "attic"
+
+
 class OwnClient:
     """A connected app or browser of a user, with its own private player."""
 
@@ -567,6 +583,44 @@ def quick_follow(mass: MusicAssistant, relay_url: str, monkeypatch: pytest.Monke
     """Poll the playing player quickly once the relay at relay_url runs."""
     assert relay_url
     monkeypatch.setattr(_relay_module(mass), "AUTO_PLAYER_POLL_SECONDS", 0.05)
+
+
+@pytest.fixture
+def live_attic(
+    mass: MusicAssistant, players: dict[str, SimpleNamespace], monkeypatch: pytest.MonkeyPatch
+) -> dict[str, Any]:
+    """Let the attic play a live source while no queue plays; return the active queues."""
+    players["attic"].playback_state = PlaybackState.PLAYING
+    queues: dict[str, Any] = {}
+    monkeypatch.setattr(mass.player_queues, "get_active_queue", queues.get)
+    return queues
+
+
+@pytest.mark.usefixtures("quick_follow")
+async def test_following_moves_from_a_live_source_to_a_queue(
+    mass: MusicAssistant,
+    relay_url: str,
+    session: aiohttp.ClientSession,
+    token: str,
+    live_attic: dict[str, Any],
+) -> None:
+    """A follower shows a live source while nothing else plays, and moves once a queue starts."""
+    relay = cast("Any", mass.get_provider(DOMAIN))._relay
+    viewer = await _viewer(session, relay_url, token)
+
+    async def watched(player_id: str) -> None:
+        for _ in range(250):
+            if any(s.tap is not None and s.tap.player_id == player_id for s in relay._sessions):
+                return
+            await asyncio.sleep(0.02)
+        pytest.fail(f"never followed {player_id}")
+
+    try:
+        await watched("attic")
+        live_attic["kitchen"] = SimpleNamespace(state=PlaybackState.PLAYING)
+        await watched("kitchen")
+    finally:
+        await viewer.close()
 
 
 @pytest.mark.usefixtures("quick_follow")
