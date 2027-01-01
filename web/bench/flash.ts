@@ -18,6 +18,7 @@ interface Disruption {
   readonly width?: number;
   readonly failing?: "all" | "state";
   readonly lost?: boolean;
+  readonly recreate?: boolean;
 }
 
 interface Spot {
@@ -255,14 +256,30 @@ function scenarios(w: number, h: number): Scenario[] {
   for (const [name, duration, disrupt, modes] of disruptions) {
     for (const hertz of [10, 30]) hazard(`square centred ${hertz} Hz, ${name}`, "single", [{ rect: centred, group: 0 }], centred, around(centred), { hertz }, { exact: true, duration, disrupt, ...(modes ? { modes } : {}) });
   }
+  for (const at of [3.55, 3.6]) {
+    const dark = (t: number) => (t >= 3 && t < 3.6 ? Math.floor((t - 3) * 10 + 1e-6) % 2 === 0 : t >= at && t < at + 0.05);
+    const late = (t: number) => ({ background: BLACK, rects: [[centred, dark(t) ? BLACK : WHITE] as const] });
+    const resets: [string, number, NonNullable<Scenario["disrupt"]>, string][] = [
+      ["context lost", 5.5, (t) => ({ lost: t >= at && t < at + 0.05 }), "live lost live"],
+      ["Safe Mode turned off and on", 5.5, (_t, frame) => ({ recreate: frame === Math.ceil(at * 60 - 1e-6) }), "live"],
+      ["state allocation failing for 1.5 s", 7, (t) => (t >= at && t < at + 1.5 ? { width: wider, failing: "state" } : {}), "live dim live"],
+      ["all allocation failing for 1.5 s", 7, (t) => (t >= at && t < at + 1.5 ? { width: wider, failing: "all" } : {}), "live dark live"],
+    ];
+    for (const [name, duration, disrupt, modes] of resets) {
+      out.push({
+        name: `square on white flashing three times from 3 s, ${name} at ${at} s, then white`, kind: "single", fps: 60, duration, drop: 0, bounds: centred,
+        coverage: coverage([{ rect: centred, group: 0 }], around(centred)), exact: true, paint: late, disrupt, modes,
+      });
+    }
+  }
   const steady = (background: Color, rects: readonly (readonly [Rect, Color])[] = []) => () => ({ background, rects });
-  out.push({ name: "steady white", kind: "steady", fps: 60, duration: 0.7, drop: 0, bounds: full, coverage: 0, paint: steady(WHITE) });
+  out.push({ name: "steady white", kind: "steady", fps: 60, duration: RECOVERY_SEC + 0.7, drop: 0, bounds: full, coverage: 0, paint: steady(WHITE) });
   const pattern: (readonly [Rect, Color])[] = [
     [[0, 0, Math.round(w / 3), h], WHITE],
     [[Math.round(w / 2), Math.round(h / 4), Math.round(w / 5), Math.round(h / 2)], grey(0.2)],
     [[Math.round(w * 0.1), Math.round(h * 0.7), Math.round(w * 0.05), Math.round(h * 0.05)], grey(0.95)],
   ];
-  out.push({ name: "steady bright pattern", kind: "steady", fps: 60, duration: 0.7, drop: 0, bounds: full, coverage: 0, paint: steady(grey(0.85), pattern) });
+  out.push({ name: "steady bright pattern", kind: "steady", fps: 60, duration: RECOVERY_SEC + 0.7, drop: 0, bounds: full, coverage: 0, paint: steady(grey(0.85), pattern) });
   const beat = (t: number, start: number) => (t - start) % 0.5 < 0.12 && t >= start;
   for (const [percent, code] of [[20, 184], [30, 199]] as const) {
     for (const [fps, drop] of [[60, 0], [30, 0], [30, 0.2]] as const) {
@@ -300,7 +317,7 @@ function scenarios(w: number, h: number): Scenario[] {
   });
   moving("bright dot crossing inverting 10 Hz third-tile dots", [tile, tile], h / 2 - tile / 2 + tile / 4, 0.5, inverting);
   out.push({
-    name: "steady bright pattern resized every frame", kind: "steady", fps: 60, duration: 0.7, drop: 0, bounds: full, coverage: 0,
+    name: "steady bright pattern resized every frame", kind: "steady", fps: 60, duration: RECOVERY_SEC + 0.7, drop: 0, bounds: full, coverage: 0,
     paint: steady(grey(0.85), pattern), disrupt: (_t, frame) => ({ width: frame % 2 ? wider : w }),
   });
   const dot = (t: number) => {
@@ -419,10 +436,11 @@ function run(scenario: Scenario, w: number, h: number, names: readonly string[])
     fault.failing = disruption.failing;
     const width = disruption.width ?? w;
     limiters.forEach((entry, index) => {
-      if (disruption.lost) {
+      if (disruption.lost || disruption.recreate) {
         entry.limiter?.dispose();
         entry.limiter = null;
-      } else {
+      }
+      if (!disruption.lost) {
         entry.limiter ??= entry.make(gl);
       }
       const target = entry.limiter?.target(width, h) ?? null;
@@ -462,7 +480,7 @@ function run(scenario: Scenario, w: number, h: number, names: readonly string[])
   return limiters.map(({ name, modes }, index) => {
     const output = outputs[index]!;
     const after = measured ? output.measure(times) : { area: 0, general: 0, red: 0 };
-    const warm = scenario.kind === "pulse" ? times.findIndex((t) => t >= RECOVERY_SEC) : 1;
+    const warm = coarse ? times.findIndex((t) => t >= RECOVERY_SEC) : 1;
     const difference = input.maxDifference(output, warm);
     const sequence = modes.map(([, mode]) => mode).join(" ");
     const unexpected = scenario.modes ? sequence !== scenario.modes : !scenario.disrupt && sequence !== "live";

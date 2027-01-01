@@ -35,7 +35,7 @@ try {
   for (let i = 0; i < 150 && (await read("document.querySelector('#status')?.textContent")) !== "Ready."; i++) await sleep(200);
   await read("document.querySelector('#run').click()");
   let status = "";
-  const deadline = Date.now() + Number(process.env.FLASH_TIMEOUT_SEC ?? 1800) * 1000;
+  const deadline = Date.now() + Number(process.env.FLASH_TIMEOUT_SEC ?? 3600) * 1000;
   while (Date.now() < deadline) {
     await sleep(2000);
     status = (await read("document.querySelector('#status').textContent")) ?? "";

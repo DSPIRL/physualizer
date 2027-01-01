@@ -50,7 +50,7 @@ function frame(limiter: AreaFlashLimiter, calls: { name: string; args: unknown[]
   const before = calls.length;
   limiter.present(dt);
   const presented = calls.slice(before);
-  return { target, presented, reset: uniforms(presented, "u_reset")[0], carry: uniforms(presented, "u_carry")[0], spent: uniforms(presented, "u_spent")[0] };
+  return { target, presented, reset: uniforms(presented, "u_reset")[0], carry: uniforms(presented, "u_carry")[0], spent: uniforms(presented, "u_spent")[0], dim: uniforms(presented, "u_dim")[0] };
 }
 
 function safe(limiter: AreaFlashLimiter, presented: readonly { name: string; args: unknown[] }[]): boolean {
@@ -208,15 +208,16 @@ describe("area flash limiter", () => {
     expect(safe(limiter, presented)).toBe(true);
   });
 
-  it("starts every new limiter with the budget spent and the gate on for a full window", () => {
+  it("starts every new limiter dimmed with the budget spent and the gate on for a full window", () => {
     const { gl, calls } = recordingGl();
     const limiter = new AreaFlashLimiter(gl);
     const first = frame(limiter, calls, 960, 540);
-    expect([first.reset, first.carry, first.spent]).toEqual([1, 0, 1]);
-    const spent: unknown[] = [];
-    for (let t = 1 / 60; t < 2; t += 1 / 60) spent.push(frame(limiter, calls, 960, 540).spent);
-    expect(spent.slice(0, Math.floor(RECOVERY_SEC * 60) - 1).every((v) => v === 1)).toBe(true);
-    expect(spent.slice(Math.ceil(RECOVERY_SEC * 60) + 1).every((v) => v === 0)).toBe(true);
+    expect([first.reset, first.carry, first.spent, first.dim]).toEqual([1, 0, 1, 1]);
+    const frames = Array.from({ length: 120 }, () => frame(limiter, calls, 960, 540));
+    const inside = frames.slice(0, Math.floor(RECOVERY_SEC * 60) - 1);
+    const after = frames.slice(Math.ceil(RECOVERY_SEC * 60) + 1);
+    expect(inside.every((f) => f.spent === 1 && f.dim === 1)).toBe(true);
+    expect(after.every((f) => f.spent === 0 && f.dim === 0)).toBe(true);
     expect(RECOVERY_SEC).toBeGreaterThanOrEqual(1.25);
   });
 
@@ -225,7 +226,7 @@ describe("area flash limiter", () => {
     const limiter = new AreaFlashLimiter(gl);
     for (let i = 0; i < 120; i++) frame(limiter, calls, 960, 540);
     const frames = Array.from({ length: 240 }, (_, i) => frame(limiter, calls, i % 2 ? 960 : 961, 540));
-    expect(frames.map((f) => `${f.reset}${f.carry}${f.spent}`).filter((v) => v !== "111")).toEqual([]);
+    expect(frames.map((f) => `${f.reset}${f.carry}${f.spent}${f.dim}`).filter((v) => v !== "1110")).toEqual([]);
     const settled = Array.from({ length: 120 }, () => frame(limiter, calls, 960, 540));
     expect(settled.slice(0, 70).every((f) => f.spent === 1)).toBe(true);
     expect(settled.at(-1)?.spent).toBe(0);
@@ -259,7 +260,7 @@ describe("area flash limiter", () => {
     while (limiter.degraded && frames < 200) back = frame(limiter, calls, ++frames % 2 ? 962 : 961, 540);
     expect((frames + 1) / 60).toBeGreaterThanOrEqual(RECOVERY_SEC - 1e-9);
     expect(limiter.degraded).toBe(false);
-    expect([back.reset, back.carry, back.spent]).toEqual([1, 0, 1]);
+    expect([back.reset, back.carry, back.spent, back.dim]).toEqual([1, 0, 1, 1]);
     expect(frame(limiter, calls, 960, 540).carry).toBe(1);
   });
 });

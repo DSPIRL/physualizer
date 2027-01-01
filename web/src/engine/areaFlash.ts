@@ -96,6 +96,7 @@ uniform sampler2D u_carry_color;
 uniform usampler2D u_carry_state;
 uniform int u_carry;
 uniform float u_spent;
+uniform float u_dim;
 uniform int u_tile;
 uniform uint u_slot;
 uniform uint u_clear;
@@ -208,6 +209,7 @@ void main() {
       }
     }
   }
+  if (u_dim > 0.5) color = floor(toSrgb(vec3(${FALLBACK_LUMINANCE} * clamp(luma(linear), 0.0, 1.0))) * 255.0 + 0.5) / 255.0;
   shown = advance(shown, color == current ? linear : toLinear(color));
   colorOut = vec4(color, 1.0);
   stateOut = uvec4(encode(shown), encode(seen), 0u, 0u);
@@ -362,6 +364,7 @@ export class AreaFlashLimiter {
   private pending: "blank" | "carry" | null = "blank";
   private dwell = 0;
   private spentUntil = 0;
+  private dimUntil = 0;
   private current = 0;
   private clock = 0;
   private bucket = 0;
@@ -649,6 +652,7 @@ export class AreaFlashLimiter {
     const clear = slotClears(this.bucket, bucket);
     this.bucket = bucket;
     if (this.pending) this.spentUntil = this.clock + RECOVERY_SEC;
+    if (this.pending === "blank") this.dimUntil = this.clock + RECOVERY_SEC;
     const from = history[this.current];
     const to = history[next];
     if (!to) throw new Error("The flash limiter lost its history");
@@ -673,6 +677,7 @@ export class AreaFlashLimiter {
     gl.uniform1f(this.at(limit, "u_reset"), this.pending ? 1 : 0);
     gl.uniform1i(this.at(limit, "u_carry"), carry ? 1 : 0);
     gl.uniform1f(this.at(limit, "u_spent"), this.clock < this.spentUntil ? 1 : 0);
+    gl.uniform1f(this.at(limit, "u_dim"), this.clock < this.dimUntil ? 1 : 0);
     gl.uniform1i(this.at(limit, "u_tile"), grid.tile);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     this.bind(reduce, []);
