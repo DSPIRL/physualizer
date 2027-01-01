@@ -142,7 +142,7 @@ async function main(): Promise<void> {
           createSocket: (url: string) =>
             framePolling
               ? new PollSocket(framePollUrl(document.baseURI))
-              : new FetchSocket(url, { ...(appWatch ? { openTimeoutMs: FRAME_OPEN_TIMEOUT_MS } : {}), onFailure: onFrameStreamFailure }),
+              : new FetchSocket(url, { openTimeoutMs: FRAME_OPEN_TIMEOUT_MS, onFailure: onFrameStreamFailure }),
         }
       : { url: physualizerFeedUrl(location, context.mode) };
   const reportFailure = (error: string, glContext: WebGL2RenderingContext | null) => {

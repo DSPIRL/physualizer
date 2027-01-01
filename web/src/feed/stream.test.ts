@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fixtures from "../../../tests/fixtures/protocol_v2.json";
 import { AUTH_FAILED_CODE } from "./client";
 import { PhysualizerFeed, type PhysualizerFeedState } from "./physualizer";
-import { PROTOCOL_MISMATCH_CODE } from "./protocol";
+import { HANDSHAKE_TIMEOUT_CODE, PROTOCOL_MISMATCH_CODE } from "./protocol";
 import {
   ABNORMAL_CLOSE,
   FetchSocket,
@@ -164,12 +164,25 @@ describe("FetchSocket", () => {
     const closes: [number, string][] = [];
     socket.onclose = (event) => closes.push([event.code, event.reason]);
     await settle();
-    server.push(open("s1"), close(PROTOCOL_MISMATCH_CODE, "No client/hello"));
+    server.push(open("s1"), close(PROTOCOL_MISMATCH_CODE, "Unsupported protocol"));
     await settle();
-    expect(closes).toEqual([[PROTOCOL_MISMATCH_CODE, "No client/hello"]]);
+    expect(closes).toEqual([[PROTOCOL_MISMATCH_CODE, "Unsupported protocol"]]);
     server.end();
     await settle();
     expect(closes).toHaveLength(1);
+  });
+
+  it("reports a stream the server closed for want of a hello as a failure", async () => {
+    const server = new FakeServer();
+    const failures: string[] = [];
+    const socket = new FetchSocket("https://page.invalid/stream", { fetch: server.fetch, onFailure: (d) => failures.push(d) });
+    const closes: number[] = [];
+    socket.onclose = (event) => closes.push(event.code);
+    await settle();
+    server.push(open("s1"), close(HANDSHAKE_TIMEOUT_CODE, "No client/hello"));
+    await settle();
+    expect(failures).toEqual(["No client/hello"]);
+    expect(closes).toEqual([HANDSHAKE_TIMEOUT_CODE]);
   });
 
   it("treats a refused page session as an auth failure", async () => {

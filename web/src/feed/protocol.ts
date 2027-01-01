@@ -21,6 +21,7 @@ const FEATURE_KINDS: Readonly<Record<number, FeatureKind>> = { [SPECTRUM_KIND]: 
 export const WAVEFORM_EXTENSION = "waveform";
 export const BASE_TYPES: readonly string[] = ["waveform", "beat"];
 export const PROTOCOL_MISMATCH_CODE = 4002;
+export const HANDSHAKE_TIMEOUT_CODE = 4003;
 export const PRESETS_EXTENSION = "presets";
 export const PLAYERS_EXTENSION = "players";
 export const DISPLAY_RESET_EXTENSION = "display_reset";

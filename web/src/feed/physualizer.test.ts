@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fixtures from "../../../tests/fixtures/protocol_v2.json";
 import { AUTH_FAILED_CODE, type SocketLike } from "./client";
 import { clearsStream, idleStreamState, PhysualizerFeed, type PhysualizerFeedState, RequestFailure } from "./physualizer";
-import { PROTOCOL_MISMATCH_CODE } from "./protocol";
+import { HANDSHAKE_TIMEOUT_CODE, PROTOCOL_MISMATCH_CODE } from "./protocol";
 import { physualizerFeedUrl } from "./url";
 
 class FakeSocket implements SocketLike {
@@ -306,6 +306,16 @@ describe("PhysualizerFeed", () => {
     expect(states.at(-1)?.[1]).toContain("protocol 2");
     vi.advanceTimersByTime(60_000);
     expect(sockets).toHaveLength(1);
+  });
+
+  it("reconnects after a hello that came too late, without calling it incompatible", () => {
+    const { feed, sockets, states } = setup();
+    feed.start();
+    sockets[0]!.open();
+    sockets[0]!.remoteClose(HANDSHAKE_TIMEOUT_CODE, "No client/hello");
+    expect(states.map(([state]) => state)).not.toContain("incompatible");
+    vi.advanceTimersByTime(60_000);
+    expect(sockets.length).toBeGreaterThan(1);
   });
 
   it("reports auth failure without reconnecting", () => {

@@ -44,6 +44,7 @@ from .protocol import (
     DISPLAY_RESET_EXTENSION,
     EXTENSIONS,
     FEATURE_EXTENSIONS,
+    HANDSHAKE_TIMEOUT_CODE,
     PLAYER_REQUEST_TYPES,
     PLAYERS_EXTENSION,
     PROTOCOL_MISMATCH_CODE,
@@ -733,7 +734,7 @@ class Session:
         """Close a connection that does not say hello in time."""
         await asyncio.sleep(self.hello_seconds)
         if not self.greeted:
-            await self.channel.close(PROTOCOL_MISMATCH_CODE, "No client/hello")
+            await self.channel.close(HANDSHAKE_TIMEOUT_CODE, "No client/hello")
 
     async def _greet(self, data: dict[str, Any]) -> None:
         """Agree on a protocol version and attach the viewer to its player."""

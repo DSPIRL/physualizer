@@ -1,4 +1,5 @@
 import { AUTH_FAILED_CODE, type SocketLike } from "./client";
+import { HANDSHAKE_TIMEOUT_CODE } from "./protocol";
 
 export const STREAM_CONTENT_TYPE = "application/vnd.physualizer.stream";
 export const RECORD_HEADER_BYTES = 5;
@@ -319,6 +320,12 @@ export class FetchSocket extends RecordSocket {
     if (this.finished) return;
     if (!this.stream) this.onFailure?.(detail);
     super.fail(detail);
+  }
+
+  protected override end(code: number, reason: string): void {
+    if (this.finished) return;
+    if (code === HANDSHAKE_TIMEOUT_CODE) this.onFailure?.(reason);
+    super.end(code, reason);
   }
 
   protected override stopTimers(): void {

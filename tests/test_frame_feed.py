@@ -14,7 +14,7 @@ import aiohttp
 import pytest
 from music_assistant_models.auth import Scope
 from orjson import dumps, loads
-from physualizer.protocol import PROTOCOL_MISMATCH_CODE, WaveformFrame, pack_artwork, unpack
+from physualizer.protocol import HANDSHAKE_TIMEOUT_CODE, WaveformFrame, pack_artwork, unpack
 from physualizer.transport import (
     BINARY_RECORD,
     CLOSE_RECORD,
@@ -267,7 +267,7 @@ async def test_silent_viewer_is_closed(
     stream, _stream_id = await _open(session, page)
     kind, payload = await stream.record()
     assert kind == CLOSE_RECORD
-    assert struct.unpack_from("<H", payload)[0] == PROTOCOL_MISMATCH_CODE
+    assert struct.unpack_from("<H", payload)[0] == HANDSHAKE_TIMEOUT_CODE
     assert await stream.response.content.read() == b""
 
 
