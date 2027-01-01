@@ -4,18 +4,45 @@ on:
   push:
     tags:
       - "v[0-9]+.[0-9]+.[0-9]+"
+  release:
+    types:
+      - released
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref_name }}
+  group: release-${{ github.event.release.tag_name || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
+  green:
+    name: Require green checks on main
+    if: github.event_name == 'push' && github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHA: ${{ github.sha }}
+    steps:
+      - name: Wait for the CI run of the tagged commit on main
+        run: |
+          for attempt in $(seq 120); do
+            run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --event push --branch main --commit "$SHA" -L 1 --json status,conclusion -q '.[0] | "\(.status) \(.conclusion)"')
+            case "$run" in
+              "completed success") exit 0 ;;
+              completed*) echo "CI failed on $SHA: $run"; exit 1 ;;
+              "") [ "$attempt" -gt 6 ] && { echo "No CI run on main for $SHA"; exit 1; } ;;
+            esac
+            sleep 15
+          done
+          echo "CI on $SHA did not finish in time"; exit 1
+
   catalog:
     name: Catalog checks
-    if: github.server_url == 'https://github.com'
+    needs: green
+    if: ${{ !cancelled() && github.event_name == 'push' && github.server_url == 'https://github.com' && needs.green.result == 'success' }}
     uses: music-assistant/community-catalog/.github/workflows/check-provider.yml@main
     with:
       folder: providers/physualizer
@@ -23,8 +50,8 @@ jobs:
 
   release:
     name: Test, build and publish
-    needs: catalog
-    if: ${{ !cancelled() && (needs.catalog.result == 'success' || needs.catalog.result == 'skipped') }}
+    needs: [green, catalog]
+    if: ${{ !cancelled() && github.event_name == 'push' && (needs.green.result == 'success' || needs.green.result == 'skipped') && (needs.catalog.result == 'success' || needs.catalog.result == 'skipped') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -32,7 +59,7 @@ jobs:
       TAG: ${{ github.ref_name }}
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: true
@@ -45,7 +72,7 @@ jobs:
           fi
           git merge-base --is-ancestor HEAD origin/main || { echo "$TAG is not on main"; exit 1; }
 
-      - uses: jdx/mise-action@v2
+      - uses: jdx/mise-action@v5
         with:
           install: true
           cache: true
@@ -82,17 +109,37 @@ jobs:
           uv run python scripts/release.py check "$RUNNER_TEMP/archive/providers/physualizer" | tee "$RUNNER_TEMP/check.txt"
           grep -q "$(sed -n 2p dist/SHA256SUMS.txt | cut -d' ' -f1)" "$RUNNER_TEMP/check.txt"
 
-      - name: Point the tag and the release branch at the release commit
+      - name: Point the tag at the release commit
         if: github.server_url == 'https://github.com'
         run: |
           git tag -f -a "$TAG" -m "Physualizer $TAG"
-          git push -f origin "refs/tags/$TAG" "HEAD:refs/heads/release"
+          git push -f origin "refs/tags/$TAG"
 
-      - name: Publish the release
+      - name: Draft the release
         if: github.server_url == 'https://github.com'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           VERSION=$(uv run python scripts/release.py version)
-          gh release create "$TAG" --verify-tag --title "Physualizer $VERSION" --generate-notes \
+          gh release create "$TAG" --draft --verify-tag --title "Physualizer $VERSION" --generate-notes \
             "dist/physualizer-$VERSION.zip" dist/SHA256SUMS.txt
+
+  branch:
+    name: Point the release branch at the published release
+    if: github.event_name == 'release' && github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ github.event.release.tag_name }}
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Move the release branch
+        run: |
+          git ls-tree -d --name-only HEAD providers/physualizer/ | grep -qx providers/physualizer/www || { echo "$TAG is not a release commit"; exit 1; }
+          git push -f origin "HEAD:refs/heads/release"
