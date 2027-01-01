@@ -12,6 +12,7 @@ function setup(types?: readonly string[]) {
   const app = new FakeApp();
   let now = 10_000_000;
   const waveforms: WaveformFrame[] = [];
+  const arrivals: number[] = [];
   const features: FeatureFrame[] = [];
   const beats: AppBeat[] = [];
   const colors: unknown[] = [];
@@ -34,6 +35,7 @@ function setup(types?: readonly string[]) {
     app,
     audio,
     waveforms,
+    arrivals,
     features,
     beats,
     colors,
@@ -83,73 +85,77 @@ describe("AppAudio against the app's bridge", () => {
     expect(audio.watching).toBe(false);
   });
 
-  it("paces the waveform by its sample rate when several frames come at once", async () => {
-    const { app, audio, waveforms, now } = setup();
+  it("places each batch by the time it covers, never by the frames inside it", async () => {
+    const { app, audio, waveforms, advance, now } = setup();
     audio.watch(null);
     await delivered();
     app.play(44_100);
-    app.queue({ kind: "waveform", samples: samples(1024) }, { kind: "waveform", samples: samples(1024) }, { kind: "waveform", samples: samples(1024, 255) });
-    app.tick();
-    await delivered();
     const step = (1024 / 44_100) * 1_000_000;
-    expect(waveforms[0]!.endUs).toBe(now());
-    for (let i = 1; i < 3; i++) {
-      const spacing = waveforms[i]!.endUs - waveforms[i - 1]!.endUs;
-      expect(spacing).toBeGreaterThanOrEqual(step * (1 - APP_STEP_CHANGE) ** i - 1);
-      expect(spacing).toBeLessThanOrEqual(step + 1);
-    }
+    const batch = (count: number, marked = -1) => {
+      for (let i = 0; i < count; i++) app.queue({ kind: "waveform", samples: samples(1024, i === marked ? 255 : 128) });
+      app.tick();
+      return delivered();
+    };
+    await batch(3, 2);
+    advance(3 * step);
+    await batch(3);
+    expect(waveforms).toEqual([]);
+    const heldUs = now();
+    advance(3 * step);
+    await batch(1);
+    expect(waveforms.map((f) => f.endUs)).toEqual([-5, -4, -3, -2, -1, 0, 1].map((k) => Math.round(heldUs + k * step)));
     expect(waveforms.every((f) => f.sampleRate === 44_100 && f.channels === 1 && f.sampleFormat === "u8" && f.frames === 1024)).toBe(true);
     expect(waveforms[2]!.samples[0]).toBe(255);
+    expect(new Set(waveforms.map((f) => f.generation)).size).toBe(1);
   });
 
-  it("starts over after a gap or at a new sample rate, and never runs far ahead", async () => {
-    const { app, audio, waveforms, advance, now } = setup();
+  it("starts a new timeline at a new sample rate", async () => {
+    const { app, audio, waveforms, advance } = setup();
     audio.watch(null);
     await delivered();
     app.play(48_000);
-    app.queue({ kind: "waveform", samples: samples(1024) });
-    app.tick();
-    await delivered();
-    advance(APP_DRIFT_US * 3);
-    app.queue({ kind: "waveform", samples: samples(1024) });
-    app.tick();
-    await delivered();
-    expect(waveforms[1]!.endUs).toBe(now());
-    app.play(44_100);
-    app.queue({ kind: "waveform", samples: samples(1024) });
-    app.tick();
-    await delivered();
-    expect(waveforms[2]!.endUs).toBe(now());
-    for (let i = 0; i < 20; i++) app.queue({ kind: "waveform", samples: samples(1024) });
-    app.tick();
-    await delivered();
-    expect(Math.max(...waveforms.map((f) => f.endUs))).toBeLessThanOrEqual(now() + APP_DRIFT_US);
-  });
-
-  it.each([0.25, 0.5, 1, 2, 4])("keeps the resampler going at %f× speed, as the app hands frames over at each tick", async (speed) => {
-    const { app, audio, waveforms, advance, now } = setup();
-    audio.watch(null);
-    await delivered();
-    app.play(48_000);
-    const frameUs = (1024 / 48_000) * 1_000_000;
-    const startUs = now();
-    let queued = 0;
-    for (let tickUs = 0; queued < 300; tickUs += 16_667) {
-      advance(startUs + tickUs - now());
-      while (queued < 300 && (queued * frameUs) / speed <= tickUs) {
-        app.queue({ kind: "waveform", samples: samples(1024, 128 + (queued % 64)) });
-        queued++;
-      }
+    for (const rate of [48_000, 48_000, 48_000, 44_100, 44_100, 44_100]) {
+      if (rate !== 48_000) app.play(rate);
+      app.queue({ kind: "waveform", samples: samples(1024) });
       app.tick();
       await delivered();
+      advance((1024 / rate) * 1_000_000);
     }
-    const resampler = new AnalysisResampler();
-    let blocks = 0;
-    for (const frame of waveforms) blocks += resampler.push({ samples: new Float32Array(frame.frames) }, frame.sampleRate, frame.endUs).length;
+    expect(waveforms.map((f) => f.sampleRate)).toEqual([48_000, 48_000, 48_000, 44_100, 44_100, 44_100]);
+    expect(waveforms[3]!.generation).not.toBe(waveforms[0]!.generation);
+  });
+
+  it.each([
+    [0.25, 16_667],
+    [0.5, 16_667],
+    [1, 16_667],
+    [2, 16_667],
+    [4, 16_667],
+    [0.25, 100_000],
+    [1, 100_000],
+    [4, 100_000],
+  ])("keeps the resampler going at %f× speed with the app handing frames over every %i µs", async (speed, tickUs) => {
+    const context = setup();
+    const { waveforms, now } = await deliver(context, { speed, tickUs, packets: 300 });
     expect(waveforms).toHaveLength(300);
     expect(new Set(waveforms.map((f) => f.generation)).size).toBe(1);
-    expect(blocks).toBeGreaterThanOrEqual(Math.floor((300 * 1024 * 22_050) / 48_000 / 1024) - 1);
-    expect(Math.abs(waveforms.at(-1)!.endUs - now())).toBeLessThan(APP_DRIFT_US / 2);
+    expect(blocksOf(waveforms)).toBeGreaterThanOrEqual(Math.floor((300 * 1024 * 22_050) / 48_000 / 1024) - 1);
+    expect(Math.max(...waveforms.map((f, i) => f.endUs - context.arrivals[i]!))).toBeLessThanOrEqual(tickUs + 25_000);
+    expect(Math.abs(waveforms.at(-1)!.endUs - now())).toBeLessThanOrEqual(tickUs + 25_000);
+  });
+
+  it("starts over once, cleanly, after the tab stalls and the app catches up", async () => {
+    const context = setup();
+    const { waveforms, now } = await deliver(context, { speed: 1, tickUs: 16_667, packets: 400, stallFromUs: 2_000_000, stallUs: 3_000_000 });
+    const generations = [...new Set(waveforms.map((f) => f.generation))];
+    expect(generations).toHaveLength(2);
+    for (const generation of generations) {
+      const ends = waveforms.filter((f) => f.generation === generation).map((f) => f.endUs);
+      expect(ends.every((end, i) => i === 0 || end > ends[i - 1]!)).toBe(true);
+    }
+    const after = waveforms.filter((f) => f.generation === generations[1]);
+    expect(blocksOf(after)).toBeGreaterThanOrEqual(Math.floor((after.length * 1024 * 22_050) / 48_000 / 1024) - 1);
+    expect(Math.abs(waveforms.at(-1)!.endUs - now())).toBeLessThanOrEqual(50_000);
   });
 
   it("applies beats when due, passes colors and other types on, and stops", async () => {
@@ -195,6 +201,41 @@ describe("AppAudio against the app's bridge", () => {
     expect(waveforms).toEqual([]);
   });
 });
+
+const MAX_LATE_US = 100_000;
+
+function blocksOf(waveforms: readonly WaveformFrame[]): number {
+  const resampler = new AnalysisResampler();
+  let blocks = 0;
+  for (const frame of waveforms) blocks += resampler.push({ samples: new Float32Array(frame.frames) }, frame.sampleRate, frame.endUs).length;
+  return blocks;
+}
+
+async function deliver(
+  context: ReturnType<typeof setup>,
+  { speed, tickUs, packets, stallFromUs = Infinity, stallUs = 0 }: { speed: number; tickUs: number; packets: number; stallFromUs?: number; stallUs?: number },
+) {
+  const { app, audio, advance, now, waveforms, arrivals } = context;
+  audio.watch(null);
+  await delivered();
+  app.play(48_000);
+  const frameUs = (1024 / 48_000) * 1_000_000;
+  const startUs = now();
+  let next = 0;
+  for (let wireUs = 0; next < packets; wireUs += tickUs) {
+    if (wireUs >= stallFromUs && wireUs < stallFromUs + stallUs) continue;
+    advance(startUs + wireUs - now());
+    while (next < packets && (next * frameUs) / speed <= wireUs) {
+      if ((next * frameUs) / speed >= wireUs - MAX_LATE_US) app.queue({ kind: "waveform", samples: samples(1024, 128 + (next % 64)) });
+      next++;
+    }
+    const before = waveforms.length;
+    app.tick();
+    await delivered();
+    for (let i = before; i < waveforms.length; i++) arrivals.push(now());
+  }
+  return context;
+}
 
 type Signal = (typeof fixtures.signals)[number];
 
@@ -270,24 +311,25 @@ describe("AppAudio with the server's spectrum", () => {
     spectra.forEach(({ timestampUs, values }) => expect(timeline.at(toLocal(timestampUs), MAX_SKEW_US)).toEqual(values));
   });
 
-  it("drops a spectrum with no waveform to place it by, and starts a new generation with the timeline", async () => {
+  it("drops a spectrum with no waveform to place it by, holds one with the first batch, and follows a new timeline", async () => {
     const { app, audio, features, waveforms, advance } = setup([...APP_VISUALIZER_TYPES, ...SERVER_FEATURE_TYPES]);
     audio.watch(null);
     await delivered();
     app.play(48_000);
+    const frameUs = (1024 / 48_000) * 1_000_000;
     app.queue({ kind: "spectrum", levels: new Float32Array(64).fill(0.5) });
     app.tick();
     await delivered();
     expect(features).toEqual([]);
-    app.queue({ kind: "waveform", samples: samples(1024) }, { kind: "spectrum", levels: new Float32Array(64).fill(0.5) });
-    app.tick();
-    await delivered();
-    advance(APP_DRIFT_US * 3);
-    app.queue({ kind: "waveform", samples: samples(1024) }, { kind: "spectrum", levels: new Float32Array(64).fill(2) });
-    app.tick();
-    await delivered();
+    for (const level of [0.5, 0.5, 0.5, 2]) {
+      advance(level === 2 ? APP_DRIFT_US * 3 : frameUs);
+      app.queue({ kind: "waveform", samples: samples(1024) }, { kind: "spectrum", levels: new Float32Array(64).fill(level) });
+      app.tick();
+      await delivered();
+    }
     expect(features.map((frame) => frame.generation)).toEqual(waveforms.map((frame) => frame.generation));
-    expect(features[0]!.generation).not.toBe(features[1]!.generation);
-    expect(features[1]!.values.every((value) => value === 65_535)).toBe(true);
+    expect(features[0]!.timestampUs).toBeGreaterThan(waveforms[0]!.endUs);
+    expect(features.at(-1)!.generation).not.toBe(features[0]!.generation);
+    expect(features.at(-1)!.values.every((value) => value === 65_535)).toBe(true);
   });
 });
