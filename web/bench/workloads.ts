@@ -183,6 +183,21 @@ export function cpuWorkloads(): Workload[] {
     },
     checksum: () => analysisChecksum,
   });
+  for (const rate of [44_100, 48_000]) {
+    const native = new Analyzer();
+    native.handle({ type: "configure", sampleRate: rate });
+    const mono = syntheticPcm(1024, rate).map((v) => Math.round(v * 127) / 128);
+    let nativeChecksum = 0;
+    workloads.push({
+      name: `analysis/mono u8 1024 @ ${rate} Hz`,
+      detail: `one Analyzer.handle block (${(1024 / rate * 1000).toFixed(2)} ms of the visualizer waveform), one FFT, features, beat tracking, output allocation; excludes worker transfer`,
+      step(frame) {
+        const output = native.handle({ type: "block", timestampUs: frame * 1024 / rate * 1e6, samples: mono });
+        nativeChecksum = output?.result.features.levels.rms.value ?? 0;
+      },
+      checksum: () => nativeChecksum,
+    });
+  }
   const audio = new LegacyAudio();
   audio.push(samples, samples, 22_050);
   let audioChecksum = 0;
