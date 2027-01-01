@@ -9,6 +9,7 @@ import {
   locatePath,
   offsetAt,
   problemDiagnostic,
+  ShaderCheck,
   shaderDiagnostics,
   tabForPath,
   validationDiagnostics,
@@ -212,6 +213,57 @@ describe("diagnostics", () => {
       { tab: "post", line: null, column: null, length: 0, where: "post link", message: "failed" },
     ]);
     expect(countByTab(shader)).toEqual({ code: 0, background: 0, feedback: 0, post: 2, json: 0 });
+  });
+
+  it("compiles shaders again only when an edit can change them", () => {
+    const compiled: string[] = [];
+    const check = new ShaderCheck((entry) => {
+      compiled.push(entry.preset.meta.name);
+      return entry.preset.layers.background?.shader?.includes("broken") ? [{ tab: "background", line: 1, column: 1, length: 0, where: "background", message: "bad" }] : [];
+    });
+    const run = (edit: (preset: typeof orbit) => void, id = "studio:draft") => {
+      const copy = structuredClone(orbit);
+      edit(copy);
+      const result = checkDraft(JSON.stringify(copy));
+      if (!result.ok) throw new Error(result.diagnostics.map((d) => d.message).join(", "));
+      return check.run({ id, bundled: false, preset: result.preset });
+    };
+    expect(run(() => {})).toEqual([]);
+    expect(compiled).toHaveLength(1);
+    run((p) => {
+      p.params.hue.default = 0.5;
+    });
+    run((p) => {
+      p.params.hue.label = "Tint";
+      p.params.hue.max = 2;
+      p.meta.name = "Renamed";
+      p.meta.description = "Other words";
+    });
+    run((p) => {
+      p.code = `${p.code}\n`;
+    });
+    expect(compiled).toHaveLength(1);
+    run((p) => {
+      p.layers.background.shader = `${p.layers.background.shader}\n`;
+    });
+    expect(compiled).toHaveLength(2);
+    expect(
+      run((p) => {
+        p.layers.background.shader = `${p.layers.background.shader}\n// broken`;
+      }),
+    ).toHaveLength(1);
+    expect(
+      run((p) => {
+        p.layers.background.shader = `${p.layers.background.shader}\n// broken`;
+        p.params.hue.default = 0.25;
+      }),
+    ).toHaveLength(1);
+    expect(compiled).toHaveLength(3);
+    run((p) => {
+      Object.assign(p.params, { tint: { type: "colour", default: [1, 0, 0], label: "Tint" } });
+    });
+    run(() => {}, "studio:user:other");
+    expect(compiled).toHaveLength(5);
   });
 
   it("builds editor marks from diagnostics and merges overlapping ranges", () => {

@@ -3,7 +3,7 @@ import { compile, SchemaError } from "../expr";
 import { buildSchema } from "../preset/bindings";
 import { ENGINE_CAPABILITIES, PRESET_LIMITS, type Preset, type ValidationError, validatePreset } from "../preset/format";
 import { migrate } from "../preset/migrate";
-import { type PresetEntry, preparePreset, type RuntimeProblem } from "../preset/runtime";
+import { layerConfig, type PresetEntry, preparePreset, type RuntimeProblem } from "../preset/runtime";
 
 export const EDITOR_TABS = ["code", "background", "feedback", "post", "json"] as const;
 export type EditorTab = (typeof EDITOR_TABS)[number];
@@ -162,6 +162,22 @@ export function checkDraft(jsonText: string, options: CheckOptions = {}): DraftC
   const prepared = preparePreset(entry, { importedShaders: true, capabilities });
   if (!prepared.ok) return { ok: false, preset, diagnostics: prepared.problems.map(problemDiagnostic) };
   return { ok: true, preset, diagnostics: [] };
+}
+
+export class ShaderCheck {
+  private key: string | null = null;
+  private last: readonly StudioDiagnostic[] = [];
+
+  constructor(private readonly compile: (entry: PresetEntry) => readonly StudioDiagnostic[]) {}
+
+  run(entry: PresetEntry): readonly StudioDiagnostic[] {
+    const key = JSON.stringify(layerConfig(entry));
+    if (key === this.key) return this.last;
+    const found = this.compile(entry);
+    this.key = key;
+    this.last = found;
+    return found;
+  }
 }
 
 export function workspaceCounts(diagnostics: readonly StudioDiagnostic[], withParams: boolean): Record<WorkspaceTab, number> {

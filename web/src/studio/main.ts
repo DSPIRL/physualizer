@@ -37,6 +37,7 @@ import {
   type EditorTab,
   problemDiagnostic,
   SHADER_TABS,
+  ShaderCheck,
   shaderDiagnostics,
   type StudioDiagnostic,
   WORKSPACE_TABS,
@@ -465,11 +466,12 @@ function start(
     }
     return found.length > 0 ? found : [{ tab: "json", line: null, column: null, length: 0, where: "shader", message: "the shaders could not be linked" }];
   };
+  const shaderCheck = new ShaderCheck(compileShaders);
   const fullCheck = (json: string, id: string): { ok: boolean; preset: Preset | null; diagnostics: StudioDiagnostic[] } => {
     const result = checkDraft(json, { capabilities, id });
     if (!result.ok) return { ok: false, preset: result.preset, diagnostics: [...result.diagnostics] };
-    const shaderProblems = presetUsesShaders(result.preset) ? compileShaders({ id, bundled: false, preset: result.preset }) : [];
-    return { ok: shaderProblems.length === 0, preset: result.preset, diagnostics: shaderProblems };
+    const shaderProblems = presetUsesShaders(result.preset) ? shaderCheck.run({ id, bundled: false, preset: result.preset }) : [];
+    return { ok: shaderProblems.length === 0, preset: result.preset, diagnostics: [...shaderProblems] };
   };
 
   const storageValue = (key: string): string | null => {
