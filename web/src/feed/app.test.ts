@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
+import fixtures from "../../../tests/fixtures/visualizer_features.json";
+import { bandPower, MAX_SKEW_US, SERVER_FEATURE_TYPES, ServerSpectrumTimeline } from "../analysis/serverFeatures";
 import { APP_GAP_US, APP_LEAD_US, APP_VISUALIZER_TYPES, AppAudio, type AppBeat, appBridge } from "./app";
-import { CONNECT_GRACE, delivered, FakeApp } from "./appTesting";
-import type { WaveformFrame } from "./protocol";
+import { CONNECT_GRACE, delivered, FakeApp, type RelayFrame } from "./appTesting";
+import type { FeatureFrame, WaveformFrame } from "./protocol";
 
 const samples = (count: number, value = 128) => new Uint8Array(count).fill(value);
 
@@ -9,6 +11,7 @@ function setup(types?: readonly string[]) {
   const app = new FakeApp();
   let now = 10_000_000;
   const waveforms: WaveformFrame[] = [];
+  const features: FeatureFrame[] = [];
   const beats: AppBeat[] = [];
   const colors: unknown[] = [];
   const others: unknown[] = [];
@@ -18,6 +21,7 @@ function setup(types?: readonly string[]) {
     bridge,
     {
       onWaveform: (frame) => waveforms.push(frame),
+      onFeature: (frame) => features.push(frame),
       onBeat: (beat) => beats.push(beat),
       onColors: (palette) => colors.push(palette),
       onStopped: () => stopped++,
@@ -29,6 +33,7 @@ function setup(types?: readonly string[]) {
     app,
     audio,
     waveforms,
+    features,
     beats,
     colors,
     others,
@@ -145,5 +150,95 @@ describe("AppAudio against the app's bridge", () => {
     audio.stop();
     await delivered();
     expect(waveforms).toEqual([]);
+  });
+});
+
+type Signal = (typeof fixtures.signals)[number];
+
+function spectraOf(signal: Signal): { readonly timestampUs: number; readonly values: Uint16Array }[] {
+  const bytes = Uint8Array.from(atob(signal.spectrum.bands), (c) => c.charCodeAt(0));
+  const bands = new Uint16Array(bytes.buffer);
+  const count = bands.length / signal.spectrum.timestamps_us.length;
+  return signal.spectrum.timestamps_us.map((timestampUs, i) => ({ timestampUs, values: bands.slice(i * count, (i + 1) * count) }));
+}
+
+const pageLevels = (values: Uint16Array) => Float32Array.from(values, (value) => value / 65_535);
+
+async function replay(signal: Signal, tickUs: number) {
+  const context = setup([...APP_VISUALIZER_TYPES, ...SERVER_FEATURE_TYPES]);
+  const { app, audio, advance, now } = context;
+  audio.watch(null);
+  await delivered();
+  app.play(fixtures.sample_rate);
+  const frameSamples = (fixtures.sample_rate * (signal.waveform.end_us[1]! - signal.waveform.end_us[0]!)) / 1_000_000;
+  const spectra = spectraOf(signal);
+  const due: { readonly timestampUs: number; readonly frame: RelayFrame }[] = [
+    ...signal.waveform.end_us.map((timestampUs) => ({ timestampUs, frame: { kind: "waveform", samples: samples(Math.round(frameSamples)) } as const })),
+    ...spectra.map(({ timestampUs, values }) => ({ timestampUs, frame: { kind: "spectrum", levels: pageLevels(values) } as const })),
+  ].sort((a, b) => a.timestampUs - b.timestampUs);
+  const startUs = now();
+  for (let wireUs = 0; due.length; wireUs += tickUs) {
+    advance(startUs + wireUs - now());
+    while (due.length && due[0]!.timestampUs <= wireUs) {
+      app.queue(due.shift()!.frame);
+    }
+    app.tick();
+    await delivered();
+  }
+  return { ...context, spectra };
+}
+
+describe("AppAudio with the server's spectrum", () => {
+  it("asks for the spectrum beside its own types", async () => {
+    const { app, audio } = setup([...APP_VISUALIZER_TYPES, ...SERVER_FEATURE_TYPES]);
+    audio.watch(null);
+    await delivered();
+    expect(app.watches[0]?.types).toEqual(["waveform", "spectrum", "beat", "color"]);
+  });
+
+  it("turns the page's levels back into the wire's bands, power for power", async () => {
+    for (const signal of fixtures.signals) {
+      const { features, spectra } = await replay(signal, 16_667);
+      expect(features).toHaveLength(spectra.length);
+      features.forEach((frame, i) => {
+        expect(frame.kind).toBe("spectrum");
+        expect([...frame.values]).toEqual([...spectra[i]!.values]);
+        expect([...frame.values].map(bandPower)).toEqual([...spectra[i]!.values].map(bandPower));
+      });
+    }
+  });
+
+  it.each([16_667, 100_000])("stamps the spectrum on the waveform's timeline without a skew, with the app ticking every %i µs", async (tickUs) => {
+    const signal = fixtures.signals.find((entry) => entry.name === "drums")!;
+    const { waveforms, features, spectra } = await replay(signal, tickUs);
+    const halfFrameUs = (signal.waveform.end_us[1]! - signal.waveform.end_us[0]!) / 2;
+    const toLocal = (wireUs: number) => waveforms[0]!.endUs + wireUs - signal.waveform.end_us[0]!;
+    const errors = features.map((frame, i) => frame.timestampUs - toLocal(spectra[i]!.timestampUs));
+    expect(Math.max(...errors.map(Math.abs))).toBeLessThanOrEqual(halfFrameUs + 1);
+    expect(Math.abs(errors.reduce((sum, error) => sum + error, 0) / errors.length)).toBeLessThan(halfFrameUs / 4);
+    const timeline = new ServerSpectrumTimeline();
+    for (const frame of features) timeline.add(frame);
+    spectra.forEach(({ timestampUs, values }) => expect(timeline.at(toLocal(timestampUs), MAX_SKEW_US)).toEqual(values));
+  });
+
+  it("drops a spectrum with no waveform to place it by, and starts a new generation with the timeline", async () => {
+    const { app, audio, features, waveforms, advance } = setup([...APP_VISUALIZER_TYPES, ...SERVER_FEATURE_TYPES]);
+    audio.watch(null);
+    await delivered();
+    app.play(48_000);
+    app.queue({ kind: "spectrum", levels: new Float32Array(64).fill(0.5) });
+    app.tick();
+    await delivered();
+    expect(features).toEqual([]);
+    app.queue({ kind: "waveform", samples: samples(1024) }, { kind: "spectrum", levels: new Float32Array(64).fill(0.5) });
+    app.tick();
+    await delivered();
+    advance(APP_GAP_US * 3);
+    app.queue({ kind: "waveform", samples: samples(1024) }, { kind: "spectrum", levels: new Float32Array(64).fill(2) });
+    app.tick();
+    await delivered();
+    expect(features.map((frame) => frame.generation)).toEqual(waveforms.map((frame) => frame.generation));
+    expect(features[0]!.generation).not.toBe(features[1]!.generation);
+    expect(features[1]!.values.every((value) => value === 65_535)).toBe(true);
   });
 });

@@ -440,6 +440,7 @@ async function main(): Promise<void> {
             if (feedState !== "streaming") onState("streaming");
             receiveWaveform(frame);
           },
+          onFeature: (frame) => send({ type: "feature", frame }),
           onBeat: receiveBeat,
           onColors: (colors) => {
             palette = paletteFromServer(colors);
@@ -447,7 +448,7 @@ async function main(): Promise<void> {
           },
           onStopped: () => onState("waiting", appIdleDetail()),
         },
-        { types: APP_VISUALIZER_TYPES },
+        { types: [...APP_VISUALIZER_TYPES, ...serverFeatureTypes(flags)] },
       )
     : null;
   const restartFeed = () => {

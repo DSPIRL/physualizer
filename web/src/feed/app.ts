@@ -1,8 +1,9 @@
-import type { Rgb, WaveformFrame } from "./protocol";
+import type { FeatureFrame, Rgb, WaveformFrame } from "./protocol";
 
 export const APP_VISUALIZER_TYPES: readonly string[] = ["waveform", "beat", "color"];
 export const APP_GAP_US = 100_000;
 export const APP_LEAD_US = 100_000;
+export const APP_LEVEL_SCALE = 65_535;
 
 export interface AppWatchOptions {
   readonly types: string[];
@@ -26,6 +27,7 @@ export interface AppBeat {
 
 export interface AppAudioHandlers {
   onWaveform(frame: WaveformFrame): void;
+  onFeature?(frame: FeatureFrame): void;
   onBeat?(beat: AppBeat): void;
   onColors?(colors: Readonly<Record<string, Rgb | null>>): void;
   onStopped?(): void;
@@ -51,6 +53,9 @@ function colors(value: unknown): Record<string, Rgb | null> | null {
 export class AppAudio {
   private stopWatch: (() => void) | null = null;
   private cursorUs: number | null = null;
+  private frameUs = 0;
+  private spectrumUs = -Infinity;
+  private generation = 0;
   private sampleRate = 0;
   private readonly types: readonly string[];
   private readonly nowUs: () => number;
@@ -92,6 +97,9 @@ export class AppAudio {
       case "waveform":
         this.waveform(frame["samples"], frame["sampleRate"]);
         return;
+      case "spectrum":
+        this.spectrum(frame["levels"]);
+        return;
       case "beat":
         this.handlers.onBeat?.({ timestampUs: this.nowUs(), downbeat: frame["downbeat"] === true });
         return;
@@ -116,12 +124,18 @@ export class AppAudio {
       this.cursorUs = null;
     }
     const now = this.nowUs();
-    const next = this.cursorUs === null ? null : this.cursorUs + (samples.length * 1_000_000) / sampleRate;
-    const endUs = next === null || next < now - APP_GAP_US ? now : Math.min(next, now + APP_LEAD_US);
+    this.frameUs = (samples.length * 1_000_000) / sampleRate;
+    const next = this.cursorUs === null ? null : this.cursorUs + this.frameUs;
+    const anchored = next === null || next < now - APP_GAP_US;
+    if (anchored) {
+      this.generation++;
+      this.spectrumUs = -Infinity;
+    }
+    const endUs = anchored ? now : Math.min(next, now + APP_LEAD_US);
     this.cursorUs = endUs;
     this.handlers.onWaveform({
       kind: "waveform",
-      generation: 0,
+      generation: this.generation,
       sampleFormat: "u8",
       channels: 1,
       frames: samples.length,
@@ -129,5 +143,12 @@ export class AppAudio {
       endUs: Math.round(endUs),
       samples,
     });
+  }
+
+  private spectrum(levels: unknown): void {
+    if (!(levels instanceof Float32Array) || !levels.length || this.cursorUs === null || this.cursorUs < this.nowUs() - APP_GAP_US) return;
+    const values = Uint16Array.from(levels, (level) => Math.round(Math.min(1, Math.max(0, Number.isFinite(level) ? level : 0)) * APP_LEVEL_SCALE));
+    this.spectrumUs = Math.max(this.cursorUs + this.frameUs / 2, this.spectrumUs + 1);
+    this.handlers.onFeature?.({ kind: "spectrum", generation: this.generation, timestampUs: Math.round(this.spectrumUs), values });
   }
 }
