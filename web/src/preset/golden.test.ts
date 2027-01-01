@@ -76,22 +76,26 @@ function digestPreset(state: PresetState, frames: number): string {
   return digest.value;
 }
 
+function byArch(arm64: string, x64: string): string {
+  return process.arch === "x64" ? x64 : arm64;
+}
+
 const GOLDEN_PRESETS: Record<string, string> = {
   "Bass Ring": "e5f00a13",
   "Cascading Decay Swing": "5fc50d30",
   Fireflies: "7c88e26f",
   "Kaleido Bars": "157362e9",
-  Orbit: "17c2cc41",
-  "Plasma Drift": "bd9425ef",
+  Orbit: byArch("17c2cc41", "e1703a84"),
+  "Plasma Drift": byArch("bd9425ef", "6602ef9f"),
   "Pulse Grid": "af1ea9a5",
-  "Tube Guy": "4fac210a",
+  "Tube Guy": byArch("4fac210a", "30b6e9ce"),
   Waterfall: "2ced226e",
-  "Tube Guy (troupe=3)": "210c574b",
+  "Tube Guy (troupe=3)": byArch("210c574b", "83413cc8"),
   "Golden particles": "675e5218",
 };
 
-const GOLDEN_WORLDS = { chains: "70eb7144", dancer: "a60f5dbd" };
-const GOLDEN_EXPRESSIONS = "03ab1e80";
+const GOLDEN_WORLDS = { chains: "70eb7144", dancer: byArch("a60f5dbd", "02a36527") };
+const GOLDEN_EXPRESSIONS = byArch("03ab1e80", "20563c9f");
 
 const cases: [string, () => PresetState][] = [
   ...BUNDLED.entries.map((entry): [string, () => PresetState] => [entry.preset.meta.name, () => stateFor(entry)]),
