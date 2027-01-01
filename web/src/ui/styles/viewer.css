@@ -249,7 +249,7 @@ body.controls-visible .controls {
   border-left: 1px solid var(--border-subtle);
 }
 
-.controls button {
+.controls :is(button, a) {
   position: relative;
   min-width: var(--control-size);
   height: var(--control-size);
@@ -260,6 +260,7 @@ body.controls-visible .controls {
   color: var(--ink-primary);
   display: inline-grid;
   place-items: center;
+  text-decoration: none;
 }
 
 .controls .icon {
@@ -281,29 +282,29 @@ body.controls-visible .controls {
   white-space: nowrap;
 }
 
-.controls button:hover:not([aria-disabled="true"]),
-.controls button:focus-visible {
+.controls :is(button, a):hover:not([aria-disabled="true"]),
+.controls :is(button, a):focus-visible {
   background: var(--surface-hover);
   border-color: var(--border-strong);
 }
 
-.controls button[aria-pressed="true"] {
+.controls :is(button, a)[aria-pressed="true"] {
   border-color: var(--accent-border);
   background: var(--accent-soft);
   color: #b4c8ff;
 }
 
-.controls button[aria-disabled="true"] {
+.controls :is(button, a)[aria-disabled="true"] {
   opacity: 0.4;
   cursor: default;
 }
 
-.controls button[aria-disabled="true"]:active {
+.controls :is(button, a)[aria-disabled="true"]:active {
   transform: none;
 }
 
 .controls .controls-more,
-.controls button[hidden] {
+.controls :is(button, a)[hidden] {
   display: none;
 }
 
@@ -325,7 +326,7 @@ body.controls-visible .controls {
     display: inline-grid;
   }
 
-  .controls-menu button[hidden] {
+  .controls-menu :is(button, a)[hidden] {
     display: none;
   }
 
@@ -363,7 +364,7 @@ body.controls-visible .controls {
     border-top: 1px solid var(--border-subtle);
   }
 
-  .controls-menu button {
+  .controls-menu :is(button, a) {
     display: flex;
     justify-content: flex-start;
     gap: var(--sp-3);
@@ -1073,6 +1074,16 @@ body.embed #fallback {
 
 .onboarding-dismiss:hover:not(:disabled) {
   background: var(--accent-fill-hover);
+}
+
+.onboarding p {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+a.onboarding-dismiss {
+  border-radius: var(--r-sm);
+  text-decoration: none;
 }
 
 body.embed .onboarding,

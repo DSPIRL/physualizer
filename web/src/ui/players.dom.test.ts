@@ -9,7 +9,7 @@ const t = createTranslator({ url: "en", storage: null, languages: [] });
 const KITCHEN: PlayerEntry = { playerId: "kitchen", name: "Kitchen", playing: true };
 const OFFICE: PlayerEntry = { playerId: "office", name: "Office", playing: false };
 
-function chooser(options: { players?: PlayerEntry[]; current?: string | null; locked?: boolean; fail?: boolean; forget?: boolean } = {}) {
+function chooser(options: { players?: PlayerEntry[]; current?: string | null; locked?: boolean; fail?: boolean; forget?: boolean; followApp?: boolean } = {}) {
   let current = options.current ?? null;
   let players = options.players ?? [KITCHEN, OFFICE];
   const chosen: (string | null)[] = [];
@@ -18,6 +18,7 @@ function chooser(options: { players?: PlayerEntry[]; current?: string | null; lo
   const panel = new PlayerChooser({
     t,
     locked: options.locked ?? false,
+    ...(options.followApp ? { followApp: true } : {}),
     current: () => current,
     list: async () => {
       lists++;
@@ -88,6 +89,13 @@ describe("PlayerChooser", () => {
     expect(document.getElementById(kitchen.getAttribute("aria-labelledby") ?? "")?.textContent).toBe("Kitchen");
     expect(radios()[2]!.hasAttribute("aria-describedby")).toBe(false);
     expect(panel.element.querySelector(".players-row.playing .players-dot")?.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("names the default after the app's player in the app's frame, and says what follows it", async () => {
+    const { rows } = chooser({ followApp: true });
+    await settle();
+    expect(rows()[0]).toContain("Follow app player");
+    expect(rows()[0]).toContain("as a page can not yet learn which player the app shows");
   });
 
   it("switches live when a player is chosen and back to following", async () => {

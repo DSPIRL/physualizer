@@ -68,6 +68,7 @@ export interface TapPanelOptions {
   readonly onPreview: (offsetMs: number) => void;
   readonly onSave: (offsetMs: number) => Promise<void>;
   readonly onClose: () => void;
+  readonly delayOnly?: boolean;
 }
 
 export class TapPanel {
@@ -82,7 +83,7 @@ export class TapPanel {
   constructor(private readonly options: TapPanelOptions) {
     const { t } = options;
     this.original = options.currentOffsetMs();
-    this.pending = this.original;
+    this.pending = this.bounded(this.original);
     const panel = document.createElement("section");
     panel.className = "panel sync-panel";
     panel.setAttribute("role", "dialog");
@@ -92,6 +93,12 @@ export class TapPanel {
     heading.textContent = t.t("sync.title");
     const hint = document.createElement("p");
     hint.textContent = t.t("sync.hint", MIN_TAPS);
+    const hints = [hint];
+    if (options.delayOnly) {
+      const note = document.createElement("p");
+      note.textContent = t.t("sync.delay_only");
+      hints.push(note);
+    }
     const tap = this.button(t.t("sync.tap"), () => this.tap(), "tap");
     this.dots = document.createElement("div");
     this.dots.className = "tap-dots";
@@ -117,7 +124,7 @@ export class TapPanel {
     const footer = document.createElement("div");
     footer.className = "sync-actions";
     footer.append(nudge, actions);
-    panel.append(heading, hint, tap, this.dots, this.message, this.value, footer);
+    panel.append(heading, ...hints, tap, this.dots, this.message, this.value, footer);
     this.element = panel;
     this.render();
     queueMicrotask(() => panel.focus());
@@ -132,7 +139,7 @@ export class TapPanel {
     const { t } = this.options;
     if (result.ok) {
       this.preview(result.offsetMs);
-      this.message.textContent = t.t("sync.result", result.offsetMs);
+      this.message.textContent = result.offsetMs < this.pending ? t.t("sync.no_earlier", this.pending) : t.t("sync.result", result.offsetMs);
     } else if (result.reason === "no_beats") this.message.textContent = t.t("sync.no_beats");
     else if (result.reason === "uncertain" && this.taps.length >= MIN_TAPS * 2) {
       this.message.textContent = t.t("sync.uncertain");
@@ -147,9 +154,14 @@ export class TapPanel {
   }
 
   private preview(offsetMs: number): void {
-    this.pending = clampOffset(offsetMs);
+    this.pending = this.bounded(offsetMs);
     this.options.onPreview(this.pending);
     this.render();
+  }
+
+  private bounded(offsetMs: number): number {
+    const offset = clampOffset(offsetMs);
+    return this.options.delayOnly ? Math.max(0, offset) : offset;
   }
 
   private async save(): Promise<void> {

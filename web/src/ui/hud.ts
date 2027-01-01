@@ -136,8 +136,8 @@ export class Hud {
   readonly element: HTMLElement;
   private readonly title: HTMLElement;
   private readonly subtitle: HTMLElement;
-  private readonly buttons = new Map<Action, HTMLButtonElement>();
-  private readonly icons = new Map<HTMLButtonElement, IconName>();
+  private readonly buttons = new Map<Action, HTMLElement>();
+  private readonly icons = new Map<HTMLElement, IconName>();
   private readonly zones: Record<Zone, HTMLElement>;
   private readonly more: HTMLButtonElement;
   private last: HudState | null = null;
@@ -150,6 +150,7 @@ export class Hud {
     available: (action: Action) => boolean,
     onAction: (action: Action) => void,
     private readonly onEngage: () => void = () => undefined,
+    links: Partial<Record<Action, () => string>> = {},
   ) {
     const root = document.createElement("nav");
     root.className = "controls";
@@ -195,10 +196,13 @@ export class Hud {
     bar.append(this.zones.transport, menu, this.more);
     for (const spec of BUTTONS) {
       if (!available(spec.action)) continue;
-      const button = this.button(spec.icon, spec.label, () => {
-        if (spec.zone !== "transport") this.closeMenu(true);
-        onAction(spec.action);
-      });
+      const href = links[spec.action];
+      const button = href
+        ? this.link(spec.icon, spec.label, href)
+        : this.button(spec.icon, spec.label, () => {
+            if (spec.zone !== "transport") this.closeMenu(true);
+            onAction(spec.action);
+          });
       this.buttons.set(spec.action, button);
       this.zones[spec.zone].append(button);
     }
@@ -349,7 +353,31 @@ export class Hud {
     return button;
   }
 
-  private label(button: HTMLButtonElement, label: MessageKey, reason?: MessageKey): void {
+  private link(name: IconName, label: MessageKey, href: () => string): HTMLAnchorElement {
+    const link = document.createElement("a");
+    link.target = "_blank";
+    link.rel = "noopener";
+    const text = document.createElement("span");
+    text.className = "label";
+    link.append(icon(name), text);
+    this.icons.set(link, name);
+    this.label(link, label);
+    const refresh = () => link.setAttribute("href", href());
+    refresh();
+    for (const event of ["pointerenter", "focus"]) link.addEventListener(event, refresh);
+    link.addEventListener("click", () => {
+      refresh();
+      this.closeMenu(true);
+    });
+    return link;
+  }
+
+  studioLink(): HTMLAnchorElement | null {
+    const link = this.buttons.get("studio");
+    return link instanceof HTMLAnchorElement ? link : null;
+  }
+
+  private label(button: HTMLElement, label: MessageKey, reason?: MessageKey): void {
     const text = this.t.t(label);
     const span = button.querySelector(".label");
     if (span) span.textContent = text;

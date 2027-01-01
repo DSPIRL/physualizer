@@ -10,6 +10,7 @@ export interface PlayerChooserOptions {
   readonly onChoose: (playerId: string | null) => Promise<boolean>;
   readonly onClose: () => void;
   readonly locked: boolean;
+  readonly followApp?: boolean;
   readonly pollMs?: number;
 }
 
@@ -114,7 +115,7 @@ export class PlayerChooser {
     const { t } = this.options;
     const current = this.options.current();
     const checked = this.busy ? this.pendingId : current;
-    const rows = playerRows(this.players, current, t.t("players.follow"));
+    const rows = playerRows(this.players, current, t.t(this.options.followApp ? "players.follow_app" : "players.follow"));
     if (!this.loaded && !this.message.textContent) this.message.textContent = t.t("players.loading");
     const signature = JSON.stringify([rows, checked]);
     if (signature === this.signature) return;
@@ -173,7 +174,7 @@ export class PlayerChooser {
     text.id = `${this.name}-name-${index}`;
     detail.id = `${this.name}-detail-${index}`;
     text.textContent = row.name;
-    if (row.playerId === null) detail.textContent = t.t("players.follow_detail");
+    if (row.playerId === null) detail.textContent = t.t(this.options.followApp ? "players.follow_app_detail" : "players.follow_detail");
     else if (row.missing) detail.textContent = t.t("players.missing");
     else if (row.playing) detail.textContent = t.t("players.playing");
     else detail.textContent = "";

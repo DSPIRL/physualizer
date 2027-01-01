@@ -214,6 +214,28 @@ describe("hud state", () => {
     expect(onAction).toHaveBeenCalledWith("next");
   });
 
+  it("offers the Studio as a real link that opens in its own tab", () => {
+    let preset = "a";
+    const actions: Action[] = [];
+    const controls = new Hud(t, () => true, (action) => actions.push(action), () => undefined, { studio: () => `studio.html?preset=${preset}` });
+    document.body.append(controls.element);
+    const link = controls.studioLink() as HTMLAnchorElement;
+    expect(link.tagName).toBe("A");
+    expect(link.target).toBe("_blank");
+    expect(link.getAttribute("href")).toBe("studio.html?preset=a");
+    expect(link.querySelector(".label")?.textContent).toBe("Open in the Studio");
+    preset = "b";
+    let seen: string | null = null;
+    window.addEventListener("click", (event) => {
+      seen = (event.target as Element).closest("a")?.getAttribute("href") ?? null;
+      event.preventDefault();
+    }, { once: true });
+    link.click();
+    expect(seen).toBe("studio.html?preset=b");
+    expect(actions).toEqual([]);
+    expect(new Hud(t, () => true, () => undefined).studioLink()).toBeNull();
+  });
+
   it("leaves out actions that are not available", () => {
     const controls = new Hud(t, (action) => action !== "player", () => undefined);
     expect([...controls.element.querySelectorAll(".label")].map((l) => l.textContent)).not.toContain("Stay on this player");

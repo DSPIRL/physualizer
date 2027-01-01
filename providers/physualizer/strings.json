@@ -434,7 +434,9 @@
       "cancel": "Cancel",
       "saved": "Sync offset saved: {0} ms",
       "nudge_earlier": "{0} ms earlier",
-      "nudge_later": "{0} ms later"
+      "nudge_later": "{0} ms later",
+      "delay_only": "In the app, sync can only delay the visuals, not make them earlier.",
+      "no_earlier": "The visuals would have to come earlier, which the app can not do, so the offset stays at {0} ms."
     },
     "legacy": {
       "title": "Import a MilkDrop preset",
@@ -795,6 +797,11 @@
       "reset_storage": "This browser did not allow its saved settings to be changed.",
       "reset_failed": "Could not reset: {0}."
     },
+    "app": {
+      "title": "Live audio needs a browser",
+      "hint": "This app can not hand live audio to the page. Open Physualizer in a browser to see it move with the music.",
+      "open": "Open in browser"
+    },
     "onboarding": {
       "title": "Welcome to Physualizer",
       "follow": "It follows whichever player is playing. Pin one from the control bar to stay on it.",
@@ -806,6 +813,8 @@
       "title": "Player",
       "follow": "Follow playback",
       "follow_detail": "Default: shows whichever player is playing",
+      "follow_app": "Follow app player",
+      "follow_app_detail": "Default: the audio follows the player chosen in the app; the track info follows whichever player is playing, as a page can not yet learn which player the app shows",
       "playing": "Playing now",
       "missing": "Not available",
       "loading": "Loading players…",

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createTranslator } from "../i18n";
 import { attachSwipe } from "./input";
-import { feedAccepted, markOnboardingSeen, OnboardingCard, onboardingSeen, PresetFlash, resetOnboardingMemory } from "./onboarding";
+import { appFallbackCard, feedAccepted, markOnboardingSeen, OnboardingCard, onboardingSeen, PresetFlash, resetOnboardingMemory } from "./onboarding";
 
 const t = createTranslator({ url: "en", storage: null, languages: [] });
 
@@ -98,5 +98,16 @@ describe("stage gestures", () => {
     pointer("pointerdown", 200, 300);
     pointer("pointerup", 205, 400);
     expect(seen).toEqual(["next", "tap"]);
+  });
+});
+
+describe("the app without live audio", () => {
+  it("offers to open the page in a browser through a link the app's bridge can route", () => {
+    const card = appFallbackCard(t);
+    const link = card.querySelector("a") as HTMLAnchorElement;
+    expect(card.querySelector("h2")?.textContent).toBe("Live audio needs a browser");
+    expect(link.getAttribute("href")).toBe("./");
+    expect(link.target).toBe("_blank");
+    expect(link.textContent).toBe("Open in browser");
   });
 });

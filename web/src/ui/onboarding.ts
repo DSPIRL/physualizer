@@ -100,3 +100,23 @@ export class PresetFlash {
     }, FLASH_MS);
   }
 }
+
+export function appFallbackCard(t: Translator): HTMLElement {
+  const card = document.createElement("aside");
+  card.className = "onboarding app-card";
+  card.setAttribute("aria-labelledby", "app-card-title");
+  const heading = document.createElement("h2");
+  heading.id = "app-card-title";
+  heading.textContent = t.t("app.title");
+  const hint = document.createElement("p");
+  hint.textContent = t.t("app.hint");
+  const open = document.createElement("a");
+  open.className = "onboarding-dismiss";
+  open.href = "./";
+  open.target = "_blank";
+  open.rel = "noopener";
+  open.textContent = t.t("app.open");
+  card.addEventListener("pointerdown", (event) => event.stopPropagation());
+  card.append(icon("sparkles", { className: "onboarding-icon" }), heading, hint, open);
+  return card;
+}

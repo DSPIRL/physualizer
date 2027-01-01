@@ -51,7 +51,7 @@ import { eligibleEntries, initialSafeMode, safeEligible, storedSafeMode, storeSa
 import { feedStatus, type StatusMessage, StatusBoard, StatusView } from "./ui/status";
 import { BeatHistory, clampOffset, TapPanel } from "./ui/tapsync";
 import { icon } from "./ui/icons";
-import { feedAccepted, markOnboardingSeen, OnboardingCard, onboardingSeen, PresetFlash } from "./ui/onboarding";
+import { appFallbackCard, feedAccepted, markOnboardingSeen, OnboardingCard, onboardingSeen, PresetFlash } from "./ui/onboarding";
 import { askForToken, forgetToken, rememberedToken } from "./ui/token";
 import { viewerContext, withIngress } from "./viewer";
 import { injectedPolicy, PresetMemory, resetDisplay, SERVER_DISPLAY_SETTINGS, type ServerDefaults, ServerPolicy, startPreset, withServerSwitch } from "./settings";
@@ -641,6 +641,7 @@ async function main(): Promise<void> {
       }
     });
   }
+  if (appMissing) document.body.append(appFallbackCard(t));
   if (source === "physualizer" || (source === "milkdrop" && context.mode === "route")) void startFeed();
   else revealOnboarding();
 
@@ -677,7 +678,7 @@ async function main(): Promise<void> {
       case "browser":
         return chrome && flags.enabled("preset_browser");
       case "studio":
-        return chrome && !context.framed && flags.enabled("studio") && (desktopQuery?.matches ?? false);
+        return chrome && flags.enabled("studio") && (desktopQuery?.matches ?? false);
       case "player":
         return chrome && !context.player && !playersOffered;
       case "hud":
@@ -768,6 +769,7 @@ async function main(): Promise<void> {
     const chooser: PlayerChooser = new PlayerChooser({
       t,
       locked: !!context.player,
+      followApp: appAudio !== null,
       current: () => requested.player,
       list: () => (physualizer ? physualizer.listPlayers() : Promise.reject(new Error(t.t("status.stopped")))),
       onChoose: pickPlayer,
@@ -783,6 +785,7 @@ async function main(): Promise<void> {
       t,
       currentOffsetMs: () => syncOffsetMs,
       serverNowUs: () => (appAudio ? Math.round(performance.now() * 1000) : (feed?.clock.toServer(Math.round(performance.now() * 1000)) ?? null)),
+      delayOnly: appAudio !== null,
       beats: () => beatTimes.values,
       onPreview: (ms) => {
         syncOffsetMs = ms;
@@ -934,14 +937,19 @@ async function main(): Promise<void> {
     showPanel(browser.element, "browser", { browser });
   };
   refreshBrowser = () => panel?.browser?.refresh();
-  const openStudio = () => {
+  const studioHref = () => {
     const params = new URLSearchParams();
     const id = stage.activeEntry?.id;
     if (id) params.set("preset", id);
     if (context.lang) params.set("lang", context.lang);
     if (context.flagParam) params.set("flags", context.flagParam);
     if (context.player) params.set("player", context.player);
-    window.open(`studio.html?${params.toString()}`, "_blank", "noopener");
+    return `studio.html?${params.toString()}`;
+  };
+  const openStudio = () => {
+    const link = controlsHud?.studioLink();
+    if (link) link.click();
+    else window.open(studioHref(), "_blank", "noopener");
   };
   const run = (action: Action) => {
     if (!available(action)) return;
@@ -1007,7 +1015,7 @@ async function main(): Promise<void> {
     }
     flushControls();
   };
-  const controlsHud = chrome ? new Hud(t, available, run, () => flushControls()) : null;
+  const controlsHud = chrome ? new Hud(t, available, run, () => flushControls(), { studio: studioHref }) : null;
   if (controlsHud) controls.append(controlsHud.element);
   const playersButton = controlsHud && flags.enabled("player_picker") ? controlsHud.addButton("speakers", "hud.choose_player", openPlayers) : null;
   if (playersButton) {
