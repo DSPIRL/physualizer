@@ -5,6 +5,7 @@ import { SILENT_FEATURES, SPECTRUM_BINS, WAVEFORM_POINTS, type AudioFeatures } f
 import type { AnalysisRequest, AnalysisResult } from "../analysis/protocol";
 import { SampleRateEstimator } from "../analysis/sampleRate";
 import { spawnAnalysis } from "../analysis/host";
+import { serverFeatureTypes } from "../analysis/serverFeatures";
 import AnalysisWorker from "../analysis/worker?worker&inline";
 import { BEAT_SOURCE_CODE, BeatPulse, BeatSourceSelector, type BeatSource } from "../engine/beat";
 import { ShaderError } from "../engine/gl";
@@ -970,9 +971,13 @@ function start(
       url: physualizerFeedUrl(location, context.mode),
       token,
       player: context.player,
+      features: serverFeatureTypes(flags),
       handlers: {
         onWaveform: (frame) => {
           for (const block of resampler.push(waveformChannels(frame), frame.sampleRate, frame.endUs)) waveforms.push(block);
+        },
+        onFeature: (frame) => {
+          if (audio === "live") send({ type: "feature", frame });
         },
         onBeat: (frame) => {
           beatSource.noteServerBeat();
