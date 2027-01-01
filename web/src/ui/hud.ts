@@ -38,6 +38,7 @@ export interface HudState {
   readonly preset: string;
   readonly favourite: boolean | null;
   readonly safe: boolean | null;
+  readonly safeLocked: boolean;
   readonly paused: boolean;
   readonly player: string | null;
   readonly pinned: boolean | null;
@@ -271,7 +272,7 @@ export class Hud {
     this.subtitle.textContent = parts.join(" · ");
     this.set("pause", state.paused ? "play" : "pause", state.paused ? "hud.resume" : "hud.pause");
     this.set("favourite", state.favourite ? "starFilled" : "star", state.favourite ? "hud.unfavourite" : "hud.favourite", state.favourite === null);
-    this.set("safe", "shield", state.safe ? "hud.safe_on" : "hud.safe_off", state.safe === null, state.safe ?? false);
+    this.set("safe", "shield", state.safe ? "hud.safe_on" : "hud.safe_off", state.safe === null || state.safeLocked, state.safe ?? false, state.safeLocked ? "hud.safe_required" : undefined);
     this.set("player", "pin", state.pinned ? "hud.follow_player" : "hud.pin_player", state.pinned === null, state.pinned ?? false);
     const pin = this.buttons.get("player");
     if (pin) pin.hidden = state.chooser;
@@ -358,14 +359,14 @@ export class Hud {
     else button.removeAttribute("aria-description");
   }
 
-  private set(action: Action, name: IconName, label: MessageKey, disabled = false, pressed?: boolean): void {
+  private set(action: Action, name: IconName, label: MessageKey, disabled = false, pressed?: boolean, reason?: MessageKey): void {
     const button = this.buttons.get(action);
     if (!button) return;
     if (this.icons.get(button) !== name) {
       button.querySelector("svg")?.replaceWith(icon(name));
       this.icons.set(button, name);
     }
-    this.label(button, label, disabled ? "hud.needs_connection" : undefined);
+    this.label(button, label, disabled ? (reason ?? "hud.needs_connection") : undefined);
     if (disabled) button.setAttribute("aria-disabled", "true");
     else button.removeAttribute("aria-disabled");
     if (pressed !== undefined) button.setAttribute("aria-pressed", String(pressed));

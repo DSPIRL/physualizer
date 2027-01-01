@@ -115,6 +115,7 @@ export type ServerMessage =
       readonly extensions: readonly string[];
       readonly audio: AudioFormat | null;
       readonly flags: Readonly<Record<string, boolean>>;
+      readonly defaults: unknown;
     }
   | {
       readonly type: "server/time";
@@ -291,6 +292,7 @@ export function parseMessage(raw: string): ServerMessage | null {
         extensions: strings(body["extensions"]),
         audio,
         flags: booleanFlags(body["flags"]),
+        defaults: body["defaults"] ?? null,
       };
     }
     case "server/time": {

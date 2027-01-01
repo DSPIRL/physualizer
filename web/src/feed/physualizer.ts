@@ -42,6 +42,7 @@ export interface PhysualizerHandlers {
   onPresetsChanged?(change: "saved" | "deleted", id: string): void;
   onFavouritesChanged?(favourites: readonly string[]): void;
   onFlags?(flags: Readonly<Record<string, boolean>>): void;
+  onDefaults?(defaults: unknown): void;
 }
 
 export interface PhysualizerFeedOptions {
@@ -302,6 +303,7 @@ export class PhysualizerFeed {
         this.attempt = 0;
         this.extensions = message.extensions;
         handlers.onFlags?.(message.flags);
+        handlers.onDefaults?.(message.defaults);
         for (const report of this.pendingReports.splice(0)) this.send(clientReport(report));
         for (const [id, entry] of this.pending) {
           if (!message.extensions.includes(entry.extension)) {

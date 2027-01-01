@@ -51,6 +51,7 @@ import { icon } from "./ui/icons";
 import { feedAccepted, markOnboardingSeen, OnboardingCard, onboardingSeen, PresetFlash } from "./ui/onboarding";
 import { askForToken, forgetToken, rememberedToken } from "./ui/token";
 import { viewerContext, withIngress } from "./viewer";
+import { adoptServerDefaults, startPreset, storedServerDefaults, withServerSwitch } from "./settings";
 
 interface AudioBlock {
   readonly timestampUs: number;
@@ -92,6 +93,10 @@ async function main(): Promise<void> {
   const context = withIngress(located, flags.enabled("ingress"));
   const onServerFlags = (received: unknown) => {
     if (adoptServerFlags(storage, flags, urlFlags, received, displayFlags)) location.reload();
+  };
+  const serverDefaults = flags.enabled("server_defaults") ? storedServerDefaults(storage) : null;
+  const onServerDefaults = (received: unknown) => {
+    if (flags.enabled("server_defaults") && adoptServerDefaults(storage, serverDefaults, received)) location.reload();
   };
   const t = createTranslator({ url: context.lang, storage, languages: navigator.languages ?? [navigator.language] });
   document.documentElement.lang = t.language;
@@ -205,12 +210,13 @@ async function main(): Promise<void> {
   const artwork = new ArtworkLoader((image) => stage.setArtwork(image));
 
   const safeAvailable = flags.enabled("safe_mode");
+  const safeLocked = serverDefaults?.safeMode === "always";
   const storedSafe = storedSafeMode(storage);
   let safeExplicit = context.safe !== null || storedSafe !== null;
-  let safe = initialSafeMode({ available: safeAvailable, url: context.safe, stored: storedSafe, reducedMotion: environment.reducedMotion });
+  let safe = initialSafeMode({ available: safeAvailable, url: context.safe, stored: storedSafe, reducedMotion: environment.reducedMotion, server: serverDefaults?.safeMode ?? "device" });
   stage.setFlashLimit(safe);
 
-  const policy = new SwitchPolicy(sanitizeSwitch(context.switching));
+  const policy = new SwitchPolicy(sanitizeSwitch(withServerSwitch(context.switching, serverDefaults)));
   const display = displayId(storage);
   let store: PresetApi | null = null;
   let displayLoaded = false;
@@ -250,14 +256,14 @@ async function main(): Promise<void> {
     const target = next && allowed(library.find(next)) ? next : allowed(fallback) ? fallback.id : (ids()[0] ?? fallback.id);
     select(target);
   };
-  const startId = allowed(library.find(context.preset)) ? context.preset : allowed(fallback) ? fallback.id : (ids()[0] ?? fallback.id);
+  const startId = startPreset(context.preset, serverDefaults, (id) => allowed(library.find(id)), allowed(fallback) ? fallback.id : (ids()[0] ?? fallback.id));
   select(startId, false);
   if (!stage.activeEntry) {
     fatal({ id: "default_failed" }, "default preset failed to start", gl);
     return;
   }
   const setSafe = (value: boolean, persist: boolean) => {
-    if (!safeAvailable) return;
+    if (!safeAvailable || safeLocked) return;
     if (persist) {
       safeExplicit = true;
       storeSafeMode(storage, value);
@@ -273,7 +279,7 @@ async function main(): Promise<void> {
     }
   };
   reducedMotionQuery?.addEventListener?.("change", (event) => {
-    if (!safeExplicit) setSafe(event.matches, false);
+    if (!safeExplicit && serverDefaults?.safeMode !== "off") setSafe(event.matches, false);
   });
 
   if (context.framed && !frameFeed) board.set("app", { id: "framed" });
@@ -505,6 +511,7 @@ async function main(): Promise<void> {
           },
           onFavouritesChanged: (favourites) => library.setFavourites(favourites),
           onFlags: onServerFlags,
+          onDefaults: onServerDefaults,
         },
       });
       store = flags.enabled("preset_store") ? new PresetApi(client) : null;
@@ -568,7 +575,7 @@ async function main(): Promise<void> {
       case "fullscreen":
         return document.fullscreenEnabled !== false;
       case "safe":
-        return safeAvailable;
+        return safeAvailable || safeLocked;
       case "sync":
         return chrome && flags.enabled("tap_sync");
       case "customize":
@@ -1009,7 +1016,8 @@ async function main(): Promise<void> {
     controlsHud.update({
       preset: entry?.preset.meta.name ?? "",
       favourite: store && entry ? library.favourites.has(entry.id) : null,
-      safe: safeAvailable ? safe : null,
+      safe: safeAvailable || safeLocked ? safe : null,
+      safeLocked,
       paused,
       player: player?.name ?? null,
       pinned: context.player ? null : playersOffered ? requested.player !== null : store && displayLoaded ? pinnedPlayer !== null : null,

@@ -11,6 +11,7 @@ const state: HudState = {
   preset: "Orbit",
   favourite: false,
   safe: false,
+  safeLocked: false,
   paused: false,
   player: "Kitchen",
   pinned: false,
@@ -359,5 +360,19 @@ describe("player controls", () => {
     const subtitle = controls.element.querySelector(".controls-subtitle")?.textContent ?? "";
     expect(subtitle).toContain(t.t("hud.player_missing"));
     expect(subtitle).not.toContain(t.t("hud.player_pinned"));
+  });
+});
+
+describe("safe mode control", () => {
+  it("shows Safe Mode on and locked when the server requires it", () => {
+    const controls = hud();
+    controls.update({ ...state, safe: true, safeLocked: true });
+    const safe = button(controls, t.t("hud.safe_on"));
+    expect(safe.getAttribute("aria-disabled")).toBe("true");
+    expect(safe.getAttribute("aria-pressed")).toBe("true");
+    expect(safe.getAttribute("aria-description")).toBe(t.t("hud.safe_required"));
+    expect(safe.title).toContain(t.t("hud.safe_required"));
+    controls.update({ ...state, safe: true, safeLocked: false });
+    expect(safe.hasAttribute("aria-disabled")).toBe(false);
   });
 });

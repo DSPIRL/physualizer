@@ -89,7 +89,7 @@ describe("customizer drawer", () => {
 
   it("marks the Customize button while the preset has session changes", () => {
     const hud = new Hud(t, () => true, () => undefined);
-    const state: HudState = { preset: "Sample", favourite: false, safe: false, paused: false, player: null, pinned: null, chooser: false, playerMissing: false, offsetMs: null, fullscreen: false, customized: true };
+    const state: HudState = { preset: "Sample", favourite: false, safe: false, safeLocked: false, paused: false, player: null, pinned: null, chooser: false, playerMissing: false, offsetMs: null, fullscreen: false, customized: true };
     hud.update(state);
     const customize = [...hud.element.querySelectorAll("button")].find((b) => b.querySelector(".label")?.textContent === "Customize this preset") as HTMLButtonElement;
     expect(customize.classList.contains("has-changes")).toBe(true);

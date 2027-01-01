@@ -1,4 +1,5 @@
 import type { PresetEntry } from "../preset/runtime";
+import type { SafePolicy } from "../settings";
 
 export const SAFE_MODE_KEY = "physualizer.safe_mode";
 
@@ -7,11 +8,13 @@ export interface SafeModeSources {
   readonly url: boolean | null;
   readonly stored: boolean | null;
   readonly reducedMotion: boolean;
+  readonly server?: SafePolicy;
 }
 
 export function initialSafeMode(sources: SafeModeSources): boolean {
+  if (sources.server === "always") return true;
   if (!sources.available) return false;
-  return sources.url ?? sources.stored ?? sources.reducedMotion;
+  return sources.url ?? sources.stored ?? (sources.server === "off" ? false : sources.reducedMotion);
 }
 
 export function safeEligible(entry: PresetEntry): boolean {

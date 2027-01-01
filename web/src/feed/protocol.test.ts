@@ -99,6 +99,10 @@ describe("text messages", () => {
       extensions: ["presets", "artwork"],
       audio: { sampleRate: 22_050, channels: 2, frameSamples: 1024 },
       flags: {},
+      defaults: null,
+    });
+    expect(parseMessage(JSON.stringify(server["hello with defaults"]))).toMatchObject({
+      defaults: (server["hello with defaults"] as { defaults: unknown }).defaults,
     });
   });
 

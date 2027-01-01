@@ -107,6 +107,27 @@ describe("PhysualizerFeed", () => {
     expect(sockets[0]!.sent[0]).toEqual({ type: "client/hello", protocol: [1] });
   });
 
+  it("passes the server defaults of the hello on", () => {
+    const seen: unknown[] = [];
+    const sockets: FakeSocket[] = [];
+    const feed = new PhysualizerFeed({
+      url: "ws://ma/physualizer/ws",
+      token: null,
+      player: null,
+      createSocket: (url) => {
+        const socket = new FakeSocket(url);
+        sockets.push(socket);
+        return socket;
+      },
+      handlers: { onDefaults: (value) => seen.push(value) },
+    });
+    feed.start();
+    sockets[0]!.open();
+    sockets[0]!.text(server["hello with defaults"]);
+    sockets[0]!.text(server["hello"]);
+    expect(seen).toEqual([(server["hello with defaults"] as { defaults: unknown }).defaults, null]);
+  });
+
   it("passes the flags of the server's hello on", () => {
     const { feed, sockets, flags } = setup();
     feed.start();
