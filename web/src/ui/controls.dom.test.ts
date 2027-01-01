@@ -236,9 +236,16 @@ describe("hud state", () => {
     expect(new Hud(t, () => true, () => undefined).studioLink()).toBeNull();
   });
 
-  it("leaves out actions that are not available", () => {
-    const controls = new Hud(t, (action) => action !== "player", () => undefined);
-    expect([...controls.element.querySelectorAll(".label")].map((l) => l.textContent)).not.toContain("Stay on this player");
+  it("leaves out actions that are not available, and shows them once they are", () => {
+    let studio = false;
+    const controls = new Hud(t, (action) => action !== "player" && (action !== "studio" || studio), () => undefined, undefined, { studio: () => "studio.html" });
+    const shown = () => [...controls.element.querySelectorAll(".label")].filter((l) => !l.closest("[hidden]")).map((l) => l.textContent);
+    expect(shown()).not.toContain("Stay on this player");
+    expect(controls.studioLink()?.hidden).toBe(true);
+    studio = true;
+    controls.refreshAvailable();
+    expect(controls.studioLink()?.hidden).toBe(false);
+    expect(shown()).not.toContain("Stay on this player");
   });
 });
 

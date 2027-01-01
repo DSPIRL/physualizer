@@ -1018,6 +1018,7 @@ async function main(): Promise<void> {
     flushControls();
   };
   const controlsHud = chrome ? new Hud(t, available, run, () => flushControls(), { studio: studioHref }) : null;
+  desktopQuery?.addEventListener("change", () => controlsHud?.refreshAvailable());
   if (controlsHud) controls.append(controlsHud.element);
   const playersButton = controlsHud && flags.enabled("player_picker") ? controlsHud.addButton("speakers", "hud.choose_player", openPlayers) : null;
   if (playersButton) {

@@ -147,7 +147,7 @@ export class Hud {
 
   constructor(
     private readonly t: Translator,
-    available: (action: Action) => boolean,
+    private readonly available: (action: Action) => boolean,
     onAction: (action: Action) => void,
     private readonly onEngage: () => void = () => undefined,
     links: Partial<Record<Action, () => string>> = {},
@@ -195,7 +195,6 @@ export class Hud {
     bar.setAttribute("aria-label", t.t("hud.controls"));
     bar.append(this.zones.transport, menu, this.more);
     for (const spec of BUTTONS) {
-      if (!available(spec.action)) continue;
       const href = links[spec.action];
       const button = href
         ? this.link(spec.icon, spec.label, href)
@@ -206,7 +205,7 @@ export class Hud {
       this.buttons.set(spec.action, button);
       this.zones[spec.zone].append(button);
     }
-    this.syncMore();
+    this.refreshAvailable();
     root.append(chip, bar);
     root.addEventListener("keydown", (event) => this.onKey(event));
     root.addEventListener("pointerenter", (event) => {
@@ -231,8 +230,14 @@ export class Hud {
     if (this.menuOpen && !(event.target instanceof Node && this.element.contains(event.target))) this.closeMenu(false);
   };
 
+  refreshAvailable(): void {
+    for (const [action, button] of this.buttons) button.hidden = !this.available(action);
+    this.syncMore();
+  }
+
   private syncMore(): void {
-    this.more.hidden = !this.zones.tools.hasChildNodes() && !this.zones.display.hasChildNodes();
+    const shown = (zone: HTMLElement) => [...zone.children].some((child) => !(child as HTMLElement).hidden);
+    this.more.hidden = !shown(this.zones.tools) && !shown(this.zones.display);
   }
 
   get engaged(): boolean {
