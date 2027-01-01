@@ -1089,6 +1089,7 @@ a.onboarding-dismiss {
 body.embed .onboarding,
 body.kiosk .onboarding,
 body:has(#overlay.modal) .onboarding,
+body:has(.app-card) .onboarding:not(.app-card),
 body:has(.onboarding) #ambient {
   display: none;
 }
