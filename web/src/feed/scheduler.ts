@@ -47,3 +47,23 @@ export class FrameScheduler<T extends Timestamped> {
     this.frames = [];
   }
 }
+
+export class Freshness {
+  private lastUs: number | null = null;
+
+  constructor(private readonly limitUs = 1_000_000) {}
+
+  note(timestampUs: number): void {
+    this.lastUs = this.lastUs === null ? timestampUs : Math.max(this.lastUs, timestampUs);
+  }
+
+  expired(serverNowUs: number): boolean {
+    if (this.lastUs === null || serverNowUs - this.lastUs <= this.limitUs) return false;
+    this.lastUs = null;
+    return true;
+  }
+
+  clear(): void {
+    this.lastUs = null;
+  }
+}

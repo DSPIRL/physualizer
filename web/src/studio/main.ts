@@ -11,7 +11,8 @@ import { ShaderError } from "../engine/gl";
 import { Renderer } from "../engine/renderer";
 import { PhysualizerFeed, type PhysualizerFeedState } from "../feed/physualizer";
 import { type ArtworkFrame, waveformChannels } from "../feed/protocol";
-import { FrameScheduler } from "../feed/scheduler";
+import { AnalysisResampler } from "../analysis/resample";
+import { Freshness, FrameScheduler } from "../feed/scheduler";
 import { physualizerFeedUrl } from "../feed/url";
 import { adoptServerFlags, parseFlagParam, resolveFlags, storedServerFlags } from "../flags";
 import { createContext } from "../gl/context";
@@ -815,6 +816,8 @@ function start(
   const waveforms = new FrameScheduler<AudioBlock>();
   const serverBeats = new FrameScheduler<{ readonly timestampUs: number; readonly downbeat: boolean }>({ maxLateUs: 200_000 });
   const rate = new SampleRateEstimator();
+  const resampler = new AnalysisResampler();
+  const freshness = new Freshness();
   const signal = new TestSignalSource("kick");
   let audio: AudioChoice = "kick";
   let feedState: PhysualizerFeedState = "stopped";
@@ -830,16 +833,21 @@ function start(
     tempoBpm = result.tempoBpm;
     if (audio === "live" && beatSource.accepts("estimated")) for (const hit of result.beats) beat.hit(hit.downbeat);
   };
-  const resetAudio = () => {
-    waveforms.clear();
-    serverBeats.clear();
-    rate.reset();
-    beat.reset();
-    beatSource.reset();
+  const clearFeatures = () => {
     features = SILENT_FEATURES;
     waveform = new Float32Array(WAVEFORM_POINTS * 2);
     spectrum = new Float32Array(SPECTRUM_BINS);
     tempoBpm = null;
+  };
+  const resetAudio = () => {
+    waveforms.clear();
+    resampler.reset();
+    freshness.clear();
+    serverBeats.clear();
+    rate.reset();
+    beat.reset();
+    beatSource.reset();
+    clearFeatures();
     configuredRate = 0;
     generation += 1;
     send({ type: "reset" });
@@ -963,7 +971,9 @@ function start(
       token,
       player: context.player,
       handlers: {
-        onWaveform: (frame) => waveforms.push({ timestampUs: frame.endUs, sampleRate: frame.sampleRate, ...waveformChannels(frame) }),
+        onWaveform: (frame) => {
+          for (const block of resampler.push(waveformChannels(frame), frame.sampleRate, frame.endUs)) waveforms.push(block);
+        },
         onBeat: (frame) => {
           beatSource.noteServerBeat();
           serverBeats.push(frame);
@@ -1057,7 +1067,13 @@ function start(
       source = beatSource.source;
       const serverNow = feed?.clock.toServer(Math.round(nowMs * 1000)) ?? null;
       if (serverNow !== null) {
+        if (freshness.expired(serverNow)) {
+          clearFeatures();
+          generation += 1;
+          send({ type: "reset" });
+        }
         for (const block of waveforms.drainDue(serverNow)) {
+          freshness.note(block.timestampUs);
           configure(block.sampleRate || rate.observe(block.timestampUs));
           const transfer: Transferable[] = [block.samples.buffer];
           if (block.right) transfer.push(block.right.buffer);

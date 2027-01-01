@@ -1,5 +1,6 @@
 import { Analyzer } from "../src/analysis/analyzer";
 import { FeatureExtractor } from "../src/analysis/features";
+import { ANALYSIS_RATE, AnalysisResampler } from "../src/analysis/resample";
 import { compile, type RunResult } from "../src/expr";
 import { componentCount } from "../src/expr/types";
 import { LegacyAudio } from "../src/legacy/audio";
@@ -184,18 +185,21 @@ export function cpuWorkloads(): Workload[] {
     checksum: () => analysisChecksum,
   });
   for (const rate of [44_100, 48_000]) {
-    const native = new Analyzer();
-    native.handle({ type: "configure", sampleRate: rate });
+    const resampled = new Analyzer();
+    resampled.handle({ type: "configure", sampleRate: ANALYSIS_RATE });
+    const resampler = new AnalysisResampler();
     const mono = syntheticPcm(1024, rate).map((v) => Math.round(v * 127) / 128);
-    let nativeChecksum = 0;
+    let resampledChecksum = 0;
     workloads.push({
-      name: `analysis/mono u8 1024 @ ${rate} Hz`,
-      detail: `one Analyzer.handle block (${(1024 / rate * 1000).toFixed(2)} ms of the visualizer waveform), one FFT, features, beat tracking, output allocation; excludes worker transfer`,
+      name: `analysis/mono u8 1024 @ ${rate} Hz resampled to 22050 Hz`,
+      detail: `one visualizer waveform frame (${(1024 / rate * 1000).toFixed(2)} ms): AnalysisResampler.push with the anti-alias filter, then Analyzer.handle for every complete 1024-sample block it yields (about ${(ANALYSIS_RATE / rate).toFixed(2)} per frame); excludes worker transfer`,
       step(frame) {
-        const output = native.handle({ type: "block", timestampUs: frame * 1024 / rate * 1e6, samples: mono });
-        nativeChecksum = output?.result.features.levels.rms.value ?? 0;
+        for (const block of resampler.push({ samples: mono }, rate, (frame + 1) * 1024 / rate * 1e6)) {
+          const output = resampled.handle({ type: "block", timestampUs: block.timestampUs, samples: block.samples });
+          resampledChecksum = output?.result.features.levels.rms.value ?? resampledChecksum;
+        }
       },
-      checksum: () => nativeChecksum,
+      checksum: () => resampledChecksum,
     });
   }
   const audio = new LegacyAudio();

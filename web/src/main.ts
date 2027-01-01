@@ -4,6 +4,7 @@ import "./ui/styles/viewer.css";
 import { ArtworkLoader } from "./ui/artwork";
 import { SILENT_FEATURES, SPECTRUM_BINS, WAVEFORM_POINTS, type AudioFeatures } from "./analysis/features";
 import type { AnalysisRequest, AnalysisResult } from "./analysis/protocol";
+import { AnalysisResampler } from "./analysis/resample";
 import { SampleRateEstimator } from "./analysis/sampleRate";
 import { spawnAnalysis } from "./analysis/host";
 import AnalysisWorker from "./analysis/worker?worker&inline";
@@ -18,7 +19,7 @@ import type { ServerClock } from "./feed/clock";
 import { idleStreamState, PhysualizerFeed, type PhysualizerFeedState } from "./feed/physualizer";
 import { waveformChannels } from "./feed/protocol";
 import { capabilityReport } from "./feed/report";
-import { FrameScheduler } from "./feed/scheduler";
+import { Freshness, FrameScheduler } from "./feed/scheduler";
 import { FetchSocket, frameFeedUrl } from "./feed/stream";
 import { physualizerFeedUrl } from "./feed/url";
 import { adoptServerFlags, parseFlagParam, resolveFlags, storeDisplayFlag, storedDisplayFlags, storedServerFlags } from "./flags";
@@ -326,6 +327,8 @@ async function main(): Promise<void> {
   const beats = new FrameScheduler<BeatHit>({ maxLateUs: 200_000 });
   const beatTimes = new BeatHistory();
   const rate = new SampleRateEstimator();
+  const resampler = new AnalysisResampler();
+  const freshness = new Freshness();
   const beat = new BeatPulse();
   const beatSource = new BeatSourceSelector(flags.enabled("beat_estimation"));
   const worker = spawnAnalysis(() => new AnalysisWorker());
@@ -362,17 +365,22 @@ async function main(): Promise<void> {
   const send = (request: AnalysisRequest, transfer: Transferable[] = []) =>
     worker.postMessage(request.type === "block" ? { ...request, generation } : request, transfer);
 
+  const clearFeatures = () => {
+    features = SILENT_FEATURES;
+    waveform = new Float32Array(WAVEFORM_POINTS * 2);
+    spectrum = new Float32Array(SPECTRUM_BINS);
+    tempoBpm = null;
+  };
   const resetStream = () => {
     waveforms.clear();
+    resampler.reset();
+    freshness.clear();
     beats.clear();
     beatTimes.clear();
     rate.reset();
     beat.reset();
     beatSource.reset();
-    features = SILENT_FEATURES;
-    waveform = new Float32Array(WAVEFORM_POINTS * 2);
-    spectrum = new Float32Array(SPECTRUM_BINS);
-    tempoBpm = null;
+    clearFeatures();
     legacyAudio?.clear();
     generation += 1;
     send({ type: "reset" });
@@ -472,7 +480,9 @@ async function main(): Promise<void> {
         token: needsToken ? token : null,
         player: requested.player,
         handlers: {
-          onWaveform: (frame) => waveforms.push({ timestampUs: frame.endUs, sampleRate: frame.sampleRate, ...waveformChannels(frame) }),
+          onWaveform: (frame) => {
+            for (const block of resampler.push(waveformChannels(frame), frame.sampleRate, frame.endUs)) waveforms.push(block);
+          },
           onBeat: (frame) => {
             beatSource.noteServerBeat();
             beats.push(frame);
@@ -1137,7 +1147,14 @@ async function main(): Promise<void> {
     const serverNow = feed?.clock.toServer(Math.round(nowMs * 1000)) ?? null;
     if (serverNow !== null) {
       const playhead = serverNow - syncOffsetMs * 1000;
+      if (freshness.expired(playhead)) {
+        clearFeatures();
+        legacyAudio?.clear();
+        generation += 1;
+        send({ type: "reset" });
+      }
       for (const block of waveforms.drainDue(playhead)) {
+        freshness.note(block.timestampUs);
         const sampleRate = block.sampleRate ?? rate.observe(block.timestampUs);
         if (sampleRate !== configuredRate) {
           configuredRate = sampleRate;
