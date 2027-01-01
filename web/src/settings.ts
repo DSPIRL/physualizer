@@ -83,3 +83,57 @@ export function holdForDefaults(onHello: (received: unknown) => void, onTimeout:
     },
   };
 }
+
+export interface PolicyHandlers {
+  readonly lock: (locked: boolean) => void;
+  readonly first?: (defaults: ServerDefaults | null) => void;
+  readonly changed?: () => void;
+}
+
+export class ServerPolicy {
+  private known: ServerDefaults | null;
+  private holding: { receive(received: unknown): boolean } | null = null;
+
+  constructor(
+    private readonly storage: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null,
+    private readonly handlers: PolicyHandlers,
+  ) {
+    this.known = storedServerDefaults(storage);
+  }
+
+  get defaults(): ServerDefaults | null {
+    return this.known;
+  }
+
+  get locked(): boolean {
+    return this.known?.safeMode === "always";
+  }
+
+  hold(reveal: () => void, waitMs = FIRST_DEFAULTS_WAIT_MS): boolean {
+    if (this.known) return false;
+    this.holding = holdForDefaults(
+      (received) => {
+        this.handlers.first?.(parseServerDefaults(received));
+        reveal();
+      },
+      reveal,
+      waitMs,
+    );
+    return true;
+  }
+
+  receive(received: unknown): void {
+    const stored = adoptServerDefaults(this.storage, this.known, received);
+    const wasLocked = this.locked;
+    this.known = parseServerDefaults(received);
+    if (this.locked !== wasLocked) this.handlers.lock(this.locked);
+    if (this.holding?.receive(received)) return;
+    if (stored) this.handlers.changed?.();
+  }
+}
+
+export function guardStage(stage: { setFlashLimit(enabled: boolean): void }, storage: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null): ServerPolicy {
+  const policy = new ServerPolicy(storage, { lock: (locked) => stage.setFlashLimit(locked) });
+  stage.setFlashLimit(policy.locked);
+  return policy;
+}

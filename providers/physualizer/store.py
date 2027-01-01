@@ -49,7 +49,6 @@ MAX_REF = 200
 MAX_SLUG = 48
 FALLBACK_SLUG = "preset"
 
-DISPLAY_FORMAT = 2
 DISPLAY_DEFAULTS: dict[str, Any] = {
     "mode": "manual",
     "timer_seconds": 60,
@@ -553,15 +552,9 @@ class PresetStore:
         return [*bundled, *users]
 
     def _chosen(self, display_id: str) -> dict[str, Any]:
-        """Return the settings a display chose itself; older rows count only non-defaults."""
+        """Return the settings a display chose itself."""
         stored = self._displays.get(display_id, {})
-        if stored.get("format") == DISPLAY_FORMAT:
-            return {key: stored[key] for key in DISPLAY_DEFAULTS if key in stored}
-        return {
-            key: stored[key]
-            for key, value in DISPLAY_DEFAULTS.items()
-            if key in stored and stored[key] != value
-        }
+        return {key: stored[key] for key in DISPLAY_DEFAULTS if key in stored}
 
     def display(self, display_id: Any, defaults: dict[str, Any] | None = None) -> dict[str, Any]:
         """
@@ -592,7 +585,7 @@ class PresetStore:
             chosen = {**self._chosen(display_id), **changes}
             displays = {
                 **{k: v for k, v in self._displays.items() if k != display_id},
-                display_id: {**chosen, "format": DISPLAY_FORMAT, "seen": int(time.time())},
+                display_id: {**chosen, "seen": int(time.time())},
             }
             while len(displays) > MAX_DISPLAYS:
                 oldest = min(displays, key=lambda k: displays[k].get("seen", 0))

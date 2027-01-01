@@ -72,21 +72,23 @@ async def test_display_server_defaults(store: PresetStore) -> None:
         "mode": "manual",
     }
     stored = json.loads(store.displays_path.read_text())["wall-1"]
-    assert set(stored) == {"sync_offset_ms", "mode", "format", "seen"}
+    assert set(stored) == {"sync_offset_ms", "mode", "seen"}
 
 
-async def test_older_display_rows_keep_only_real_choices(tmp_path: Path) -> None:
-    """Rows written before server defaults count a built-in default value as not chosen."""
+async def test_older_display_rows_keep_every_choice(tmp_path: Path) -> None:
+    """Rows written before server defaults keep every stored field as the display's own."""
     root = tmp_path / "data"
     root.mkdir()
     legacy = {**DISPLAY_DEFAULTS, "last_preset_id": "bundled:demo", "seen": 1}
     (root / "displays.json").write_bytes(dumps({"wall-1": legacy}))
     store = PresetStore(root, logging.getLogger("test"))
     await store.load()
-    assert store.display("wall-1", {"mode": "timer", "last_preset_id": "bundled:other"}) == {
-        **DISPLAY_DEFAULTS,
-        "mode": "timer",
-        "last_preset_id": "bundled:demo",
+    defaults = {"mode": "timer", "favourites_only": True, "last_preset_id": "bundled:other"}
+    expected = {**DISPLAY_DEFAULTS, "last_preset_id": "bundled:demo"}
+    assert store.display("wall-1", defaults) == expected
+    assert await store.set_display("wall-1", {"sync_offset_ms": 20}, defaults) == {
+        **expected,
+        "sync_offset_ms": 20,
     }
 
 

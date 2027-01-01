@@ -22,6 +22,7 @@ import { ENGINE_CAPABILITIES, type Preset, presetUsesShaders } from "../preset/f
 import { PresetLibrary } from "../preset/library";
 import { layerConfig, type PresetEntry, type RuntimeProblem } from "../preset/runtime";
 import { Stage } from "../preset/stage";
+import { guardStage } from "../settings";
 import { exportPreset, PresetApi } from "../presets/api";
 import { loadBundledFont } from "../text";
 import { bundledShaderSet, usesOnlyBundledShaders } from "../ui/customizerModel";
@@ -304,6 +305,7 @@ function start(
       showDiagnostics();
     },
   });
+  const serverPolicy = guardStage(stage, storage);
 
   let editable = new Set<string>();
   const doc = new StudioDocument(fallback.preset);
@@ -967,6 +969,7 @@ function start(
           if (audio === "live") resetAudio();
         },
         onFlags: onServerFlags,
+        onDefaults: (received) => serverPolicy.receive(received),
         onArtwork: (frame) => {
           if (feed !== client) return;
           liveArtwork = frame;
@@ -1015,10 +1018,10 @@ function start(
     });
   });
   if (flags.enabled("feed_physualizer")) {
-    if (context.mode !== "route") connect(null);
-    else {
-      const token = rememberedToken(storage);
-      if (token) connect(token);
+    const token = context.mode === "route" ? rememberedToken(storage) : null;
+    if (context.mode !== "route" || token) {
+      if (resolveFlags(storedServerFlags(storage)).enabled("server_defaults") && serverPolicy.hold(() => (canvas.style.visibility = ""))) canvas.style.visibility = "hidden";
+      connect(token);
     }
   }
   updateButtons();

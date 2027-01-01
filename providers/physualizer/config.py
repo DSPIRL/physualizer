@@ -146,6 +146,8 @@ def config_entries(
             type=ConfigEntryType.BOOLEAN,
             default_value=False,
             required=False,
+            depends_on="switch_mode",
+            depends_on_value_not="manual",
         ),
         ConfigEntry(
             key="safe_mode",
@@ -175,7 +177,7 @@ def config_entries(
             options=[ConfigValueOption(value) for value in (DEFAULT, ON, OFF)],
             category="advanced",
             advanced=True,
-            hidden=plain and name != SETTINGS_FLAG,
+            hidden=plain,
         )
         for name in FLAGS
     )

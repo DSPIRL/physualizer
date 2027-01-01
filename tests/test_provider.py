@@ -90,7 +90,7 @@ async def test_display_default_settings(mass: MusicAssistant) -> None:
     texts = loads((PROVIDER / "strings.json").read_bytes())["config_entries"]
     main = ["default_preset", "switch_mode", "switch_timer", "favourites_only", "safe_mode"]
     shown = [key for key, entry in entries.items() if key in texts and not entry.hidden]
-    assert shown == [*main, *FLAG_SETTINGS, "flag_server_defaults"]
+    assert shown == [*main, *FLAG_SETTINGS]
     for key in shown:
         assert texts[key]["label"]
         assert texts[key]["description"]
@@ -110,6 +110,8 @@ async def test_display_default_settings(mass: MusicAssistant) -> None:
         "switch_mode",
         "timer",
     )
+    favourites = entries["favourites_only"]
+    assert (favourites.depends_on, favourites.depends_on_value_not) == ("switch_mode", "manual")
     assert entries["safe_mode"].default_value == "device"
     assert set(texts["safe_mode"]["options"]) == {"off", "device", "always"}
     provider = cast("Any", mass.get_provider(instance_id))

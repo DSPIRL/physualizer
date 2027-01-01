@@ -1,12 +1,26 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import fixtures from "../../tests/fixtures/protocol_v1.json";
 import { sanitizeSwitch } from "./preset/policy";
-import { adoptServerDefaults, FIRST_DEFAULTS_WAIT_MS, holdForDefaults, parseServerDefaults, SERVER_DEFAULTS_KEY, startPreset, storedServerDefaults, withServerSwitch } from "./settings";
+import { adoptServerDefaults, FIRST_DEFAULTS_WAIT_MS, guardStage, holdForDefaults, parseServerDefaults, SERVER_DEFAULTS_KEY, ServerPolicy, startPreset, storedServerDefaults, withServerSwitch } from "./settings";
 import { initialSafeMode } from "./ui/safety";
 
 const server = Object.fromEntries(fixtures.server.map((entry) => [entry.name, entry.message]));
 const sent = (server["hello with defaults"] as { defaults: unknown }).defaults;
 const defaults = parseServerDefaults(sent)!;
+
+const device = { ...(sent as object), safe_mode: "device" };
+
+class BrokenStorage {
+  getItem(): string | null {
+    throw new Error("blocked");
+  }
+  setItem(): void {
+    throw new Error("blocked");
+  }
+  removeItem(): void {
+    throw new Error("blocked");
+  }
+}
 
 class MemoryStorage {
   readonly items = new Map<string, string>();
@@ -106,5 +120,80 @@ describe("first visit hold", () => {
   it("starts in Safe Mode when the first hello requires it, whatever the display chose", () => {
     const required = parseServerDefaults(sent)!;
     expect(initialSafeMode({ available: true, url: false, stored: false, reducedMotion: false, server: required.safeMode })).toBe(true);
+  });
+});
+
+describe("server Safe Mode policy", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const watch = (storage: ConstructorParameters<typeof ServerPolicy>[0]) => {
+    const events: string[] = [];
+    const policy = new ServerPolicy(storage, {
+      lock: (locked) => events.push(locked ? "lock" : "unlock"),
+      first: (received) => events.push(`first ${received?.safeMode ?? "none"}`),
+      changed: () => events.push("changed"),
+    });
+    return { policy, events };
+  };
+
+  it("keeps a cached always-on policy locked from the start, whatever the flags or address say", () => {
+    const storage = new MemoryStorage();
+    adoptServerDefaults(storage, null, sent);
+    const { policy } = watch(storage);
+    expect(policy.locked).toBe(true);
+    expect(initialSafeMode({ available: false, url: false, stored: false, reducedMotion: false, server: policy.locked ? "always" : "device" })).toBe(true);
+  });
+
+  it("locks Safe Mode on the first hello before revealing the stage", () => {
+    vi.useFakeTimers();
+    const { policy, events } = watch(new MemoryStorage());
+    expect(policy.hold(() => events.push("reveal"))).toBe(true);
+    policy.receive(sent);
+    expect(events).toEqual(["lock", "first always", "reveal"]);
+    policy.receive(sent);
+    expect(events).toHaveLength(3);
+  });
+
+  it("locks Safe Mode at once when the hello comes after the wait", () => {
+    vi.useFakeTimers();
+    const { policy, events } = watch(new MemoryStorage());
+    policy.hold(() => events.push("reveal"));
+    vi.advanceTimersByTime(FIRST_DEFAULTS_WAIT_MS);
+    policy.receive(sent);
+    expect(events).toEqual(["reveal", "lock", "changed"]);
+    expect(policy.locked).toBe(true);
+  });
+
+  it("locks Safe Mode in memory when storage throws and the hello is late", () => {
+    vi.useFakeTimers();
+    const { policy, events } = watch(new BrokenStorage());
+    expect(policy.hold(() => events.push("reveal"))).toBe(true);
+    vi.advanceTimersByTime(FIRST_DEFAULTS_WAIT_MS);
+    policy.receive(sent);
+    expect(events).toEqual(["reveal", "lock"]);
+    expect(policy.locked).toBe(true);
+    policy.receive(device);
+    expect(events).toEqual(["reveal", "lock", "unlock"]);
+  });
+
+  it("does not hold a display that already knows the server policy", () => {
+    const storage = new MemoryStorage();
+    adoptServerDefaults(storage, null, device);
+    expect(watch(storage).policy.hold(() => undefined)).toBe(false);
+  });
+
+  it("limits flashes in the Studio preview while the server requires Safe Mode", () => {
+    const limits: boolean[] = [];
+    const stage = { setFlashLimit: (enabled: boolean) => limits.push(enabled) };
+    const policy = guardStage(stage, new BrokenStorage());
+    policy.receive(sent);
+    policy.receive(device);
+    expect(limits).toEqual([false, true, false]);
+    const cached = new MemoryStorage();
+    adoptServerDefaults(cached, null, sent);
+    guardStage(stage, cached);
+    expect(limits.at(-1)).toBe(true);
   });
 });

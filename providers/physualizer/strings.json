@@ -8,7 +8,7 @@
       "label": "Start preset",
       "description": "The preset a new display, or one that has not picked a preset yet, starts on.",
       "options": {
-        "none": "None (the built-in start preset)"
+        "none": "Default (built-in preset)"
       }
     },
     "switch_mode": {
@@ -25,12 +25,12 @@
       "description": "How long each preset stays on screen when auto-switch is on a timer, from 5 to 3600 seconds."
     },
     "favourites_only": {
-      "label": "Favourites only",
+      "label": "Auto-switch favourites only",
       "description": "Auto-switch only between favourite presets."
     },
     "safe_mode": {
       "label": "Safe Mode",
-      "description": "Bundled presets only, flash limiting and no camera shake. Follow device turns it on when a device asks for reduced motion; Always on is enforced and displays cannot turn it off.",
+      "description": "Built-in presets only, fewer large-area flashes and no camera shake. It reduces flashes and motion but cannot guarantee protection against all flashing patterns. Follow device turns it on when a device asks for reduced motion; Always on is enforced and displays cannot turn it off.",
       "options": {
         "off": "Off",
         "device": "Follow device",
@@ -43,7 +43,7 @@
     },
     "show_studio": {
       "label": "Show Studio",
-      "description": "Offer the preset Studio on desktop browsers."
+      "description": "Show the preset editor (Studio) on desktop browsers."
     },
     "own_shaders": {
       "label": "Custom shaders",
@@ -51,7 +51,7 @@
     },
     "milkdrop_presets": {
       "label": "MilkDrop presets",
-      "description": "Play imported MilkDrop presets and offer their import. Needs the preset store."
+      "description": "Play imported MilkDrop presets and offer their import."
     },
     "track_info": {
       "label": "Track info in presets",
