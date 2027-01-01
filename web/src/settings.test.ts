@@ -229,6 +229,7 @@ describe("injected server policy", () => {
     expect(injectedPolicy(page(null))).toBeNull();
     expect(injectedPolicy(page("{"))).toBeNull();
     expect(injectedPolicy(page("[]"))).toBeNull();
+    expect(injectedPolicy(page(JSON.stringify({ defaults: null, flags: { hud: false } })))).toEqual({ defaults: null, flags: { hud: false } });
   });
 
   it("locks Safe Mode before the first frame without any feed and replaces a stale cache", () => {

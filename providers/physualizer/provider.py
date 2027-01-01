@@ -125,7 +125,10 @@ class PhysualizerProvider(PluginProvider):
 
     def _policy(self) -> dict[str, Any]:
         """Return the server policy a served page reads before its first frame."""
-        return {"defaults": server_defaults(self.config.get_value)}
+        return {
+            "defaults": server_defaults(self.config.get_value),
+            "flags": flag_overrides(self.config.get_value),
+        }
 
     async def _handle_route_ws(self, request: web.Request) -> web.WebSocketResponse:
         """Serve the viewer WebSocket on the provider's own route; the first message is auth."""

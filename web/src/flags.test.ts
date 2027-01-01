@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adoptServerFlags, parseFlagParam, resolveFlags, resolveValues, SERVER_FLAGS_KEY, storeDisplayFlag, storedDisplayFlags, storedServerFlags } from "./flags";
+import { adoptServerFlags, injectedServerFlags, parseFlagParam, resolveFlags, resolveValues, SERVER_FLAGS_KEY, storeDisplayFlag, storedDisplayFlags, storedServerFlags } from "./flags";
 import { forgetDisplayChoices } from "./settings";
 
 describe("parseFlagParam", () => {
@@ -101,6 +101,18 @@ describe("server flags", () => {
     expect(adoptServerFlags(storage, applied, {}, { low_power: false }, display)).toBe(false);
     expect(resolveFlags({}, display, parseFlagParam("-low_power")).enabled("low_power")).toBe(false);
     expect(storeDisplayFlag(null, "low_power", true)).toBe(false);
+  });
+
+  it("come from the served page first, even where nothing can be kept", () => {
+    const storage = memory();
+    storage.setItem(SERVER_FLAGS_KEY, JSON.stringify({ particles: false }));
+    expect(injectedServerFlags(storage, undefined)).toEqual({ particles: false });
+    expect(injectedServerFlags(storage, { app_audio: false, future_flag: true })).toEqual({ app_audio: false });
+    expect(storedServerFlags(storage)).toEqual({ app_audio: false });
+    expect(injectedServerFlags(null, { hud: false })).toEqual({ hud: false });
+    const throwing = { getItem: () => null, setItem: () => { throw new Error("denied"); } };
+    expect(injectedServerFlags(throwing, { hud: false })).toEqual({ hud: false });
+    expect(resolveFlags(injectedServerFlags(null, { frame_feed: false })).enabled("frame_polling")).toBe(false);
   });
 
   it("never ask for a reload when they cannot be kept", () => {

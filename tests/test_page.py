@@ -65,7 +65,7 @@ async def _get(session: aiohttp.ClientSession, url: str, mode: str | None) -> tu
         body = await response.text()
         found = POLICY.search(body)
         assert found is not None
-        assert json.loads(found.group(1)) == {"defaults": DEFAULTS}
+        assert json.loads(found.group(1)) == {"defaults": DEFAULTS, "flags": {}}
         stripped = body[: found.start()] + body[found.end() :]
         return stripped, ", ".join(response.headers.getall("Content-Security-Policy", []))
 

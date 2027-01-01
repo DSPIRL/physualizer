@@ -112,7 +112,16 @@ export const FLAG_DEFINITIONS = {
   },
   frame_feed: {
     default: true,
-    description: "In the Music Assistant app's page frame, stream audio and the preset store over the app's relayed requests.",
+    description: "In the Music Assistant app's page frame, reach the track, artwork, player choice and preset store over the app's relayed requests.",
+  },
+  app_audio: {
+    default: true,
+    description: "In the Music Assistant app's page frame, take the audio from the app's own visualizer connection; off streams it over the relayed requests.",
+  },
+  frame_polling: {
+    default: true,
+    dependsOn: ["frame_feed"],
+    description: "In the app's page frame, poll for the track, artwork and preset changes when the app can not stream the relayed requests, as over Remote Access.",
   },
   low_power: {
     default: false,
@@ -201,6 +210,17 @@ function storedFlags(storage: Pick<Storage, "getItem"> | null, key: string): Fla
 
 export function storedServerFlags(storage: Pick<Storage, "getItem"> | null): FlagOverrides {
   return storedFlags(storage, SERVER_FLAGS_KEY);
+}
+
+export function injectedServerFlags(storage: FlagStorage | null, injected: unknown): FlagOverrides {
+  if (injected === undefined) return storedServerFlags(storage);
+  const flags = knownFlags(injected);
+  try {
+    storage?.setItem(SERVER_FLAGS_KEY, JSON.stringify(flags));
+  } catch {
+    return flags;
+  }
+  return flags;
 }
 
 export function storedDisplayFlags(storage: Pick<Storage, "getItem"> | null): FlagOverrides {

@@ -23,7 +23,7 @@ import { capabilityReport } from "./feed/report";
 import { Freshness, FrameScheduler } from "./feed/scheduler";
 import { FetchSocket, frameFeedUrl } from "./feed/stream";
 import { physualizerFeedUrl } from "./feed/url";
-import { adoptServerFlags, parseFlagParam, resolveFlags, storeDisplayFlag, storedDisplayFlags, storedServerFlags } from "./flags";
+import { adoptServerFlags, injectedServerFlags, parseFlagParam, resolveFlags, storeDisplayFlag, storedDisplayFlags } from "./flags";
 import { createTranslator } from "./i18n";
 import { importPanel, LegacyAudio, legacyFactory } from "./legacy";
 import { DEFAULT_PALETTE, type PaletteColours, type StreamState } from "./preset/bindings";
@@ -91,7 +91,9 @@ async function main(): Promise<void> {
   const storage = safeLocalStorage();
   const urlFlags = parseFlagParam(located.flagParam);
   const displayFlags = storedDisplayFlags(storage);
-  const flags = resolveFlags(storedServerFlags(storage), displayFlags, urlFlags);
+  const injected = injectedPolicy(document);
+  const serverFlags = injectedServerFlags(storage, injected?.flags);
+  const flags = resolveFlags(serverFlags, displayFlags, urlFlags);
   const context = withIngress(located, flags.enabled("ingress"));
   const onServerFlags = (received: unknown) => {
     if (adoptServerFlags(storage, flags, urlFlags, received, storedDisplayFlags(storage))) location.reload();
@@ -102,7 +104,7 @@ async function main(): Promise<void> {
     changed: () => {
       if (flags.enabled("server_defaults")) location.reload();
     },
-  }, injectedPolicy(document));
+  }, injected);
   let serverDefaults = flags.enabled("server_defaults") ? serverPolicy.defaults : null;
   const onServerDefaults = (received: unknown) => serverPolicy.receive(received);
   const t = createTranslator({ url: context.lang, storage, languages: navigator.languages ?? [navigator.language] });
@@ -301,7 +303,7 @@ async function main(): Promise<void> {
     if (!switchingOverridden(context.switching)) policy.settings = sanitizeSwitch(withServerSwitch(context.switching, next));
     if (!context.preset && next.preset && allowed(library.find(next.preset))) select(next.preset, false);
   };
-  if (resolveFlags(storedServerFlags(storage)).enabled("server_defaults") && serverPolicy.hold(revealStage)) canvas.style.visibility = "hidden";
+  if (resolveFlags(serverFlags).enabled("server_defaults") && serverPolicy.hold(revealStage)) canvas.style.visibility = "hidden";
 
   if (context.framed && !frameFeed) board.set("app", { id: "framed" });
   else if (!source) board.set("app", { id: "no_feed" });
@@ -823,7 +825,7 @@ async function main(): Promise<void> {
     });
     refreshBrowser();
     flushControls();
-    if (resolveFlags(storedServerFlags(storage), urlFlags).enabled("low_power") !== lowPower) location.reload();
+    if (resolveFlags(serverFlags, urlFlags).enabled("low_power") !== lowPower) location.reload();
   };
   const openBrowser = () => {
     const browser: PresetBrowser = new PresetBrowser({

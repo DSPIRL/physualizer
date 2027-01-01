@@ -238,8 +238,26 @@
       }
     },
     "flag_frame_feed": {
-      "label": "Live audio in the app's page",
-      "description": "Stream live audio and the preset store to the page Music Assistant shows in its own frame, over the app's relayed requests. A display's flags address parameter still wins.",
+      "label": "Player and presets in the app's page",
+      "description": "Reach the track, artwork, player choice and preset store from the page Music Assistant shows in its own frame, over the app's relayed requests. A display's flags address parameter still wins.",
+      "options": {
+        "default": "Default",
+        "on": "On",
+        "off": "Off"
+      }
+    },
+    "flag_app_audio": {
+      "label": "App audio in the app's page",
+      "description": "Take the live audio of the page Music Assistant shows in its own frame from the app's own visualizer connection. Off streams it over the app's relayed requests instead, which only works on the home network. A display's flags address parameter still wins.",
+      "options": {
+        "default": "Default",
+        "on": "On",
+        "off": "Off"
+      }
+    },
+    "flag_frame_polling": {
+      "label": "Poll for the app's page over Remote Access",
+      "description": "When the app can not stream to its page, as over Remote Access, ask the server for the track, artwork and preset changes every few seconds instead. A display's flags address parameter still wins.",
       "options": {
         "default": "Default",
         "on": "On",

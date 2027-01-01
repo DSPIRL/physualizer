@@ -91,6 +91,7 @@ export const SERVER_POLICY_ID = "server-policy";
 
 export interface InjectedPolicy {
   readonly defaults: unknown;
+  readonly flags?: unknown;
 }
 
 export function injectedPolicy(doc: Pick<Document, "getElementById">): InjectedPolicy | null {
@@ -98,7 +99,8 @@ export function injectedPolicy(doc: Pick<Document, "getElementById">): InjectedP
   if (!text) return null;
   try {
     const body: unknown = JSON.parse(text);
-    return typeof body === "object" && body !== null && "defaults" in body ? { defaults: body.defaults } : null;
+    if (typeof body !== "object" || body === null || !("defaults" in body)) return null;
+    return "flags" in body ? { defaults: body.defaults, flags: body.flags } : { defaults: body.defaults };
   } catch {
     return null;
   }
