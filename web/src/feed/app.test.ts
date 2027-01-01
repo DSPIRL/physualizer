@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import fixtures from "../../../tests/fixtures/visualizer_features.json";
 import { bandPower, MAX_SKEW_US, SERVER_FEATURE_TYPES, ServerSpectrumTimeline } from "../analysis/serverFeatures";
-import { APP_GAP_US, APP_LEAD_US, APP_VISUALIZER_TYPES, AppAudio, type AppBeat, appBridge } from "./app";
+import { AnalysisResampler } from "../analysis/resample";
+import { APP_DRIFT_US, APP_STEP_CHANGE, APP_VISUALIZER_TYPES, AppAudio, type AppBeat, appBridge } from "./app";
 import { CONNECT_GRACE, delivered, FakeApp, type RelayFrame } from "./appTesting";
 import type { FeatureFrame, WaveformFrame } from "./protocol";
 
@@ -80,7 +81,12 @@ describe("AppAudio against the app's bridge", () => {
     app.tick();
     await delivered();
     const step = (1024 / 44_100) * 1_000_000;
-    expect(waveforms.map((f) => f.endUs)).toEqual([now(), Math.round(now() + step), Math.round(now() + 2 * step)]);
+    expect(waveforms[0]!.endUs).toBe(now());
+    for (let i = 1; i < 3; i++) {
+      const spacing = waveforms[i]!.endUs - waveforms[i - 1]!.endUs;
+      expect(spacing).toBeGreaterThanOrEqual(step * (1 - APP_STEP_CHANGE) ** i - 1);
+      expect(spacing).toBeLessThanOrEqual(step + 1);
+    }
     expect(waveforms.every((f) => f.sampleRate === 44_100 && f.channels === 1 && f.sampleFormat === "u8" && f.frames === 1024)).toBe(true);
     expect(waveforms[2]!.samples[0]).toBe(255);
   });
@@ -93,7 +99,7 @@ describe("AppAudio against the app's bridge", () => {
     app.queue({ kind: "waveform", samples: samples(1024) });
     app.tick();
     await delivered();
-    advance(APP_GAP_US * 3);
+    advance(APP_DRIFT_US * 3);
     app.queue({ kind: "waveform", samples: samples(1024) });
     app.tick();
     await delivered();
@@ -106,7 +112,33 @@ describe("AppAudio against the app's bridge", () => {
     for (let i = 0; i < 20; i++) app.queue({ kind: "waveform", samples: samples(1024) });
     app.tick();
     await delivered();
-    expect(Math.max(...waveforms.map((f) => f.endUs))).toBeLessThanOrEqual(now() + APP_LEAD_US);
+    expect(Math.max(...waveforms.map((f) => f.endUs))).toBeLessThanOrEqual(now() + APP_DRIFT_US);
+  });
+
+  it.each([0.25, 0.5, 1, 2, 4])("keeps the resampler going at %f× speed, as the app hands frames over at each tick", async (speed) => {
+    const { app, audio, waveforms, advance, now } = setup();
+    audio.watch(null);
+    await delivered();
+    app.play(48_000);
+    const frameUs = (1024 / 48_000) * 1_000_000;
+    const startUs = now();
+    let queued = 0;
+    for (let tickUs = 0; queued < 300; tickUs += 16_667) {
+      advance(startUs + tickUs - now());
+      while (queued < 300 && (queued * frameUs) / speed <= tickUs) {
+        app.queue({ kind: "waveform", samples: samples(1024, 128 + (queued % 64)) });
+        queued++;
+      }
+      app.tick();
+      await delivered();
+    }
+    const resampler = new AnalysisResampler();
+    let blocks = 0;
+    for (const frame of waveforms) blocks += resampler.push({ samples: new Float32Array(frame.frames) }, frame.sampleRate, frame.endUs).length;
+    expect(waveforms).toHaveLength(300);
+    expect(new Set(waveforms.map((f) => f.generation)).size).toBe(1);
+    expect(blocks).toBeGreaterThanOrEqual(Math.floor((300 * 1024 * 22_050) / 48_000 / 1024) - 1);
+    expect(Math.abs(waveforms.at(-1)!.endUs - now())).toBeLessThan(APP_DRIFT_US / 2);
   });
 
   it("applies beats when due, passes colors and other types on, and stops", async () => {
@@ -211,10 +243,16 @@ describe("AppAudio with the server's spectrum", () => {
   it.each([16_667, 100_000])("stamps the spectrum on the waveform's timeline without a skew, with the app ticking every %i µs", async (tickUs) => {
     const signal = fixtures.signals.find((entry) => entry.name === "drums")!;
     const { waveforms, features, spectra } = await replay(signal, tickUs);
-    const halfFrameUs = (signal.waveform.end_us[1]! - signal.waveform.end_us[0]!) / 2;
-    const toLocal = (wireUs: number) => waveforms[0]!.endUs + wireUs - signal.waveform.end_us[0]!;
+    const ends = signal.waveform.end_us;
+    const halfFrameUs = (ends[1]! - ends[0]!) / 2;
+    const toLocal = (wireUs: number) => {
+      const next = Math.max(1, Math.min(ends.length - 1, ends.findIndex((endUs) => endUs > wireUs)));
+      const [from, to] = [ends[next - 1]!, ends[next]!];
+      const [start, end] = [waveforms[next - 1]!.endUs, waveforms[next]!.endUs];
+      return start + ((wireUs - from) / (to - from)) * (end - start);
+    };
     const errors = features.map((frame, i) => frame.timestampUs - toLocal(spectra[i]!.timestampUs));
-    expect(Math.max(...errors.map(Math.abs))).toBeLessThanOrEqual(halfFrameUs + 1);
+    expect(Math.max(...errors.map(Math.abs))).toBeLessThanOrEqual(MAX_SKEW_US / 2);
     expect(Math.abs(errors.reduce((sum, error) => sum + error, 0) / errors.length)).toBeLessThan(halfFrameUs / 4);
     const timeline = new ServerSpectrumTimeline();
     for (const frame of features) timeline.add(frame);
@@ -233,7 +271,7 @@ describe("AppAudio with the server's spectrum", () => {
     app.queue({ kind: "waveform", samples: samples(1024) }, { kind: "spectrum", levels: new Float32Array(64).fill(0.5) });
     app.tick();
     await delivered();
-    advance(APP_GAP_US * 3);
+    advance(APP_DRIFT_US * 3);
     app.queue({ kind: "waveform", samples: samples(1024) }, { kind: "spectrum", levels: new Float32Array(64).fill(2) });
     app.tick();
     await delivered();

@@ -1,8 +1,11 @@
+import { MAX_SPEED, MIN_SPEED, SPEED_MARGIN } from "../analysis/resample";
 import type { FeatureFrame, Rgb, WaveformFrame } from "./protocol";
 
 export const APP_VISUALIZER_TYPES: readonly string[] = ["waveform", "beat", "color"];
-export const APP_GAP_US = 100_000;
-export const APP_LEAD_US = 100_000;
+export const APP_DRIFT_US = 500_000;
+export const APP_SMOOTHING = 0.25;
+export const APP_CORRECTION = 0.1;
+export const APP_STEP_CHANGE = 0.15;
 export const APP_LEVEL_SCALE = 65_535;
 
 export interface AppWatchOptions {
@@ -53,6 +56,10 @@ function colors(value: unknown): Record<string, Rgb | null> | null {
 export class AppAudio {
   private stopWatch: (() => void) | null = null;
   private cursorUs: number | null = null;
+  private arrivedUs = 0;
+  private spacingUs = 0;
+  private stepUs = 0;
+  private settled = false;
   private frameUs = 0;
   private spectrumUs = -Infinity;
   private generation = 0;
@@ -124,14 +131,29 @@ export class AppAudio {
       this.cursorUs = null;
     }
     const now = this.nowUs();
-    this.frameUs = (samples.length * 1_000_000) / sampleRate;
-    const next = this.cursorUs === null ? null : this.cursorUs + this.frameUs;
-    const anchored = next === null || next < now - APP_GAP_US;
-    if (anchored) {
+    const nominalUs = 1_000_000 / sampleRate;
+    let endUs: number | null = null;
+    if (this.cursorUs !== null) {
+      const intervalUs = Math.min(now - this.arrivedUs, (samples.length * nominalUs) / MIN_SPEED) / samples.length;
+      if (this.settled) this.spacingUs += (intervalUs - this.spacingUs) * APP_SMOOTHING;
+      else if (intervalUs > 0) this.spacingUs = intervalUs;
+      const wantUs = this.spacingUs + ((now - this.cursorUs) / samples.length - this.spacingUs) * APP_CORRECTION;
+      const stepUs = this.settled ? Math.min(this.stepUs * (1 + APP_STEP_CHANGE), Math.max(this.stepUs * (1 - APP_STEP_CHANGE), wantUs)) : this.spacingUs;
+      this.settled ||= intervalUs > 0;
+      this.stepUs = Math.min((nominalUs / MIN_SPEED) * (1 + SPEED_MARGIN / 2), Math.max((nominalUs / MAX_SPEED) * (1 - SPEED_MARGIN / 2), stepUs));
+      endUs = this.cursorUs + this.stepUs * samples.length;
+      if (Math.abs(now - endUs) > APP_DRIFT_US) endUs = null;
+    }
+    if (endUs === null) {
       this.generation++;
       this.spectrumUs = -Infinity;
+      this.spacingUs = nominalUs;
+      this.stepUs = nominalUs;
+      this.settled = false;
+      endUs = now;
     }
-    const endUs = anchored ? now : Math.min(next, now + APP_LEAD_US);
+    this.arrivedUs = now;
+    this.frameUs = this.stepUs * samples.length;
     this.cursorUs = endUs;
     this.handlers.onWaveform({
       kind: "waveform",
@@ -146,7 +168,7 @@ export class AppAudio {
   }
 
   private spectrum(levels: unknown): void {
-    if (!(levels instanceof Float32Array) || !levels.length || this.cursorUs === null || this.cursorUs < this.nowUs() - APP_GAP_US) return;
+    if (!(levels instanceof Float32Array) || !levels.length || this.cursorUs === null || this.cursorUs < this.nowUs() - APP_DRIFT_US) return;
     const values = Uint16Array.from(levels, (level) => Math.round(Math.min(1, Math.max(0, Number.isFinite(level) ? level : 0)) * APP_LEVEL_SCALE));
     this.spectrumUs = Math.max(this.cursorUs + this.frameUs / 2, this.spectrumUs + 1);
     this.handlers.onFeature?.({ kind: "spectrum", generation: this.generation, timestampUs: Math.round(this.spectrumUs), values });
