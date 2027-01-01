@@ -10,7 +10,7 @@ import { BEAT_SOURCE_CODE, BeatPulse, BeatSourceSelector, type BeatSource } from
 import { ShaderError } from "../engine/gl";
 import { Renderer } from "../engine/renderer";
 import { PhysualizerFeed, type PhysualizerFeedState } from "../feed/physualizer";
-import { type ArtworkFrame, frameEndUs, splitChannels } from "../feed/protocol";
+import { type ArtworkFrame, waveformChannels } from "../feed/protocol";
 import { FrameScheduler } from "../feed/scheduler";
 import { physualizerFeedUrl } from "../feed/url";
 import { adoptServerFlags, parseFlagParam, resolveFlags, storedServerFlags } from "../flags";
@@ -963,7 +963,7 @@ function start(
       token,
       player: context.player,
       handlers: {
-        onPcm: (frame) => waveforms.push({ timestampUs: frameEndUs(frame), sampleRate: frame.sampleRate, ...splitChannels(frame) }),
+        onWaveform: (frame) => waveforms.push({ timestampUs: frame.endUs, sampleRate: frame.sampleRate, ...waveformChannels(frame) }),
         onBeat: (frame) => {
           beatSource.noteServerBeat();
           serverBeats.push(frame);

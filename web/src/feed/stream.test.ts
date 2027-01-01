@@ -231,7 +231,7 @@ describe("PhysualizerFeed over the frame transport", () => {
   it("speaks the shared fixtures through the stream pair", async () => {
     const servers: FakeServer[] = [];
     const states: PhysualizerFeedState[] = [];
-    const pcm: number[] = [];
+    const waveforms: number[] = [];
     const feed = new PhysualizerFeed({
       url: "https://page.invalid/stream",
       token: null,
@@ -243,7 +243,7 @@ describe("PhysualizerFeed over the frame transport", () => {
         servers.push(server);
         return new FetchSocket(url, { fetch: server.fetch });
       },
-      handlers: { onState: (state) => states.push(state), onPcm: (frame) => pcm.push(frame.sequence) },
+      handlers: { onState: (state) => states.push(state), onWaveform: (frame) => waveforms.push(frame.endUs) },
     });
     feed.start();
     await settle();
@@ -251,7 +251,7 @@ describe("PhysualizerFeed over the frame transport", () => {
     server.push(open("s1"), text(serverMessages["hello"]));
     await settle();
     expect(server.posts()[0]).toEqual([
-      { type: "client/hello", protocol: [1], player: "kitchen" },
+      { type: "client/hello", protocol: [1], types: ["waveform", "beat"], player: "kitchen" },
       { type: "client/time", client_us: 1_000 },
     ]);
     const listed = feed.request("presets/list");
@@ -259,9 +259,9 @@ describe("PhysualizerFeed over the frame transport", () => {
     const request = server.posts().flat().find((m) => (m as { type?: string }).type === "presets/list") as { id: string };
     server.push(text({ type: "result", id: request.id, ok: true, data: { presets: [], favourites: [] } }));
     await expect(listed).resolves.toEqual({ presets: [], favourites: [] });
-    server.push(text(serverMessages["stream start"]), encodeRecord(RECORD.binary, bytes(binary["stereo pcm"]!)));
+    server.push(text(serverMessages["stream start"]), encodeRecord(RECORD.binary, bytes(binary["mono u8 waveform"]!)));
     await settle();
-    expect(pcm).toEqual([fixtures.binary[0]!.decoded.sequence]);
+    expect(waveforms).toEqual([fixtures.binary[0]!.decoded.end_us]);
     expect(states).toContain("streaming");
     server.end();
     await settle();

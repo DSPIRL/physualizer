@@ -1,6 +1,7 @@
 """The frame transport on a real server: the streamed GET and the posts of the app's frame."""
 
 import asyncio
+import itertools
 import struct
 import sys
 from collections.abc import AsyncGenerator, Awaitable, Callable
@@ -11,7 +12,7 @@ import aiohttp
 import pytest
 from music_assistant_models.auth import Scope
 from orjson import dumps, loads
-from physualizer.protocol import PROTOCOL_MISMATCH_CODE, PcmFrame, unpack
+from physualizer.protocol import PROTOCOL_MISMATCH_CODE, WaveformFrame, unpack
 from physualizer.transport import (
     BINARY_RECORD,
     CLOSE_RECORD,
@@ -156,22 +157,26 @@ async def test_messages_are_delivered(
 
 
 @pytest.mark.usefixtures("playing")
-async def test_streams_pcm(new_page: PageFactory, session: aiohttp.ClientSession) -> None:
-    """A playing player's PCM frames arrive as binary records."""
+async def test_streams_waveform(new_page: PageFactory, session: aiohttp.ClientSession) -> None:
+    """A playing player's waveform frames arrive as binary records, one window after another."""
     page = await new_page("listener")
     stream, stream_id = await _open(session, page)
     assert (
         await _post(
-            session, page, stream_id, {"type": "client/hello", "protocol": [1], "player": "fake"}
+            session,
+            page,
+            stream_id,
+            {"type": "client/hello", "protocol": [1], "types": ["waveform"], "player": "fake"},
         )
         == 204
     )
-    frames: list[PcmFrame] = []
+    frames: list[WaveformFrame] = []
     while len(frames) < 5:
         kind, payload = await stream.record()
-        if kind == BINARY_RECORD and isinstance(frame := unpack(payload), PcmFrame):
+        if kind == BINARY_RECORD and isinstance(frame := unpack(payload), WaveformFrame):
             frames.append(frame)
-    assert [frame.sequence for frame in frames] == list(range(5))
+    step = round(1024 / frames[0].sample_rate * 1_000_000)
+    assert all(abs(b.end_us - a.end_us - step) <= 1 for a, b in itertools.pairwise(frames))
     stream.response.close()
 
 
@@ -184,7 +189,7 @@ async def test_anonymous_and_foreign_access_is_refused(
     page = await new_page("owner")
     other = await new_page("intruder")
     stream, stream_id = await _open(session, page)
-    hello = {"type": "client/hello", "protocol": [1]}
+    hello = {"type": "client/hello", "protocol": [1], "types": ["waveform"]}
     assert await _post(session, other, stream_id, hello) == 404
     assert await _post(session, page, "unknown", hello) == 404
     async with session.post(

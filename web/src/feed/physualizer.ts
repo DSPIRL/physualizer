@@ -3,7 +3,9 @@ import { ServerClock, clockSample } from "./clock";
 import {
   type ArtworkFrame,
   type BeatFrame,
-  type PcmFrame,
+  type FeatureFrame,
+  type FeatureKind,
+  type WaveformFrame,
   DISPLAY_RESET_EXTENSION,
   PLAYERS_EXTENSION,
   type PlayerEntry,
@@ -25,12 +27,14 @@ import {
   parseMessage,
   parsePlayers,
   requestExtension,
+  windowUs,
 } from "./protocol";
 
 export type PhysualizerFeedState = "connecting" | "streaming" | "waiting" | "auth_failed" | "incompatible" | "stopped";
 
 export interface PhysualizerHandlers {
-  onPcm?(frame: PcmFrame): void;
+  onWaveform?(frame: WaveformFrame): void;
+  onFeature?(frame: FeatureFrame): void;
   onBeat?(frame: BeatFrame): void;
   onTrack?(track: Track | null): void;
   onPalette?(colors: Readonly<Record<string, Rgb | null>>): void;
@@ -50,6 +54,7 @@ export interface PhysualizerFeedOptions {
   readonly url: string;
   readonly token: string | null;
   readonly player: string | null;
+  readonly features?: readonly FeatureKind[];
   readonly handlers: PhysualizerHandlers;
   readonly clock?: ServerClock;
   readonly createSocket?: (url: string) => SocketLike;
@@ -92,7 +97,7 @@ export interface FeedStats {
 export function idleStreamState(status: string | null): "paused" | "ended" | "no_audio" | "waiting" {
   if (status === "paused") return "paused";
   if (status === "idle") return "ended";
-  if (status === "external") return "no_audio";
+  if (status === "no_visualizer" || status === "unsupported") return "no_audio";
   return "waiting";
 }
 
@@ -101,7 +106,9 @@ export const STATUS_DETAIL: Readonly<Record<string, string>> = {
   paused: "Paused",
   no_queue: "The player has no queue",
   no_item: "Nothing is loaded",
-  external: "This source is not decoded by Music Assistant",
+  no_visualizer: "This source doesn't provide visualizer audio",
+  waiting_data: "Waiting for visualizer data",
+  unsupported: "This Music Assistant server has no visualizer data; update it to 2.12 or later",
   no_player: "No player is playing",
   starting: "Starting",
 };
@@ -125,7 +132,7 @@ export class PhysualizerFeed {
   private attempt = 0;
   private running = false;
   private greeted = false;
-  private nextSequence: number | null = null;
+  private nextEndUs: number | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private syncTimer: ReturnType<typeof setTimeout> | null = null;
   private syncSent = 0;
@@ -254,7 +261,7 @@ export class PhysualizerFeed {
     this.socket = socket;
     socket.onopen = () => {
       if (this.options.token) this.send(authMessage(this.options.token, this.player));
-      this.send(clientHello(this.player));
+      this.send(clientHello(this.player, this.options.features));
       this.syncSent = 0;
       this.clock.restart();
       this.sync();
@@ -390,16 +397,21 @@ export class PhysualizerFeed {
       this.options.handlers.onBeat?.(frame);
       return;
     }
-    if (this.nextSequence !== null && frame.sequence > this.nextSequence) this.stats.gaps++;
-    this.nextSequence = frame.sequence + 1;
+    if (frame.kind !== "waveform") {
+      this.options.handlers.onFeature?.(frame);
+      return;
+    }
+    const window = windowUs(frame);
+    if (this.nextEndUs !== null && frame.endUs - this.nextEndUs > window / 2) this.stats.gaps++;
+    this.nextEndUs = frame.endUs + window;
     this.stats.received++;
     this.setState("streaming");
-    this.options.handlers.onPcm?.(frame);
+    this.options.handlers.onWaveform?.(frame);
   }
 
   private beginGeneration(generation: number): void {
     this.generation = generation;
-    this.nextSequence = null;
+    this.nextEndUs = null;
     this.options.handlers.onStreamReset?.(generation);
     this.setState("streaming");
   }
@@ -407,7 +419,7 @@ export class PhysualizerFeed {
   private endGeneration(): void {
     if (this.generation === null) return;
     this.generation = null;
-    this.nextSequence = null;
+    this.nextEndUs = null;
     this.options.handlers.onStreamReset?.(null);
   }
 

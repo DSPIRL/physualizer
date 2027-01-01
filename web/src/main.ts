@@ -16,7 +16,7 @@ import { AdaptiveResolution } from "./engine/resolution";
 import { FeedClient, type FeedState } from "./feed/client";
 import type { ServerClock } from "./feed/clock";
 import { idleStreamState, PhysualizerFeed, type PhysualizerFeedState } from "./feed/physualizer";
-import { frameEndUs, splitChannels } from "./feed/protocol";
+import { waveformChannels } from "./feed/protocol";
 import { capabilityReport } from "./feed/report";
 import { FrameScheduler } from "./feed/scheduler";
 import { FetchSocket, frameFeedUrl } from "./feed/stream";
@@ -472,7 +472,7 @@ async function main(): Promise<void> {
         token: needsToken ? token : null,
         player: requested.player,
         handlers: {
-          onPcm: (frame) => waveforms.push({ timestampUs: frameEndUs(frame), sampleRate: frame.sampleRate, ...splitChannels(frame) }),
+          onWaveform: (frame) => waveforms.push({ timestampUs: frame.endUs, sampleRate: frame.sampleRate, ...waveformChannels(frame) }),
           onBeat: (frame) => {
             beatSource.noteServerBeat();
             beats.push(frame);

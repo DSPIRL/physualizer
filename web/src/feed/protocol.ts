@@ -1,14 +1,25 @@
 export const PROTOCOL_VERSION = 1;
 export const SUPPORTED_PROTOCOLS: readonly number[] = [1];
-export const PCM_KIND = 1;
 export const BEAT_KIND = 2;
 export const ARTWORK_KIND = 3;
+export const WAVEFORM_KIND = 4;
+export const SPECTRUM_KIND = 5;
+export const LOUDNESS_KIND = 6;
+export const PEAK_KIND = 7;
 export const ARTWORK_HEADER_BYTES = 8;
 export const MAX_ARTWORK_BYTES = 512 * 1024;
 export const ARTWORK_FORMATS: Readonly<Record<number, ArtworkFormat>> = { 1: "jpeg", 2: "png", 3: "webp" };
-export const PCM_HEADER_BYTES = 24;
+export const WAVEFORM_HEADER_BYTES = 24;
+export const FEATURE_HEADER_BYTES = 16;
 export const BEAT_FRAME_BYTES = 16;
 export const MAX_FRAME_SAMPLES = 8192;
+export const MAX_CHANNELS = 8;
+export const MAX_SPECTRUM_BANDS = 256;
+export const SAMPLE_FORMATS: Readonly<Record<number, SampleFormat>> = { 1: "u8", 2: "s16" };
+const SAMPLE_BYTES: Readonly<Record<SampleFormat, number>> = { u8: 1, s16: 2 };
+const FEATURE_KINDS: Readonly<Record<number, FeatureKind>> = { [SPECTRUM_KIND]: "spectrum", [LOUDNESS_KIND]: "loudness", [PEAK_KIND]: "peak" };
+export const WAVEFORM_EXTENSION = "waveform";
+export const BASE_TYPES: readonly string[] = ["waveform", "beat"];
 export const PROTOCOL_MISMATCH_CODE = 4002;
 export const PRESETS_EXTENSION = "presets";
 export const PLAYERS_EXTENSION = "players";
@@ -58,15 +69,26 @@ export interface ResultError {
   readonly message: string;
 }
 
-export interface PcmFrame {
-  readonly kind: "pcm";
+export type SampleFormat = "u8" | "s16";
+
+export interface WaveformFrame {
+  readonly kind: "waveform";
   readonly generation: number;
-  readonly sequence: number;
-  readonly sampleRate: number;
+  readonly sampleFormat: SampleFormat;
   readonly channels: number;
   readonly frames: number;
+  readonly sampleRate: number;
+  readonly endUs: number;
+  readonly samples: Uint8Array | Int16Array;
+}
+
+export type FeatureKind = "spectrum" | "loudness" | "peak";
+
+export interface FeatureFrame {
+  readonly kind: FeatureKind;
+  readonly generation: number;
   readonly timestampUs: number;
-  readonly samples: Int16Array;
+  readonly values: Uint16Array | Uint8Array;
 }
 
 export interface BeatFrame {
@@ -85,7 +107,7 @@ export interface ArtworkFrame {
   readonly data: Uint8Array;
 }
 
-export type Frame = PcmFrame | BeatFrame | ArtworkFrame;
+export type Frame = WaveformFrame | FeatureFrame | BeatFrame | ArtworkFrame;
 
 export type Rgb = readonly [number, number, number];
 
@@ -102,6 +124,12 @@ export interface Track {
 export interface AudioFormat {
   readonly sampleRate: number;
   readonly channels: number;
+  readonly sampleFormat: SampleFormat;
+  readonly frameSamples: number;
+}
+
+export interface AudioSource {
+  readonly source: string;
   readonly frameSamples: number;
 }
 
@@ -115,7 +143,7 @@ export type ServerMessage =
       readonly user: string;
       readonly serverVersion: string;
       readonly extensions: readonly string[];
-      readonly audio: AudioFormat | null;
+      readonly audio: AudioSource | null;
       readonly flags: Readonly<Record<string, boolean>>;
       readonly defaults: unknown;
     }
@@ -128,7 +156,7 @@ export type ServerMessage =
   | { readonly type: "player"; readonly playerId: string; readonly name: string }
   | { readonly type: "status"; readonly state: string }
   | ({ readonly type: "stream/start"; readonly generation: number } & AudioFormat)
-  | { readonly type: "stream/clear"; readonly generation: number; readonly previous: number | null }
+  | { readonly type: "stream/clear"; readonly generation: number; readonly previous: number | null; readonly sampleRate: number | null }
   | { readonly type: "stream/end"; readonly generation: number }
   | { readonly type: "track"; readonly track: Track | null }
   | { readonly type: "palette"; readonly colors: Readonly<Record<string, Rgb | null>> }
@@ -150,31 +178,8 @@ export function parseFrame(buffer: ArrayBuffer): Frame | null {
   if (buffer.byteLength < 1) return null;
   const view = new DataView(buffer);
   const kind = view.getUint8(0);
-  if (kind === PCM_KIND && buffer.byteLength >= PCM_HEADER_BYTES) {
-    const channels = view.getUint8(1);
-    const frames = view.getUint16(2, true);
-    const sampleRate = view.getUint32(12, true);
-    if (channels < 1 || channels > 2 || frames < 1 || frames > MAX_FRAME_SAMPLES || sampleRate < 1) return null;
-    if (buffer.byteLength !== PCM_HEADER_BYTES + frames * channels * 2) return null;
-    const count = frames * channels;
-    let samples: Int16Array;
-    if (littleEndian) {
-      samples = new Int16Array(buffer.slice(PCM_HEADER_BYTES));
-    } else {
-      samples = new Int16Array(count);
-      for (let i = 0; i < count; i++) samples[i] = view.getInt16(PCM_HEADER_BYTES + i * 2, true);
-    }
-    return {
-      kind: "pcm",
-      generation: view.getUint32(4, true),
-      sequence: view.getUint32(8, true),
-      sampleRate,
-      channels,
-      frames,
-      timestampUs: Number(view.getBigInt64(16, true)),
-      samples,
-    };
-  }
+  if (kind === WAVEFORM_KIND) return parseWaveform(buffer, view);
+  if (kind in FEATURE_KINDS) return parseFeature(buffer, view, kind);
   if (kind === BEAT_KIND && buffer.byteLength === BEAT_FRAME_BYTES) {
     return {
       kind: "beat",
@@ -196,31 +201,74 @@ export function parseFrame(buffer: ArrayBuffer): Frame | null {
   return null;
 }
 
-export function splitChannels(frame: PcmFrame): { samples: Float32Array; right?: Float32Array } {
-  if (frame.channels !== 2) return { samples: toMono(frame) };
-  const left = new Float32Array(frame.frames);
-  const right = new Float32Array(frame.frames);
-  for (let i = 0; i < frame.frames; i++) {
-    left[i] = (frame.samples[i * 2] ?? 0) / 32768;
-    right[i] = (frame.samples[i * 2 + 1] ?? 0) / 32768;
+function parseWaveform(buffer: ArrayBuffer, view: DataView): WaveformFrame | null {
+  if (buffer.byteLength < WAVEFORM_HEADER_BYTES) return null;
+  const sampleFormat = SAMPLE_FORMATS[view.getUint8(1)];
+  const channels = view.getUint8(2);
+  const frames = view.getUint16(4, true);
+  const sampleRate = view.getUint32(12, true);
+  if (!sampleFormat || channels < 1 || channels > MAX_CHANNELS || frames < 1 || frames > MAX_FRAME_SAMPLES || sampleRate < 1) return null;
+  const count = frames * channels;
+  if (buffer.byteLength !== WAVEFORM_HEADER_BYTES + count * SAMPLE_BYTES[sampleFormat]) return null;
+  let samples: Uint8Array | Int16Array;
+  if (sampleFormat === "u8") samples = new Uint8Array(buffer.slice(WAVEFORM_HEADER_BYTES));
+  else if (littleEndian) samples = new Int16Array(buffer.slice(WAVEFORM_HEADER_BYTES));
+  else {
+    samples = new Int16Array(count);
+    for (let i = 0; i < count; i++) samples[i] = view.getInt16(WAVEFORM_HEADER_BYTES + i * 2, true);
   }
-  return { samples: left, right };
+  return {
+    kind: "waveform",
+    generation: view.getUint32(8, true),
+    sampleFormat,
+    channels,
+    frames,
+    sampleRate,
+    endUs: Number(view.getBigInt64(16, true)),
+    samples,
+  };
 }
 
-export function toMono(frame: PcmFrame): Float32Array {
-  const mono = new Float32Array(frame.frames);
-  const { samples, channels } = frame;
-  for (let i = 0; i < frame.frames; i++) {
+function parseFeature(buffer: ArrayBuffer, view: DataView, code: number): FeatureFrame | null {
+  const kind = FEATURE_KINDS[code];
+  if (!kind || buffer.byteLength < FEATURE_HEADER_BYTES) return null;
+  const count = view.getUint16(2, true);
+  if (kind === "spectrum" ? count < 1 || count > MAX_SPECTRUM_BANDS : count !== 1) return null;
+  const width = kind === "peak" ? 1 : 2;
+  if (buffer.byteLength !== FEATURE_HEADER_BYTES + count * width) return null;
+  let values: Uint16Array | Uint8Array;
+  if (width === 1) values = new Uint8Array(buffer.slice(FEATURE_HEADER_BYTES));
+  else {
+    values = new Uint16Array(count);
+    for (let i = 0; i < count; i++) values[i] = view.getUint16(FEATURE_HEADER_BYTES + i * 2, true);
+  }
+  return { kind, generation: view.getUint32(4, true), timestampUs: Number(view.getBigInt64(8, true)), values };
+}
+
+export function waveformChannels(frame: WaveformFrame): { samples: Float32Array; right?: Float32Array } {
+  const { channels, frames, samples } = frame;
+  const zero = frame.sampleFormat === "u8" ? 128 : 0;
+  const scale = frame.sampleFormat === "u8" ? 128 : 32768;
+  const value = (i: number) => ((samples[i] ?? zero) - zero) / scale;
+  if (channels === 2) {
+    const left = new Float32Array(frames);
+    const right = new Float32Array(frames);
+    for (let i = 0; i < frames; i++) {
+      left[i] = value(i * 2);
+      right[i] = value(i * 2 + 1);
+    }
+    return { samples: left, right };
+  }
+  const mono = new Float32Array(frames);
+  for (let i = 0; i < frames; i++) {
     let sum = 0;
-    for (let c = 0; c < channels; c++) sum += samples[i * channels + c] ?? 0;
-    mono[i] = sum / channels / 32768;
+    for (let c = 0; c < channels; c++) sum += value(i * channels + c);
+    mono[i] = sum / channels;
   }
-  return mono;
+  return { samples: mono };
 }
 
-export function frameEndUs(frame: PcmFrame): number {
-  return frame.timestampUs + Math.round((frame.frames * 1_000_000) / frame.sampleRate);
-}
+export const windowUs = (frame: WaveformFrame): number => Math.round((frame.frames * 1_000_000) / frame.sampleRate);
 
 const isFiniteNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 const isGeneration = (value: unknown): value is number =>
@@ -249,9 +297,17 @@ const versions = (value: unknown): number[] =>
   Array.isArray(value) ? value.filter((v): v is number => typeof v === "number" && Number.isInteger(v)) : [];
 
 function parseAudio(body: Record<string, unknown>): AudioFormat | null {
-  const { sample_rate, channels, frame_samples } = body;
+  const { sample_rate, channels, frame_samples, sample_format } = body;
   if (!isFiniteNumber(sample_rate) || !isFiniteNumber(channels) || !isFiniteNumber(frame_samples)) return null;
-  return { sampleRate: sample_rate, channels, frameSamples: frame_samples };
+  if (sample_format !== "u8" && sample_format !== "s16") return null;
+  return { sampleRate: sample_rate, channels, sampleFormat: sample_format, frameSamples: frame_samples };
+}
+
+function parseAudioSource(value: unknown): AudioSource | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { source, frame_samples } = value as Record<string, unknown>;
+  if (typeof source !== "string" || !isFiniteNumber(frame_samples)) return null;
+  return { source, frameSamples: frame_samples };
 }
 
 function parseTrack(value: unknown): Track | null {
@@ -283,7 +339,6 @@ export function parseMessage(raw: string): ServerMessage | null {
     case "hello": {
       const { protocol, server_us } = body;
       if (!isFiniteNumber(protocol) || !isFiniteNumber(server_us)) return null;
-      const audio = typeof body["audio"] === "object" && body["audio"] !== null ? parseAudio(body["audio"] as Record<string, unknown>) : null;
       return {
         type: "hello",
         protocol,
@@ -292,7 +347,7 @@ export function parseMessage(raw: string): ServerMessage | null {
         user: stringOrNull(body["user"]) ?? "",
         serverVersion: stringOrNull(body["server_version"]) ?? "",
         extensions: strings(body["extensions"]),
-        audio,
+        audio: parseAudioSource(body["audio"]),
         flags: booleanFlags(body["flags"]),
         defaults: body["defaults"] ?? null,
       };
@@ -319,7 +374,8 @@ export function parseMessage(raw: string): ServerMessage | null {
     case "stream/clear": {
       if (!isGeneration(body["generation"])) return null;
       const previous = isGeneration(body["previous"]) ? body["previous"] : null;
-      return { type: "stream/clear", generation: body["generation"], previous };
+      const sampleRate = isFiniteNumber(body["sample_rate"]) && body["sample_rate"] > 0 ? body["sample_rate"] : null;
+      return { type: "stream/clear", generation: body["generation"], previous, sampleRate };
     }
     case "stream/end":
       return isGeneration(body["generation"]) ? { type: "stream/end", generation: body["generation"] } : null;
@@ -375,8 +431,10 @@ export type ReportValue = string | number | boolean | null;
 export const authMessage = (token: string, player: string | null) =>
   player ? { type: "auth", token, player } : { type: "auth", token };
 
-export const clientHello = (player: string | null) =>
-  player ? { type: "client/hello", protocol: [...SUPPORTED_PROTOCOLS], player } : { type: "client/hello", protocol: [...SUPPORTED_PROTOCOLS] };
+export const clientHello = (player: string | null, features: readonly FeatureKind[] = []) => {
+  const hello = { type: "client/hello", protocol: [...SUPPORTED_PROTOCOLS], types: [...BASE_TYPES, ...features] };
+  return player ? { ...hello, player } : hello;
+};
 
 export const clientTime = (clientUs: number) => ({ type: "client/time", client_us: clientUs });
 

@@ -2,16 +2,39 @@
   "protocol": 1,
   "binary": [
     {
-      "name": "stereo pcm",
-      "hex": "01020400070000002a00000022560000cb04fb711f01000000000000ff7f0080e80318fcffff0100",
+      "name": "mono u8 waveform",
+      "hex": "04010100080000000700000044ac0000cb04fb711f01000080ff00017f81c83c",
       "decoded": {
-        "kind": "pcm",
+        "kind": "waveform",
         "generation": 7,
-        "sequence": 42,
-        "sample_rate": 22050,
+        "sample_format": "u8",
+        "channels": 1,
+        "frames": 8,
+        "sample_rate": 44100,
+        "end_us": 1234567890123,
+        "samples": [
+          128,
+          255,
+          0,
+          1,
+          127,
+          129,
+          200,
+          60
+        ]
+      }
+    },
+    {
+      "name": "stereo s16 waveform",
+      "hex": "04020200040000000300000080bb0000404b4c000000000000000000ff7f0080e80318fcffff0100",
+      "decoded": {
+        "kind": "waveform",
+        "generation": 3,
+        "sample_format": "s16",
         "channels": 2,
         "frames": 4,
-        "timestamp_us": 1234567890123,
+        "sample_rate": 48000,
+        "end_us": 5000000,
         "samples": [
           0,
           0,
@@ -25,19 +48,41 @@
       }
     },
     {
-      "name": "mono pcm",
-      "hex": "01010200030000000000000022560000404b4c0000000000004000c0",
+      "name": "spectrum",
+      "hex": "0500040007000000602bfb711f010000000001000080ffff",
       "decoded": {
-        "kind": "pcm",
-        "generation": 3,
-        "sequence": 0,
-        "sample_rate": 22050,
-        "channels": 1,
-        "frames": 2,
-        "timestamp_us": 5000000,
-        "samples": [
-          16384,
-          -16384
+        "kind": "spectrum",
+        "generation": 7,
+        "timestamp_us": 1234567900000,
+        "values": [
+          0,
+          1,
+          32768,
+          65535
+        ]
+      }
+    },
+    {
+      "name": "loudness",
+      "hex": "0600010007000000602bfb711f010000409c",
+      "decoded": {
+        "kind": "loudness",
+        "generation": 7,
+        "timestamp_us": 1234567900000,
+        "values": [
+          40000
+        ]
+      }
+    },
+    {
+      "name": "peak",
+      "hex": "0700010007000000542dfb711f010000c8",
+      "decoded": {
+        "kind": "peak",
+        "generation": 7,
+        "timestamp_us": 1234567900500,
+        "values": [
+          200
         ]
       }
     },
@@ -89,31 +134,51 @@
     },
     {
       "name": "unknown kind",
-      "hex": "09020400070000002a00000022560000cb04fb711f01000000000000ff7f0080e80318fcffff0100"
+      "hex": "09010100080000000700000044ac0000cb04fb711f01000080ff00017f81c83c"
     },
     {
-      "name": "pcm one byte short",
-      "hex": "01020400070000002a00000022560000cb04fb711f01000000000000ff7f0080e80318fcffff01"
+      "name": "waveform one byte short",
+      "hex": "04010100080000000700000044ac0000cb04fb711f01000080ff00017f81c8"
     },
     {
-      "name": "pcm one byte long",
-      "hex": "01020400070000002a00000022560000cb04fb711f01000000000000ff7f0080e80318fcffff010000"
+      "name": "waveform one byte long",
+      "hex": "04010100080000000700000044ac0000cb04fb711f01000080ff00017f81c83c80"
     },
     {
-      "name": "pcm header only",
-      "hex": "01020400070000002a00000022560000cb04fb711f010000"
+      "name": "waveform header only",
+      "hex": "04010100080000000700000044ac0000cb04fb711f010000"
     },
     {
-      "name": "pcm three channels",
-      "hex": "01030400070000002a00000022560000cb04fb711f01000000000000ff7f0080e80318fcffff0100"
+      "name": "waveform unknown format",
+      "hex": "04090100080000000700000044ac0000cb04fb711f01000080ff00017f81c83c"
     },
     {
-      "name": "pcm zero frames",
-      "hex": "010200000100000000000000225600000000000000000000"
+      "name": "waveform zero channels",
+      "hex": "04010000080000000700000044ac0000cb04fb711f01000080ff00017f81c83c"
     },
     {
-      "name": "pcm zero rate",
-      "hex": "01020400010000000000000000000000000000000000000000000000000000000000000000000000"
+      "name": "waveform zero frames",
+      "hex": "04010100000000000700000044ac0000cb04fb711f010000"
+    },
+    {
+      "name": "waveform zero rate",
+      "hex": "04010100080000000700000000000000cb04fb711f01000080ff00017f81c83c"
+    },
+    {
+      "name": "spectrum one byte short",
+      "hex": "0500040007000000602bfb711f010000000001000080ff"
+    },
+    {
+      "name": "spectrum without bands",
+      "hex": "0500000007000000602bfb711f010000"
+    },
+    {
+      "name": "loudness with two values",
+      "hex": "0600020007000000602bfb711f010000409c0000"
+    },
+    {
+      "name": "peak without value",
+      "hex": "0700010007000000542dfb711f010000"
     },
     {
       "name": "beat short",
@@ -156,11 +221,11 @@
         "server_version": "2.12.0",
         "extensions": [
           "presets",
-          "artwork"
+          "artwork",
+          "waveform"
         ],
         "audio": {
-          "sample_rate": 22050,
-          "channels": 2,
+          "source": "visualizer",
           "frame_samples": 1024
         }
       }
@@ -178,11 +243,11 @@
         "server_version": "2.12.0",
         "extensions": [
           "presets",
-          "artwork"
+          "artwork",
+          "waveform"
         ],
         "audio": {
-          "sample_rate": 22050,
-          "channels": 2,
+          "source": "visualizer",
           "frame_samples": 1024
         },
         "flags": {
@@ -205,11 +270,11 @@
         "extensions": [
           "presets",
           "artwork",
+          "waveform",
           "players"
         ],
         "audio": {
-          "sample_rate": 22050,
-          "channels": 2,
+          "source": "visualizer",
           "frame_samples": 1024
         }
       }
@@ -227,11 +292,11 @@
         "server_version": "2.12.0",
         "extensions": [
           "presets",
-          "artwork"
+          "artwork",
+          "waveform"
         ],
         "audio": {
-          "sample_rate": 22050,
-          "channels": 2,
+          "source": "visualizer",
           "frame_samples": 1024
         },
         "defaults": {
@@ -264,7 +329,14 @@
       "name": "status",
       "message": {
         "type": "status",
-        "state": "external"
+        "state": "no_visualizer"
+      }
+    },
+    {
+      "name": "waiting for data",
+      "message": {
+        "type": "status",
+        "state": "waiting_data"
       }
     },
     {
@@ -272,8 +344,9 @@
       "message": {
         "type": "stream/start",
         "generation": 7,
-        "sample_rate": 22050,
-        "channels": 2,
+        "sample_rate": 44100,
+        "channels": 1,
+        "sample_format": "u8",
         "frame_samples": 1024
       }
     },
@@ -282,7 +355,8 @@
       "message": {
         "type": "stream/clear",
         "generation": 8,
-        "previous": 7
+        "previous": 7,
+        "sample_rate": 48000
       }
     },
     {
@@ -354,6 +428,14 @@
         "type": "error",
         "code": "no_player",
         "message": "No such player"
+      }
+    },
+    {
+      "name": "outdated",
+      "message": {
+        "type": "error",
+        "code": "outdated",
+        "message": "This display is out of date; reload the page to update it"
       }
     },
     {
@@ -626,7 +708,11 @@
         "protocol": [
           1
         ],
-        "player": "kitchen"
+        "player": "kitchen",
+        "types": [
+          "waveform",
+          "beat"
+        ]
       }
     },
     {
@@ -635,6 +721,26 @@
         "type": "client/hello",
         "protocol": [
           1
+        ],
+        "types": [
+          "waveform",
+          "beat"
+        ]
+      }
+    },
+    {
+      "name": "hello with features",
+      "message": {
+        "type": "client/hello",
+        "protocol": [
+          1
+        ],
+        "types": [
+          "waveform",
+          "beat",
+          "spectrum",
+          "loudness",
+          "peak"
         ]
       }
     },
@@ -1024,11 +1130,11 @@
         }
       },
       {
-        "name": "binary pcm",
-        "hex": "022800000001020400070000002a00000022560000cb04fb711f01000000000000ff7f0080e80318fcffff0100",
+        "name": "binary waveform",
+        "hex": "022000000004010100080000000700000044ac0000cb04fb711f01000080ff00017f81c83c",
         "decoded": {
           "kind": "binary",
-          "hex": "01020400070000002a00000022560000cb04fb711f01000000000000ff7f0080e80318fcffff0100"
+          "hex": "04010100080000000700000044ac0000cb04fb711f01000080ff00017f81c83c"
         }
       },
       {

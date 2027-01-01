@@ -10,13 +10,13 @@ import {
   clientReport,
   clientRequest,
   clientTime,
-  frameEndUs,
   parseFrame,
-  splitChannels,
   parseMessage,
   parsePlayers,
   requestExtension,
-  toMono,
+  type WaveformFrame,
+  waveformChannels,
+  windowUs,
 } from "./protocol";
 
 function bufferOf(hex: string): ArrayBuffer {
@@ -37,17 +37,20 @@ describe("binary frames", () => {
     it(`decodes ${entry.name}`, () => {
       const frame = parseFrame(bufferOf(entry.hex));
       const expected = entry.decoded;
-      if (expected.kind === "pcm") {
+      if (expected.kind === "waveform") {
         expect(frame).toMatchObject({
-          kind: "pcm",
+          kind: "waveform",
           generation: expected.generation,
-          sequence: expected.sequence,
+          sampleFormat: expected.sample_format,
           sampleRate: expected.sample_rate,
           channels: expected.channels,
           frames: expected.frames,
-          timestampUs: expected.timestamp_us,
+          endUs: expected.end_us,
         });
-        expect(frame?.kind === "pcm" && Array.from(frame.samples)).toEqual(expected.samples);
+        expect(frame?.kind === "waveform" && Array.from(frame.samples)).toEqual(expected.samples);
+      } else if (expected.kind === "spectrum" || expected.kind === "loudness" || expected.kind === "peak") {
+        expect(frame).toMatchObject({ kind: expected.kind, generation: expected.generation, timestampUs: expected.timestamp_us });
+        expect(frame && "values" in frame && Array.from(frame.values)).toEqual(expected.values);
       } else if (expected.kind === "artwork") {
         expect(frame).toEqual({
           kind: "artwork",
@@ -72,11 +75,13 @@ describe("binary frames", () => {
     });
   }
 
-  it("folds stereo to mono and knows when a frame ends", () => {
+  it("reads u8 around 128 and knows how long a window is", () => {
     const frame = parseFrame(bufferOf(fixtures.binary[0]!.hex));
-    if (frame?.kind !== "pcm") throw new Error("expected pcm");
-    expect(Array.from(toMono(frame))).toEqual([0, -1 / 65536, 0, 0]);
-    expect(frameEndUs(frame)).toBe(frame.timestampUs + Math.round((4 * 1_000_000) / 22_050));
+    if (frame?.kind !== "waveform") throw new Error("expected a waveform");
+    const { samples, right } = waveformChannels(frame);
+    expect(Array.from(samples)).toEqual([0, 127 / 128, -1, -127 / 128, -1 / 128, 1 / 128, 72 / 128, -68 / 128]);
+    expect(right).toBeUndefined();
+    expect(windowUs(frame)).toBe(Math.round((8 * 1_000_000) / 44_100));
   });
 });
 
@@ -96,8 +101,8 @@ describe("text messages", () => {
       serverUs: 1_000_000,
       user: "admin",
       serverVersion: "2.12.0",
-      extensions: ["presets", "artwork"],
-      audio: { sampleRate: 22_050, channels: 2, frameSamples: 1024 },
+      extensions: ["presets", "artwork", "waveform"],
+      audio: { source: "visualizer", frameSamples: 1024 },
       flags: {},
       defaults: null,
     });
@@ -108,7 +113,7 @@ describe("text messages", () => {
 
   it("reads the players a server offers", () => {
     expect(parseMessage(JSON.stringify(server["hello with players"]))).toMatchObject({
-      extensions: ["presets", "artwork", PLAYERS_EXTENSION],
+      extensions: ["presets", "artwork", "waveform", PLAYERS_EXTENSION],
     });
     expect(parsePlayers((server["result players"] as { data: unknown }).data)).toEqual([
       { playerId: "kitchen", name: "Kitchen", playing: true },
@@ -132,11 +137,18 @@ describe("text messages", () => {
   });
 
   it("reads lifecycle generations", () => {
-    expect(parseMessage(JSON.stringify(server["stream start"]))).toMatchObject({ generation: 7, sampleRate: 22_050 });
+    expect(parseMessage(JSON.stringify(server["stream start"]))).toMatchObject({
+      generation: 7,
+      sampleRate: 44_100,
+      channels: 1,
+      sampleFormat: "u8",
+      frameSamples: 1024,
+    });
     expect(parseMessage(JSON.stringify(server["stream clear"]))).toEqual({
       type: "stream/clear",
       generation: 8,
       previous: 7,
+      sampleRate: 48_000,
     });
     expect(parseMessage(JSON.stringify(server["stream end"]))).toEqual({ type: "stream/end", generation: 8 });
   });
@@ -223,6 +235,7 @@ describe("client messages", () => {
     expect(authMessage("TOKEN", "kitchen")).toEqual(client["auth"]);
     expect(clientHello("kitchen")).toEqual(client["hello"]);
     expect(clientHello(null)).toEqual(client["hello without player"]);
+    expect(clientHello(null, ["spectrum", "loudness", "peak"])).toEqual(client["hello with features"]);
     expect(clientTime(5000)).toEqual(client["time"]);
     for (const entry of fixtures.client.filter((e) => e.message.type.includes("/") && !e.message.type.startsWith("client/"))) {
       const { type, id, ...fields } = entry.message as { type: Parameters<typeof clientRequest>[0]; id: string };
@@ -232,27 +245,33 @@ describe("client messages", () => {
   });
 });
 
-describe("splitChannels", () => {
-  const frame = (channels: number, samples: number[]) => ({
-    kind: "pcm" as const,
+describe("waveformChannels", () => {
+  const frame = (channels: number, samples: number[]): WaveformFrame => ({
+    kind: "waveform",
     generation: 1,
-    sequence: 0,
-    sampleRate: 22_050,
+    sampleFormat: "s16",
+    sampleRate: 48_000,
     channels,
     frames: samples.length / channels,
-    timestampUs: 0,
+    endUs: 0,
     samples: Int16Array.from(samples),
   });
 
   it("splits interleaved stereo into left and right", () => {
-    const { samples, right } = splitChannels(frame(2, [16384, -16384, 0, 32767]));
+    const { samples, right } = waveformChannels(frame(2, [16384, -16384, 0, 32767]));
     expect([...samples]).toEqual([0.5, 0]);
     expect([...(right ?? [])].map((v) => Number(v.toFixed(3)))).toEqual([-0.5, 1]);
   });
 
   it("returns mono without a right channel", () => {
-    const result = splitChannels(frame(1, [16384, 0]));
+    const result = waveformChannels(frame(1, [16384, 0]));
     expect([...result.samples]).toEqual([0.5, 0]);
+    expect(result.right).toBeUndefined();
+  });
+
+  it("folds more channels to mono", () => {
+    const result = waveformChannels(frame(3, [16384, 16384, 16384]));
+    expect([...result.samples]).toEqual([0.5]);
     expect(result.right).toBeUndefined();
   });
 });

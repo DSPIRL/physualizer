@@ -1,7 +1,7 @@
 {
   "manifest": {
     "name": "Physualizer",
-    "description": "A music visualizer with a preset engine: shaders, feedback, shapes and simple physics that react to what a player is playing. The audio is read from the PCM Music Assistant already decodes for playback, so it works whatever protocol the player renders over."
+    "description": "A music visualizer with a preset engine: shaders, feedback, shapes and simple physics that react to what a player is playing. It draws Music Assistant's visualizer data of the player: the waveform, beats and colors the server makes of what it plays, whatever protocol the player renders over."
   },
   "config_entries": {
     "default_preset": {
@@ -300,7 +300,7 @@
       "storage_failed": "Could not save to Music Assistant: {0}. Nothing was changed.",
       "context_lost": "The graphics context was lost. Restarting…",
       "context_restored": "Graphics restored; started a bundled preset.",
-      "no_audio": "This source is not decoded by Music Assistant, so there is no audio to show.",
+      "no_audio": "This source doesn't provide visualizer audio, so there is nothing to show.",
       "no_preset_in_safe_mode": "No preset is available in Safe Mode.",
       "safe_dimmed": "Safe Mode dimmed the picture because graphics memory is low.",
       "preset_saved": "Saved “{0}”",
@@ -317,7 +317,9 @@
       "paused": "Paused",
       "no_queue": "The player has no queue",
       "no_item": "Nothing is loaded",
-      "external": "This source is not decoded by Music Assistant",
+      "no_visualizer": "This source doesn't provide visualizer audio",
+      "waiting_data": "Waiting for visualizer data",
+      "unsupported": "This Music Assistant server has no visualizer data; update it to 2.12 or later",
       "no_player": "No player is playing",
       "starting": "Starting",
       "waiting_for_playback": "Waiting for playback",
@@ -644,7 +646,7 @@
           "audio_treb": "Treble loudness.",
           "audio_flux": "How fast the sound is changing.",
           "audio_centroid": "Brightness of the sound, 0 dark to 1 bright.",
-          "audio_balance": "Stereo balance, -1 left to 1 right.",
+          "audio_balance": "Stereo balance, -1 left to 1 right. Always 0 with Music Assistant's visualizer data, which is mono.",
           "fast": "{0} Reacts quickly.",
           "slow": "{0} Changes slowly.",
           "param": "Value of the {0} parameter."

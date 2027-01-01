@@ -24,7 +24,8 @@ describe("status table", () => {
     expect(feedStatus("streaming", undefined, false)).toBeNull();
     expect(feedStatus("connecting", undefined, false)?.id).toBe("connecting");
     expect(feedStatus("connecting", undefined, true)?.id).toBe("reconnecting");
-    expect(feedStatus("waiting", "This source is not decoded by Music Assistant", true)?.id).toBe("no_audio");
+    expect(feedStatus("waiting", "This source doesn't provide visualizer audio", true)?.id).toBe("no_audio");
+    expect(feedStatus("waiting", "Waiting for visualizer data", true)).toEqual({ id: "waiting", detail: "Waiting for visualizer data" });
     expect(feedStatus("waiting", "Waiting for playback", true)).toEqual({ id: "waiting" });
     expect(feedStatus("auth_failed", "bad", false)).toEqual({ id: "auth_failed", detail: "bad" });
     expect(feedStatus("incompatible", undefined, false)).toEqual({ id: "incompatible" });

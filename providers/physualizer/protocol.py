@@ -1,9 +1,11 @@
 """
 Wire format of the Physualizer relay, protocol version 1.
 
-Binary frames are little-endian. A PCM frame is a 24-byte header followed by interleaved
-int16 samples; a beat frame is 16 bytes; an artwork frame is an 8-byte header followed by
-the encoded image. Text frames are JSON objects with a ``type``.
+Binary frames are little-endian. A waveform frame is a 24-byte header followed by the samples
+of one window of Music Assistant's visualizer data, in its own sample rate, channel count and
+sample format, stamped with the moment the window ends; a beat frame is 16 bytes; spectrum,
+loudness and peak frames are a 16-byte header followed by their values; an artwork frame is an
+8-byte header followed by the encoded image. Text frames are JSON objects with a ``type``.
 The shared fixtures in tests/fixtures/protocol_v1.json pin the format for both the
 provider and the web client.
 """
@@ -18,16 +20,26 @@ from orjson import dumps
 
 PROTOCOL_VERSION = 1
 SUPPORTED_PROTOCOLS = (1,)
-SAMPLE_RATE = 22_050
-CHANNELS = 2
 FRAME_SAMPLES = 1024
 MAX_FRAME_SAMPLES = 8192
+MAX_CHANNELS = 8
+MAX_SPECTRUM_BANDS = 256
 
-PCM_KIND = 1
 BEAT_KIND = 2
 ARTWORK_KIND = 3
-PCM_HEADER = struct.Struct("<BBHIIIq")
+WAVEFORM_KIND = 4
+SPECTRUM_KIND = 5
+LOUDNESS_KIND = 6
+PEAK_KIND = 7
+WAVEFORM_HEADER = struct.Struct("<BBBBHHIIq")
 BEAT_FRAME = struct.Struct("<BBHIq")
+FEATURE_HEADER = struct.Struct("<BBHIq")
+U8 = 1
+S16 = 2
+SAMPLE_FORMATS = {U8: "u8", S16: "s16"}
+SAMPLE_BYTES = {U8: 1, S16: 2}
+FEATURE_NAMES = {SPECTRUM_KIND: "spectrum", LOUDNESS_KIND: "loudness", PEAK_KIND: "peak"}
+FEATURE_KINDS = {name: kind for kind, name in FEATURE_NAMES.items()}
 ARTWORK_HEADER = struct.Struct("<BBHI")
 ARTWORK_FORMATS = {1: "jpeg", 2: "png", 3: "webp"}
 MAX_ARTWORK_BYTES = 512 * 1024
@@ -35,7 +47,9 @@ MAX_ARTWORK_BYTES = 512 * 1024
 AUTH_FAILED_CODE = 4001
 PROTOCOL_MISMATCH_CODE = 4002
 
-EXTENSIONS = ("presets", "artwork")
+WAVEFORM_EXTENSION = "waveform"
+EXTENSIONS = ("presets", "artwork", WAVEFORM_EXTENSION)
+FEATURE_EXTENSIONS = ("spectrum", "loudness", "peak")
 PLAYERS_EXTENSION = "players"
 DISPLAY_RESET_EXTENSION = "display_reset"
 REQUEST_TYPES = frozenset(
@@ -56,20 +70,31 @@ MAX_REQUEST_ID = 64
 
 
 @dataclass(frozen=True)
-class PcmFrame:
-    """A decoded PCM frame."""
+class WaveformFrame:
+    """A decoded waveform frame."""
 
     generation: int
-    sequence: int
-    sample_rate: int
+    sample_format: str
     channels: int
-    timestamp_us: int
+    sample_rate: int
+    end_us: int
     samples: bytes
 
     @property
     def frames(self) -> int:
         """Return the number of samples per channel."""
-        return len(self.samples) // (2 * self.channels)
+        width = 1 if self.sample_format == "u8" else 2
+        return len(self.samples) // (width * self.channels)
+
+
+@dataclass(frozen=True)
+class FeatureFrame:
+    """A decoded spectrum, loudness or peak frame."""
+
+    kind: str
+    generation: int
+    timestamp_us: int
+    values: tuple[int, ...]
 
 
 @dataclass(frozen=True)
@@ -90,25 +115,45 @@ class BeatFrame:
     downbeat: bool
 
 
-def pack_pcm(
+def pack_waveform(
     generation: int,
-    sequence: int,
-    timestamp_us: int,
+    end_us: int,
+    sample_rate: int,
     samples: bytes,
+    layout: tuple[int, int] = (U8, 1),
 ) -> bytes:
     """
-    Pack one PCM frame.
+    Pack one waveform frame.
 
     :param generation: The stream generation the audio belongs to.
-    :param sequence: The frame's number within its generation, from 0.
-    :param timestamp_us: Server clock time at which the first sample is audible.
-    :param samples: Interleaved little-endian int16 stereo samples at the relay rate.
+    :param end_us: Server clock time at which the window's last sample has been heard.
+    :param sample_rate: The sample rate of the window.
+    :param samples: The window's samples, interleaved; unsigned 8-bit with 128 as zero, or
+        little-endian int16.
+    :param layout: The sample format, ``U8`` or ``S16``, and how many channels the samples
+        interleave.
     """
-    frames = len(samples) // (2 * CHANNELS)
-    header = PCM_HEADER.pack(
-        PCM_KIND, CHANNELS, frames, generation, sequence, SAMPLE_RATE, timestamp_us
+    sample_format, channels = layout
+    frames = len(samples) // (SAMPLE_BYTES[sample_format] * channels)
+    header = WAVEFORM_HEADER.pack(
+        WAVEFORM_KIND, sample_format, channels, 0, frames, 0, generation, sample_rate, end_us
     )
     return header + samples
+
+
+def pack_feature(kind: str, generation: int, timestamp_us: int, values: list[int]) -> bytes:
+    """
+    Pack one spectrum, loudness or peak frame.
+
+    :param kind: ``spectrum``, ``loudness`` or ``peak``.
+    :param generation: The stream generation the frame belongs to.
+    :param timestamp_us: Server clock time the values describe.
+    :param values: Spectrum bands or loudness as 0..65535 for -60..0 dB, or a peak's
+        strength 1..255.
+    """
+    code = FEATURE_KINDS[kind]
+    body = bytes(values) if code == PEAK_KIND else struct.pack(f"<{len(values)}H", *values)
+    return FEATURE_HEADER.pack(code, 0, len(values), generation, timestamp_us) + body
 
 
 def pack_beat(generation: int, timestamp_us: int, *, downbeat: bool) -> bytes:
@@ -154,19 +199,39 @@ def _unpack_artwork(frame: bytes) -> ArtworkFrame | None:
     return None
 
 
-def _unpack_pcm(frame: bytes) -> PcmFrame | None:
-    """Decode a PCM frame, or return None for a malformed one."""
-    if len(frame) < PCM_HEADER.size:
+def _unpack_waveform(frame: bytes) -> WaveformFrame | None:
+    """Decode a waveform frame, or return None for a malformed one."""
+    if len(frame) < WAVEFORM_HEADER.size:
         return None
-    _, channels, frames, generation, sequence, rate, timestamp = PCM_HEADER.unpack_from(frame)
-    if not 1 <= channels <= 2 or not 0 < frames <= MAX_FRAME_SAMPLES or rate <= 0:
+    _, code, channels, _, frames, _, generation, rate, end = WAVEFORM_HEADER.unpack_from(frame)
+    if code not in SAMPLE_FORMATS or not 1 <= channels <= MAX_CHANNELS or rate <= 0:
         return None
-    if len(frame) != PCM_HEADER.size + frames * channels * 2:
+    if not 0 < frames <= MAX_FRAME_SAMPLES:
         return None
-    return PcmFrame(generation, sequence, rate, channels, timestamp, frame[PCM_HEADER.size :])
+    if len(frame) != WAVEFORM_HEADER.size + frames * channels * SAMPLE_BYTES[code]:
+        return None
+    samples = frame[WAVEFORM_HEADER.size :]
+    return WaveformFrame(generation, SAMPLE_FORMATS[code], channels, rate, end, samples)
 
 
-def unpack(frame: bytes) -> PcmFrame | BeatFrame | ArtworkFrame | None:
+def _unpack_feature(frame: bytes) -> FeatureFrame | None:
+    """Decode a spectrum, loudness or peak frame, or return None for a malformed one."""
+    if len(frame) < FEATURE_HEADER.size:
+        return None
+    code, _, count, generation, timestamp = FEATURE_HEADER.unpack_from(frame)
+    body = frame[FEATURE_HEADER.size :]
+    if code == SPECTRUM_KIND and not 0 < count <= MAX_SPECTRUM_BANDS:
+        return None
+    if code != SPECTRUM_KIND and count != 1:
+        return None
+    width = 1 if code == PEAK_KIND else 2
+    if len(body) != count * width:
+        return None
+    values = tuple(body) if width == 1 else struct.unpack(f"<{count}H", body)
+    return FeatureFrame(FEATURE_NAMES[code], generation, timestamp, values)
+
+
+def unpack(frame: bytes) -> WaveformFrame | FeatureFrame | BeatFrame | ArtworkFrame | None:
     """
     Decode a binary frame, or return None for a malformed one.
 
@@ -174,8 +239,10 @@ def unpack(frame: bytes) -> PcmFrame | BeatFrame | ArtworkFrame | None:
     """
     if not frame:
         return None
-    if frame[0] == PCM_KIND:
-        return _unpack_pcm(frame)
+    if frame[0] == WAVEFORM_KIND:
+        return _unpack_waveform(frame)
+    if frame[0] in FEATURE_NAMES:
+        return _unpack_feature(frame)
     if frame[0] == BEAT_KIND and len(frame) == BEAT_FRAME.size:
         _, flags, _, generation, timestamp = BEAT_FRAME.unpack(frame)
         return BeatFrame(generation, timestamp, downbeat=bool(flags & 1))
@@ -185,8 +252,8 @@ def unpack(frame: bytes) -> PcmFrame | BeatFrame | ArtworkFrame | None:
 
 
 def frame_timestamp(frame: bytes) -> int:
-    """Return the timestamp of a packed PCM or beat frame."""
-    offset = PCM_HEADER.size - 8 if frame[0] == PCM_KIND else BEAT_FRAME.size - 8
+    """Return the timestamp of a packed waveform, beat or feature frame."""
+    offset = WAVEFORM_HEADER.size - 8 if frame[0] == WAVEFORM_KIND else BEAT_FRAME.size - 8
     return int(struct.unpack_from("<q", frame, offset)[0])
 
 
@@ -226,7 +293,7 @@ def hello(
         user=user,
         server_version=server_version,
         extensions=list(extensions),
-        audio={"sample_rate": SAMPLE_RATE, "channels": CHANNELS, "frame_samples": FRAME_SAMPLES},
+        audio={"source": "visualizer", "frame_samples": FRAME_SAMPLES},
         **extra,
     )
 

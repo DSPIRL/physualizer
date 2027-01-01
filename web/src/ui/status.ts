@@ -89,7 +89,7 @@ export function feedStatus(state: FeedState | PhysualizerFeedState, detail: stri
     case "connecting":
       return { id: streamedBefore ? "reconnecting" : "connecting" };
     case "waiting":
-      if (detail === STATUS_DETAIL["external"]) return { id: "no_audio" };
+      if (detail === STATUS_DETAIL["no_visualizer"]) return { id: "no_audio" };
       return detail && detail !== "Waiting for playback" ? { id: "waiting", detail } : { id: "waiting" };
     case "auth_failed":
     case "incompatible":

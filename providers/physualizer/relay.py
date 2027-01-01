@@ -1,10 +1,11 @@
 """
-Relay of the audio taps to Physualizer viewers over WebSocket, protocol version 1.
+Relay of the visualizer taps to Physualizer viewers over WebSocket, protocol version 1.
 
 A connection opens with ``{"type": "auth", "token": ...}`` on the provider's own route; a
 provider page or Home Assistant Ingress connection is already authenticated and skips it.
 The server then sends ``hello``; the client answers ``client/hello`` with the protocol
-versions it speaks and, optionally, the player to show. Audio follows as binary frames.
+versions it speaks, the visualizer ``types`` it takes and, optionally, the player to show.
+Audio follows as binary frames.
 Preset requests (``presets/*``, ``favourites/set``, ``display/*``) carry an ``id`` and are
 answered with a ``result`` of the same id. With the ``players`` extension, ``players/list``
 returns the players the user may view and ``player/select`` moves the viewer onto one of them,
@@ -41,11 +42,13 @@ from .protocol import (
     CLIENT_MESSAGES,
     DISPLAY_RESET_EXTENSION,
     EXTENSIONS,
+    FEATURE_EXTENSIONS,
     PLAYER_REQUEST_TYPES,
     PLAYERS_EXTENSION,
     PROTOCOL_MISMATCH_CODE,
     REQUEST_TYPES,
     SUPPORTED_PROTOCOLS,
+    WAVEFORM_EXTENSION,
     accepts,
     hello,
     message,
@@ -54,7 +57,7 @@ from .protocol import (
     result_ok,
 )
 from .store import Actor, PresetStore, StoreError
-from .tap import TapManager, ViewerQueue, server_now_us
+from .tap import TapManager, ViewerQueue, offered_features, server_now_us
 from .transport import (
     NORMAL_CLOSE,
     STREAM_CONTENT_TYPE,
@@ -369,18 +372,40 @@ class Relay:
     def extensions(self) -> tuple[str, ...]:
         """Return the optional features offered to viewers."""
         players = (PLAYERS_EXTENSION,) if self.players_enabled() else ()
-        return (*EXTENSIONS, DISPLAY_RESET_EXTENSION, *players)
+        return (*EXTENSIONS, DISPLAY_RESET_EXTENSION, *offered_features(self.mass), *players)
 
     def may_view(self, user: User, player: Any) -> bool:
         """
         Return whether a user may view a player, as Music Assistant itself decides.
 
+        The user's own browser or app counts as a player they may view, as it does for the
+        server's own visualizer.
+
         :param user: The connected user.
         :param player: The player.
         """
-        return has_scope(user, Scope.PLAYERS_READ) and has_player_access(
-            user, str(player.player_id), player
+        if not has_scope(user, Scope.PLAYERS_READ):
+            return False
+        player_id = str(player.player_id)
+        return has_player_access(user, player_id, player) or self.own_private_player(
+            user, player_id
         )
+
+    def own_private_player(self, user: User, player_id: str) -> bool:
+        """
+        Return whether a player is the private player of one of the user's own clients.
+
+        :param user: The connected user.
+        :param player_id: The player's id.
+        """
+        for client in getattr(self.mass.webserver, "clients", ()):
+            owner = getattr(client, "authenticated_user", None)
+            if owner is None or owner.user_id != user.user_id:
+                continue
+            check = getattr(client, "is_own_private_player", None)
+            if callable(check) and check(player_id):
+                return True
+        return False
 
     def is_playing(self, player_id: str) -> bool:
         """Return whether a player's active queue is playing."""
@@ -625,6 +650,20 @@ class Session:
             await self.channel.close(PROTOCOL_MISMATCH_CODE, "Unsupported protocol")
             return
         self.greeted = True
+        types = data.get("types")
+        types = (
+            {kind for kind in types if isinstance(kind, str)} if isinstance(types, list) else set()
+        )
+        if WAVEFORM_EXTENSION not in types:
+            self.queue.push(
+                message(
+                    "error",
+                    code="outdated",
+                    message="This display is out of date; reload the page to update it",
+                )
+            )
+            return
+        self.queue.features = frozenset(types) & frozenset(FEATURE_EXTENSIONS)
         query = self.request.query.get("player") or data.get("player") or self.auth.get("player")
         query = query if isinstance(query, str) and query else None
         self.auto = query is None
@@ -645,9 +684,7 @@ class Session:
         self.queue.push(
             message("player", player_id=player_id, name=self.relay.player_name(player_id))
         )
-        for item in tap.snapshot(server_now_us()):
-            self.queue.push(item)
-        tap.queues.add(self.queue)
+        self.relay.taps.attach(tap, self.queue)
 
     async def _detach(self) -> None:
         """Leave the current tap, ending the viewer's stream on it."""
@@ -655,10 +692,9 @@ class Session:
         if tap is None:
             return
         self.tap = None
-        tap.queues.discard(self.queue)
+        self.relay.taps.detach(tap, self.queue)
         if tap.streaming:
             self.queue.push(message("stream/end", generation=tap.generation))
-        self.relay.taps.schedule_release(tap.player_id)
 
     async def _follow_playing(self) -> None:
         """

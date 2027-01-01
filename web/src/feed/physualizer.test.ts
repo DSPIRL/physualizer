@@ -49,7 +49,8 @@ const binary = Object.fromEntries(fixtures.binary.map((entry) => [entry.name, en
 function setup(token: string | null = "secret", player: string | null = null) {
   const sockets: FakeSocket[] = [];
   const states: [PhysualizerFeedState, string | undefined][] = [];
-  const pcm: number[] = [];
+  const waveforms: number[] = [];
+  const features: string[] = [];
   const beats: boolean[] = [];
   const resets: (number | null)[] = [];
   const flags: Readonly<Record<string, boolean>>[] = [];
@@ -67,14 +68,15 @@ function setup(token: string | null = "secret", player: string | null = null) {
     random: () => 0.5,
     handlers: {
       onState: (state, detail) => states.push([state, detail]),
-      onPcm: (frame) => pcm.push(frame.sequence),
+      onWaveform: (frame) => waveforms.push(frame.endUs),
+      onFeature: (frame) => features.push(frame.kind),
       onBeat: (frame) => beats.push(frame.downbeat),
       onStreamReset: (generation) => resets.push(generation),
       onFlags: (value) => flags.push(value),
       onArtwork: (frame) => artwork.push(frame.format),
     },
   });
-  return { feed, sockets, states, pcm, beats, resets, flags, artwork };
+  return { feed, sockets, states, waveforms, features, beats, resets, flags, artwork };
 }
 
 beforeEach(() => {
@@ -93,7 +95,7 @@ describe("PhysualizerFeed", () => {
     expect(sockets[0]!.binaryType).toBe("arraybuffer");
     expect(sockets[0]!.sent.slice(0, 3)).toEqual([
       { type: "auth", token: "secret", player: "kitchen" },
-      { type: "client/hello", protocol: [1], player: "kitchen" },
+      { type: "client/hello", protocol: [1], types: ["waveform", "beat"], player: "kitchen" },
       { type: "client/time", client_us: 1_000 },
     ]);
     sockets[0]!.text({ type: "server/time", client_us: 1_000, received_us: 6_000, sent_us: 6_000 });
@@ -104,7 +106,7 @@ describe("PhysualizerFeed", () => {
     const { feed, sockets } = setup(null);
     feed.start();
     sockets[0]!.open();
-    expect(sockets[0]!.sent[0]).toEqual({ type: "client/hello", protocol: [1] });
+    expect(sockets[0]!.sent[0]).toEqual({ type: "client/hello", protocol: [1], types: ["waveform", "beat"] });
   });
 
   it("passes the server defaults of the hello on", () => {
@@ -137,25 +139,28 @@ describe("PhysualizerFeed", () => {
   });
 
   it("only passes frames of the current generation on", () => {
-    const { feed, sockets, pcm, beats, resets, states } = setup();
+    const { feed, sockets, waveforms, features, beats, resets, states } = setup();
     feed.start();
     sockets[0]!.open();
     sockets[0]!.text(server["hello"]);
     expect(states.at(-1)?.[0]).toBe("waiting");
-    sockets[0]!.binary(binary["stereo pcm"]!);
-    expect(pcm).toEqual([]);
+    sockets[0]!.binary(binary["mono u8 waveform"]!);
+    expect(waveforms).toEqual([]);
 
     sockets[0]!.text(server["stream start"]);
-    sockets[0]!.binary(binary["stereo pcm"]!);
+    sockets[0]!.binary(binary["mono u8 waveform"]!);
     sockets[0]!.binary(binary["downbeat"]!);
     sockets[0]!.binary(binary["beat"]!);
-    expect(pcm).toEqual([42]);
+    sockets[0]!.binary(binary["spectrum"]!);
+    sockets[0]!.binary(binary["peak"]!);
+    expect(waveforms).toEqual([1_234_567_890_123]);
+    expect(features).toEqual(["spectrum", "peak"]);
     expect(beats).toEqual([true]);
     expect(states.at(-1)?.[0]).toBe("streaming");
 
     sockets[0]!.text(server["stream clear"]);
-    sockets[0]!.binary(binary["stereo pcm"]!);
-    expect(pcm).toEqual([42]);
+    sockets[0]!.binary(binary["mono u8 waveform"]!);
+    expect(waveforms).toEqual([1_234_567_890_123]);
     expect(resets).toEqual([7, 8]);
 
     sockets[0]!.text({ type: "stream/end", generation: 7 });
@@ -179,17 +184,25 @@ describe("PhysualizerFeed", () => {
     expect(feed.stats.malformed).toBe(0);
   });
 
-  it("counts sequence gaps and malformed frames", () => {
+  it("counts gaps between windows and malformed frames", () => {
     const { feed, sockets } = setup();
     feed.start();
     sockets[0]!.open();
     sockets[0]!.text(server["hello"]);
     sockets[0]!.text(server["stream start"]);
-    sockets[0]!.binary(binary["stereo pcm"]!);
-    const later = binary["stereo pcm"]!.slice(0, 16) + "2c000000" + binary["stereo pcm"]!.slice(24);
-    sockets[0]!.binary(later);
+    const at = (endUs: number) => {
+      const hex = binary["mono u8 waveform"]!;
+      const end = new DataView(new ArrayBuffer(8));
+      end.setBigInt64(0, BigInt(endUs), true);
+      const field = [...new Uint8Array(end.buffer)].map((b) => b.toString(16).padStart(2, "0")).join("");
+      return hex.slice(0, 32) + field + hex.slice(48);
+    };
+    const window = Math.round((8 * 1_000_000) / 44_100);
+    sockets[0]!.binary(at(1_000_000));
+    sockets[0]!.binary(at(1_000_000 + window));
+    sockets[0]!.binary(at(1_000_000 + 4 * window));
     sockets[0]!.binary(fixtures.malformed[2]!.hex);
-    expect(feed.stats).toMatchObject({ received: 2, gaps: 1, malformed: 1 });
+    expect(feed.stats).toMatchObject({ received: 3, gaps: 1, malformed: 1 });
   });
 
   it("explains why there is no audio", () => {
@@ -198,7 +211,9 @@ describe("PhysualizerFeed", () => {
     sockets[0]!.open();
     sockets[0]!.text(server["hello"]);
     sockets[0]!.text(server["status"]);
-    expect(states.at(-1)).toEqual(["waiting", "This source is not decoded by Music Assistant"]);
+    expect(states.at(-1)).toEqual(["waiting", "This source doesn't provide visualizer audio"]);
+    sockets[0]!.text(server["waiting for data"]);
+    expect(states.at(-1)).toEqual(["waiting", "Waiting for visualizer data"]);
   });
 
   it("refuses a server without a common protocol and does not reconnect", () => {
@@ -464,7 +479,7 @@ describe("PhysualizerFeed players", () => {
     sockets[1]!.open();
     expect(sockets[1]!.sent.slice(0, 2)).toEqual([
       { type: "auth", token: "secret", player: "kitchen" },
-      { type: "client/hello", protocol: [1], player: "kitchen" },
+      { type: "client/hello", protocol: [1], types: ["waveform", "beat"], player: "kitchen" },
     ]);
     sockets[1]!.text(server["hello with players"]);
     const followed = feed.selectPlayer(null);
@@ -554,10 +569,12 @@ describe("physualizerFeedUrl", () => {
 });
 
 describe("idleStreamState", () => {
-  it("tells pause, end and undecoded sources apart from waiting", () => {
+  it("tells pause, end and sources without visualizer audio apart from waiting", () => {
     expect(idleStreamState("paused")).toBe("paused");
     expect(idleStreamState("idle")).toBe("ended");
-    expect(idleStreamState("external")).toBe("no_audio");
+    expect(idleStreamState("no_visualizer")).toBe("no_audio");
+    expect(idleStreamState("unsupported")).toBe("no_audio");
+    expect(idleStreamState("waiting_data")).toBe("waiting");
     expect(idleStreamState("no_item")).toBe("waiting");
     expect(idleStreamState(null)).toBe("waiting");
   });

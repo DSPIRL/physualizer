@@ -16,8 +16,8 @@ from orjson import dumps, loads
 from physualizer.protocol import (
     AUTH_FAILED_CODE,
     PROTOCOL_MISMATCH_CODE,
-    SAMPLE_RATE,
-    PcmFrame,
+    FeatureFrame,
+    WaveformFrame,
     unpack,
 )
 
@@ -27,9 +27,12 @@ from tests import DOMAIN
 
 FIXTURES = loads((Path(__file__).parent / "fixtures" / "protocol_v1.json").read_bytes())
 CLIENT = {entry["name"]: entry["message"] for entry in FIXTURES["client"]}
+SERVER = {entry["name"]: entry["message"] for entry in FIXTURES["server"]}
 
 FIXTURE_PRESETS = Path(__file__).parent / "fixtures" / "presets"
 REFUSED = "nope"
+TYPES = ["waveform", "beat"]
+OFFERED = ["presets", "artwork", "waveform", "display_reset", "spectrum", "loudness", "peak"]
 
 
 @pytest.fixture
@@ -147,10 +150,10 @@ async def test_handshake_and_clock(
         assert greeting["type"] == "hello"
         assert greeting["protocol"] == 1
         assert greeting["user"] == "viewer"
-        assert greeting["audio"] == {"sample_rate": 22050, "channels": 2, "frame_samples": 1024}
+        assert greeting["audio"] == {"source": "visualizer", "frame_samples": 1024}
         assert "flags" not in greeting
 
-        await _send(ws, type="client/hello", protocol=[1])
+        await _send(ws, type="client/hello", protocol=[1], types=TYPES)
         assert await _receive(ws) == {"type": "status", "state": "no_player"}
 
         await _send(ws, type="client/time", client_us=1234)
@@ -190,43 +193,84 @@ async def test_unknown_player(relay_url: str, session: aiohttp.ClientSession, to
         await _send(ws, type="auth", token=token, player="nobody")
         await _receive(ws)
         await _receive(ws)
-        await _send(ws, type="client/hello", protocol=[1])
+        await _send(ws, type="client/hello", protocol=[1], types=TYPES)
         assert (await _receive(ws))["code"] == "no_player"
 
 
 @pytest.mark.usefixtures("playing")
-async def test_streams_pcm(relay_url: str, session: aiohttp.ClientSession, token: str) -> None:
-    """A viewer of a playing player gets metadata, a stream and timed stereo PCM frames."""
+async def test_streams_waveform(relay_url: str, session: aiohttp.ClientSession, token: str) -> None:
+    """A viewer of a playing player gets metadata, a stream and the server's timed waveform."""
     async with session.ws_connect(relay_url) as ws:
         await _send(ws, type="auth", token=token)
         await _receive(ws)
         greeting = await _receive(ws)
-        await _send(ws, type="client/hello", protocol=[1], player="fake")
+        assert "waveform" in greeting["extensions"]
+        await _send(ws, type="client/hello", protocol=[1], types=TYPES, player="fake")
         texts: list[dict[str, Any]] = []
-        frames: list[PcmFrame] = []
+        frames: list[WaveformFrame] = []
         while len(frames) < 40:
             msg = await ws.receive(timeout=10)
             if msg.type == aiohttp.WSMsgType.TEXT:
                 texts.append(loads(msg.data))
-            elif isinstance(frame := unpack(msg.data), PcmFrame):
+            elif isinstance(frame := unpack(msg.data), WaveformFrame):
                 frames.append(frame)
     kinds = [text["type"] for text in texts]
     assert kinds[0] == "player"
     assert "track" in kinds
     assert "palette" in kinds
     start = next(text for text in texts if text["type"] == "stream/start")
+    assert start["sample_rate"] == 44_100
     assert {frame.generation for frame in frames} == {start["generation"]}
-    assert [frame.sequence for frame in frames] == list(range(40))
-    assert {(frame.sample_rate, frame.channels) for frame in frames} == {(SAMPLE_RATE, 2)}
-    step = 1024 / SAMPLE_RATE * 1_000_000
-    gaps = np.diff([frame.timestamp_us for frame in frames])
+    assert {(frame.sample_rate, frame.channels, frame.sample_format) for frame in frames} == {
+        (44_100, 1, "u8")
+    }
+    step = 1024 / 44_100 * 1_000_000
+    gaps = np.diff([frame.end_us for frame in frames])
     assert np.allclose(gaps, step, atol=2)
-    assert abs(frames[0].timestamp_us - greeting["server_us"]) < 2_000_000
-    audio = np.frombuffer(b"".join(frame.samples for frame in frames), dtype="<i2")
-    left = audio[0::2].astype(np.float32)
-    spectrum = np.abs(np.fft.rfft(left * np.hanning(left.size)))
-    peak = np.fft.rfftfreq(left.size, 1 / SAMPLE_RATE)[int(np.argmax(spectrum))]
+    assert abs(frames[0].end_us - greeting["server_us"]) < 6_000_000
+    audio = np.frombuffer(b"".join(frame.samples for frame in frames), dtype=np.uint8) - 128.0
+    spectrum = np.abs(np.fft.rfft(audio * np.hanning(audio.size)))
+    peak = np.fft.rfftfreq(audio.size, 1 / 44_100)[int(np.argmax(spectrum))]
     assert abs(peak - 440) < 2
+
+
+@pytest.mark.usefixtures("playing")
+async def test_outdated_display_is_told_to_reload(
+    relay_url: str, session: aiohttp.ClientSession, token: str
+) -> None:
+    """A display that does not take the waveform frames is asked to reload, and gets no audio."""
+    async with session.ws_connect(relay_url) as ws:
+        await _send(ws, type="auth", token=token)
+        await _receive(ws)
+        await _receive(ws)
+        await _send(ws, type="client/hello", protocol=[1], player="fake")
+        assert await _receive(ws) == SERVER["outdated"]
+        with pytest.raises(TimeoutError):
+            await ws.receive(timeout=1)
+
+
+@pytest.mark.usefixtures("playing")
+async def test_features_reach_the_display_that_asks(
+    relay_url: str, session: aiohttp.ClientSession, token: str
+) -> None:
+    """A display that asks for the spectrum gets the server's bands, little-endian."""
+    async with session.ws_connect(relay_url) as ws:
+        await _send(ws, type="auth", token=token)
+        await _receive(ws)
+        await _receive(ws)
+        await _send(
+            ws, type="client/hello", protocol=[1], types=[*TYPES, "spectrum"], player="fake"
+        )
+        spectra: list[FeatureFrame] = []
+        while len(spectra) < 5:
+            msg = await ws.receive(timeout=15)
+            if msg.type == aiohttp.WSMsgType.BINARY and isinstance(
+                frame := unpack(msg.data), FeatureFrame
+            ):
+                assert frame.kind == "spectrum"
+                spectra.append(frame)
+    assert {len(frame.values) for frame in spectra} == {64}
+    assert max(max(frame.values) for frame in spectra) > 30_000
 
 
 @pytest.mark.usefixtures("relay_url")
@@ -242,7 +286,7 @@ async def test_page_mode(mass: MusicAssistant, session: aiohttp.ClientSession) -
         greeting = await _receive(ws)
         assert greeting["type"] == "hello"
         assert greeting["user"] == "pager"
-        await _send(ws, type="client/hello", protocol=[1])
+        await _send(ws, type="client/hello", protocol=[1], types=TYPES)
         assert await _receive(ws) == {"type": "status", "state": "no_player"}
 
 
@@ -253,8 +297,8 @@ async def _viewer(
     ws = await session.ws_connect(relay_url)
     await _send(ws, type="auth", token=token)
     assert await _receive(ws) == {"type": "auth_ok"}
-    assert (await _receive(ws))["extensions"] == ["presets", "artwork", "display_reset", "players"]
-    await _send(ws, type="client/hello", protocol=[1])
+    assert (await _receive(ws))["extensions"] == [*OFFERED, "players"]
+    await _send(ws, type="client/hello", protocol=[1], types=TYPES)
     assert (await _receive(ws))["type"] in {"status", "player"}
     return ws
 
@@ -386,7 +430,7 @@ async def test_page_mode_presets(mass: MusicAssistant, session: aiohttp.ClientSe
     url = f"{mass.webserver.base_url}/{address}ws".replace("http", "ws", 1)
     async with session.ws_connect(url) as ws:
         await _receive(ws)
-        await _send(ws, type="client/hello", protocol=[1])
+        await _send(ws, type="client/hello", protocol=[1], types=TYPES)
         await _receive(ws)
         created = await _ask(ws, **CLIENT["presets create"])
         assert created["data"]["owner"] == {"id": user.user_id, "name": "pageowner"}
@@ -458,6 +502,36 @@ async def test_players_list_follows_music_assistant_access(
         await narrow.close()
 
 
+class OwnClient:
+    """A connected app or browser of a user, with its own private player."""
+
+    def __init__(self, user: Any, player_id: str) -> None:
+        """Initialize the client."""
+        self.authenticated_user = user
+        self.player_id = player_id
+
+    def is_own_private_player(self, player_id: str) -> bool:
+        """Return whether a player is this client's own."""
+        return player_id == self.player_id
+
+
+@pytest.mark.usefixtures("players", "relay_url")
+async def test_own_private_player_may_be_viewed(mass: MusicAssistant) -> None:
+    """A user may view the private player of their own browser or app, and no one else's."""
+    relay = cast("Any", mass.get_provider(DOMAIN))._relay
+    owner = await mass.webserver.auth.create_user("owner", player_filter=["office"])
+    stranger = await mass.webserver.auth.create_user("stranger", player_filter=["office"])
+    client = OwnClient(owner, "attic")
+    clients = cast("set[Any]", mass.webserver.clients)
+    clients.add(client)
+    try:
+        assert relay.resolve_player("attic", owner) == "attic"
+        assert relay.resolve_player("attic", stranger) is None
+        assert relay.resolve_player("kitchen", owner) is None
+    finally:
+        clients.discard(client)
+
+
 @pytest.mark.usefixtures("players")
 async def test_hello_player_respects_access(
     mass: MusicAssistant, relay_url: str, session: aiohttp.ClientSession
@@ -469,13 +543,13 @@ async def test_hello_player_respects_access(
         await _send(ws, type="auth", token=token, player="kitchen")
         await _receive(ws)
         await _receive(ws)
-        await _send(ws, type="client/hello", protocol=[1])
+        await _send(ws, type="client/hello", protocol=[1], types=TYPES)
         assert (await _receive(ws))["code"] == "no_player"
     async with session.ws_connect(relay_url) as ws:
         await _send(ws, type="auth", token=token)
         await _receive(ws)
         await _receive(ws)
-        await _send(ws, type="client/hello", protocol=[1])
+        await _send(ws, type="client/hello", protocol=[1], types=TYPES)
         assert await _receive(ws) == {"type": "status", "state": "no_player"}
 
 
@@ -569,8 +643,8 @@ async def test_player_choice_can_be_turned_off(
         await _send(ws, type="auth", token=token)
         await _receive(ws)
         greeting = await _receive(ws)
-        assert greeting["extensions"] == ["presets", "artwork", "display_reset"]
-        await _send(ws, type="client/hello", protocol=[1])
+        assert greeting["extensions"] == OFFERED
+        await _send(ws, type="client/hello", protocol=[1], types=TYPES)
         await _receive(ws)
         refused = await _ask(ws, **CLIENT["players list"])
         assert refused["error"]["code"] == "unsupported"
@@ -595,7 +669,7 @@ async def test_server_defaults_reach_displays(
         await _send(ws, type="auth", token=token)
         await _receive(ws)
         assert (await _receive(ws))["defaults"] == SERVER_DEFAULTS
-        await _send(ws, type="client/hello", protocol=[1])
+        await _send(ws, type="client/hello", protocol=[1], types=TYPES)
         got = await _ask(ws, **{**CLIENT["display get"], "display_id": "fresh"})
         assert got["data"]["settings"] == {
             "mode": "timer",
@@ -633,6 +707,6 @@ async def test_no_server_defaults_when_turned_off(
         await _send(ws, type="auth", token=token)
         await _receive(ws)
         assert "defaults" not in await _receive(ws)
-        await _send(ws, type="client/hello", protocol=[1])
+        await _send(ws, type="client/hello", protocol=[1], types=TYPES)
         got = await _ask(ws, **{**CLIENT["display get"], "display_id": "fresh"})
         assert got["data"]["settings"] == FIXTURES["presets"]["display_defaults"]

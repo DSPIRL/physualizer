@@ -10,29 +10,40 @@ from orjson import loads
 from physualizer.protocol import (
     EXTENSIONS,
     PLAYERS_EXTENSION,
+    S16,
+    U8,
     ArtworkFrame,
     BeatFrame,
-    PcmFrame,
+    FeatureFrame,
+    WaveformFrame,
     accepts,
     hello,
     message,
     pack_artwork,
     pack_beat,
-    pack_pcm,
+    pack_feature,
+    pack_waveform,
     request_id,
     result_error,
     result_ok,
     unpack,
 )
 from physualizer.relay import report_fields
-from physualizer.tap import Tap, palette_payload, track_payload
+from physualizer.tap import Tap, feature_values, palette_payload, track_payload
 
 FIXTURES = json.loads((Path(__file__).parent / "fixtures" / "protocol_v1.json").read_text())
 SERVER = {entry["name"]: entry["message"] for entry in FIXTURES["server"]}
 CLIENT = {entry["name"]: entry["message"] for entry in FIXTURES["client"]}
+SERVER_FEATURE = {
+    entry["name"]: entry["decoded"]["values"]
+    for entry in FIXTURES["binary"]
+    if entry["decoded"]["kind"] in {"spectrum", "loudness", "peak"}
+}
 
 
-def _decoded(frame: PcmFrame | BeatFrame | ArtworkFrame | None) -> dict[str, Any]:
+def _decoded(
+    frame: WaveformFrame | FeatureFrame | BeatFrame | ArtworkFrame | None,
+) -> dict[str, Any]:
     """Return a decoded frame in the fixtures' shape."""
     if isinstance(frame, ArtworkFrame):
         return {
@@ -41,17 +52,29 @@ def _decoded(frame: PcmFrame | BeatFrame | ArtworkFrame | None) -> dict[str, Any
             "format": frame.image_format,
             "data": frame.data.hex(),
         }
-    if isinstance(frame, PcmFrame):
+    if isinstance(frame, WaveformFrame):
         count = len(frame.samples) // 2
+        samples = (
+            list(frame.samples)
+            if frame.sample_format == "u8"
+            else list(struct.unpack(f"<{count}h", frame.samples))
+        )
         return {
-            "kind": "pcm",
+            "kind": "waveform",
             "generation": frame.generation,
-            "sequence": frame.sequence,
-            "sample_rate": frame.sample_rate,
+            "sample_format": frame.sample_format,
             "channels": frame.channels,
             "frames": frame.frames,
+            "sample_rate": frame.sample_rate,
+            "end_us": frame.end_us,
+            "samples": samples,
+        }
+    if isinstance(frame, FeatureFrame):
+        return {
+            "kind": frame.kind,
+            "generation": frame.generation,
             "timestamp_us": frame.timestamp_us,
-            "samples": list(struct.unpack(f"<{count}h", frame.samples)),
+            "values": list(frame.values),
         }
     assert isinstance(frame, BeatFrame)
     return {
@@ -70,7 +93,7 @@ def test_binary_frames_decode(entry: dict[str, Any]) -> None:
 
 @pytest.mark.parametrize("entry", FIXTURES["binary"], ids=lambda entry: entry["name"])
 def test_binary_frames_encode(entry: dict[str, Any]) -> None:
-    """The provider packs the stereo frames and beats exactly as the fixtures hold them."""
+    """The provider packs every frame exactly as the fixtures hold it."""
     decoded = entry["decoded"]
     if decoded["kind"] == "artwork":
         packed = pack_artwork(
@@ -80,13 +103,21 @@ def test_binary_frames_encode(entry: dict[str, Any]) -> None:
         packed = pack_beat(
             decoded["generation"], decoded["timestamp_us"], downbeat=decoded["downbeat"]
         )
-    elif decoded["channels"] == 2:
-        samples = struct.pack(f"<{len(decoded['samples'])}h", *decoded["samples"])
-        packed = pack_pcm(
-            decoded["generation"], decoded["sequence"], decoded["timestamp_us"], samples
+    elif decoded["kind"] == "waveform":
+        u8 = decoded["sample_format"] == "u8"
+        values = decoded["samples"]
+        samples = bytes(values) if u8 else struct.pack(f"<{len(values)}h", *values)
+        packed = pack_waveform(
+            decoded["generation"],
+            decoded["end_us"],
+            decoded["sample_rate"],
+            samples,
+            (U8 if u8 else S16, decoded["channels"]),
         )
     else:
-        pytest.skip("the provider only sends stereo")
+        packed = pack_feature(
+            decoded["kind"], decoded["generation"], decoded["timestamp_us"], decoded["values"]
+        )
     assert packed.hex() == entry["hex"]
 
 
@@ -117,15 +148,17 @@ def test_hello() -> None:
 
 
 def test_stream_start() -> None:
-    """A tap announces its generation with the audio format."""
+    """A tap announces its generation with the format of the visualizer data."""
     tap = Tap("kitchen")
     tap.generation = 7
+    tap.sample_rate = 44_100
     assert loads(tap.stream_start_message()) == SERVER["stream start"]
 
 
 def test_lifecycle_messages() -> None:
-    """Clear and end carry the stream generation."""
-    assert loads(message("stream/clear", generation=8, previous=7)) == SERVER["stream clear"]
+    """Clear and end carry the stream generation, a clear the sample rate from then on."""
+    clear = message("stream/clear", generation=8, previous=7, sample_rate=48_000)
+    assert loads(clear) == SERVER["stream clear"]
     assert loads(message("stream/end", generation=8)) == SERVER["stream end"]
 
 
@@ -204,3 +237,16 @@ def test_artwork_packing_rejects_what_cannot_be_decoded() -> None:
         pack_artwork(1, "jpeg", b"")
     with pytest.raises(ValueError, match="Unsupported"):
         pack_artwork(1, "jpeg", bytes(512 * 1024 + 1))
+
+
+def test_visualizer_payloads() -> None:
+    """The visualizer data's big-endian values and palette fields become the relay's."""
+    spectrum = struct.pack(">4H", 0, 1, 32768, 65535)
+    assert feature_values("spectrum", spectrum) == SERVER_FEATURE["spectrum"]
+    assert feature_values("loudness", struct.pack(">H", 40000)) == [40000]
+    assert feature_values("peak", b"\xc8") == [200]
+    assert feature_values("spectrum", spectrum[:-1]) is None
+    assert feature_values("loudness", spectrum) is None
+    assert feature_values("peak", b"") is None
+    colors = {"background_dark": [10, 20, 30], "primary": [200, 100, 50], "accent": None}
+    assert loads(message("palette", colors=palette_payload(colors))) == SERVER["palette"]

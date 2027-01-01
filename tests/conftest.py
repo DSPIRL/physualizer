@@ -2,7 +2,7 @@
 Enable the server's test fixture.
 
 `mass` gives a started server in dev mode with this repository as its local provider folder.
-`playing` has a fake player play a decoded tone. Stores read the bundled presets of ``fixtures/presets`` unless a test names another folder.
+`playing` has a fake player play a decoded tone, which the server's visualizer data follows. Stores read the bundled presets of ``fixtures/presets`` unless a test names another folder.
 """
 
 import time
@@ -30,7 +30,9 @@ def fixture_presets(monkeypatch: pytest.MonkeyPatch) -> None:
 class SineBuffer:
     """A playback buffer of a 440 Hz tone at 44.1 kHz, one chunk per second."""
 
-    first_buffered_chunk = 0
+    first_readable_chunk = 0
+    is_live_stream = False
+    reader_start = 0
     pcm_format = SimpleNamespace(
         sample_rate=44_100, bit_depth=16, channels=2, content_type=SimpleNamespace(value="pcm")
     )
