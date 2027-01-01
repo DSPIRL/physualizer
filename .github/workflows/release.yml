@@ -26,14 +26,15 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       SHA: ${{ github.sha }}
     steps:
-      - name: Wait for the CI run of the tagged commit on main
+      - name: Wait for a passing CI run of the tagged commit
         run: |
           for attempt in $(seq 120); do
-            run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --event push --branch main --commit "$SHA" -L 1 --json status,conclusion -q '.[0] // empty | "\(.status) \(.conclusion)"')
-            case "$run" in
-              "completed success") exit 0 ;;
-              completed*) echo "CI failed on $SHA: $run"; exit 1 ;;
-              "") [ "$attempt" -gt 6 ] && { echo "No CI run on main for $SHA"; exit 1; } ;;
+            state=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$SHA" -L 20 --json event,status,conclusion \
+              -q 'map(select(.event == "push" or .event == "workflow_dispatch")) | if any(.conclusion == "success") then "passed" elif any(.status != "completed") then "running" elif length == 0 then "missing" else "failed" end') || state=unknown
+            case "$state" in
+              passed) exit 0 ;;
+              failed) echo "CI failed on $SHA; run CI for it with workflow_dispatch after fixing"; exit 1 ;;
+              missing) [ "$attempt" -gt 6 ] && { echo "No CI run for $SHA; run CI on the tag with workflow_dispatch"; exit 1; } ;;
             esac
             sleep 15
           done
@@ -49,9 +50,9 @@ jobs:
       channel: nightly
 
   release:
-    name: Test, build and publish
+    name: Test, build and draft
     needs: [green, catalog]
-    if: ${{ !cancelled() && github.event_name == 'push' && (needs.green.result == 'success' || needs.green.result == 'skipped') && (needs.catalog.result == 'success' || needs.catalog.result == 'skipped') }}
+    if: ${{ !cancelled() && github.event_name == 'push' && (github.server_url != 'https://github.com' || (needs.green.result == 'success' && needs.catalog.result == 'success')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -61,6 +62,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: true
 
@@ -121,8 +123,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           VERSION=$(uv run python scripts/release.py version)
-          gh release create "$TAG" --draft --verify-tag --title "Physualizer $VERSION" --generate-notes \
+          gh release create "$TAG" --draft --verify-tag --title "Physualizer $VERSION" \
+            --notes "REPLACE THIS with what's new for users before publishing. The Marketplace shows this text and keeps it as it is when the catalog takes the release." \
             "dist/physualizer-$VERSION.zip" dist/SHA256SUMS.txt
+          echo "Draft: $(gh release view "$TAG" --json url -q .url). Write what's new, then publish." >> "$GITHUB_STEP_SUMMARY"
 
   branch:
     name: Point the release branch at the published release
@@ -140,7 +144,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ github.event.release.tag_name }}
-          fetch-depth: 0
           persist-credentials: true
 
       - name: Move the release branch
