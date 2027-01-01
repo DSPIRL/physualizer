@@ -3,7 +3,7 @@
   "domain": "physualizer",
   "stage": "alpha",
   "name": "Physualizer",
-  "description": "A music visualizer with a preset engine: shaders, feedback, shapes and simple physics that react to what a player is playing. The audio is read from the PCM Music Assistant already decodes for playback, so it works whatever protocol the player renders over.",
+  "description": "A music visualizer with a preset engine: shaders, feedback, shapes and simple physics that react to what a player is playing. It draws Music Assistant's visualizer data of the player: the waveform, beats and colors the server makes of what it plays, whatever protocol the player renders over.",
   "codeowners": [
     "@DSPIRL"
   ],
@@ -13,6 +13,7 @@
   "requirements": [],
   "documentation": "https://github.com/DSPIRL/physualizer#readme",
   "multi_instance": false,
+  "min_server_version": "2.12",
   "page": {
     "label": "Physualizer",
     "scope": "players.read",

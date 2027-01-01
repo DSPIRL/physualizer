@@ -7,7 +7,7 @@ Status: draft. Items marked **[on hold]** wait on something outside the spec.
 ## 1. Goals and non-goals
 
 ### Goals (v1)
-- An MA server plugin that taps decoded playback audio and serves the Physualizer web app.
+- An MA server plugin that relays Music Assistant's visualizer data of a player and serves the Physualizer web app.
 - A preset engine supporting expressions, user GLSL shaders, a fixed layer stack, and simulation primitives.
 - Preset import/export, server-side preset storage, a bundled starter pack, and an in-app authoring Studio.
 - Playback of user-imported legacy MilkDrop presets through bundled Butterchurn (behind a flag).
@@ -45,7 +45,7 @@ The visualizer ships first as its own fullscreen page served by the plugin. Inte
 ```mermaid
 flowchart LR
   subgraph MA server
-    P[Playback decode] --> T[Physualizer audio tap]
+    P[MA visualizer data] --> T[Physualizer tap]
     T --> R[Relay WebSocket]
     M[Player / queue state] --> R
     S[Preset store] --> API[Preset API]
@@ -63,24 +63,29 @@ flowchart LR
 ```
 
 ### 3.1 Server plugin (Python MA provider)
-- Taps the audio MA already decodes for a player (same approach as `milkdrop_visualizer/tap.py`).
+- Subscribes to Music Assistant's visualizer data (`mass.streams.visualizer`, Music Assistant 2.12 and later) for each watched player: one shared subscription per player, whatever number of displays watch it, ended when the last one leaves or the provider unloads. It never reads the playback buffer itself; a server without the visualizer data gets the status `unsupported`.
+- The optional types (spectrum, loudness, peak) are subscribed to only while a display asks for them, and only on a server that computes them.
+- Beats of a whole track, which the visualizer data hands out at once, are held back and released 5 s ahead of being heard.
+- While a player plays and no visualizer data has come for 3.5 s, the status is `waiting_data`; a player that plays a source other than a Music Assistant queue (a live source such as AirPlay or Spotify Connect receivers or an input) gets `no_visualizer`. Dolby Atmos passthrough is not told apart and stays `waiting_data`.
+- A user may view the players Music Assistant gives them access to, and the private player of their own browser or app.
 - Serves a WebSocket relay route and the static web app on the MA webserver.
 - Provides track metadata (title, artist, album), the artwork palette and the artwork itself for the viewed player.
 - Stores presets server-side, shared by all displays.
 - Exposes plugin configuration (feature flags, defaults).
 - Writes capability and error reports from displays to the MA server log (like the MilkDrop plugin's `report_capability`). Nothing leaves the local network.
-- Operates independently of the MilkDrop plugin. A development mode may connect the web app to the MilkDrop relay before the Physualizer tap exists.
+- Operates independently of the MilkDrop plugin. A development mode may connect the web app to the MilkDrop relay.
 
 ### 3.2 Audio feed protocol
 - Transport: WebSocket on the MA webserver; also reachable through Home Assistant Ingress.
 - Auth: first message `{"type":"auth","token":...,"player":...}` → `auth_ok`; close code 4001 on failure. Ingress connections are authenticated by HA headers and **do not** receive `auth_ok`; the client must not block on it.
 - Content:
-  - Continuous PCM frames: stereo int16 at 22.05 kHz (~88 KB/s), each carrying a server-clock timestamp (µs) and a sequence number.
-  - Downbeat schedule entries.
+  - Waveform frames (extension `waveform`; the display names `waveform` in the `types` of its `client/hello`, else it gets the error `outdated`): binary kind 4, a 24-byte header (kind u8; sample format u8: 1 u8 with 128 as zero, 2 int16 LE; channels u8; reserved u8; samples per channel u16 LE; reserved u16; generation u32 LE; sample rate u32 LE; end timestamp i64 LE, the server-clock µs at which the window's last sample has been heard) and the interleaved samples. The visualizer data is forwarded as it comes: 1024 mono u8 samples per window at its own rate (the track's, at most 48 kHz), windows back to back.
+  - Spectrum, loudness and peak frames (extensions `spectrum`, `loudness`, `peak`, offered when the server computes them; a display asks for them in `types`): kinds 5, 6 and 7, a 16-byte header (kind u8; reserved u8; value count u16 LE; generation u32 LE; timestamp i64 LE) and the values: 64 mel bands 40 Hz–16 kHz as u16 LE, 0..65535 for -60..0 dB; loudness as one such u16; a peak's strength as one u8.
+  - Beat and downbeat schedule entries (kind 2), from Smart Fades' analysis when the server has it.
   - Artwork palette updates.
   - Artwork (extension `artwork`): binary kind 3, an 8-byte header (kind u8, format u8: 0 none, 1 JPEG, 2 PNG, 3 WebP; reserved u16; artwork id u32 LE, rising with each change) and the encoded image, at most 512 KiB; format 0 with no image clears it. The provider sends a 512 px JPEG thumbnail whenever the player's image changes and replays the current one to viewers that join; a full viewer queue never drops it. Artwork frames belong to no stream generation.
   - Track metadata updates (title, artist, album, duration).
-  - Stream lifecycle: `start`, `clear`, `end`, each carrying a stream generation id.
+  - Stream lifecycle: `start`, `clear`, `end`, each carrying a stream generation id; `start` and `clear` also carry the sample rate of the waveform from then on.
   - Clock sync request/reply.
 - The protocol carries an explicit version. The client rejects incompatible versions with a visible message naming supported MA/plugin versions.
 - Frame lengths, types and message sizes are validated; malformed frames are dropped.
@@ -90,7 +95,7 @@ The MA app shows the provider page in a sandboxed frame whose policy forbids Web
 - **`GET stream`** — one long streamed response (`application/vnd.physualizer.stream`) of records: kind (u8), payload length (u32 LE, at most 1 MiB), payload.
   - `4` open: the stream id (ASCII), always the first record.
   - `1` text: one protocol text message (UTF-8 JSON), starting with `hello`.
-  - `2` binary: one protocol binary frame (PCM or beat).
+  - `2` binary: one protocol binary frame.
   - `3` close: close code (u16 LE) then a UTF-8 reason, as a WebSocket close frame would carry; the stream then ends. 4001 and 4002 mean what they mean on the WebSocket.
   - `0` keepalive: empty, sent every 15 s; unknown kinds are skipped.
 - **`POST send?stream=<id>`** — a JSON array of 1–32 client messages (`client/hello`, `client/time`, `client/report`, requests), at most 512 KiB, answered `204`. The viewer posts one batch at a time, in order.
@@ -106,7 +111,7 @@ The MA app shows the provider page in a sandboxed frame whose policy forbids Web
 
 ## 4. Audio analysis (browser)
 
-Derived from the PCM feed per display in a Web Worker, after clock-synchronised scheduling; results are posted to the render loop:
+Derived from the waveform per display in a Web Worker, at the waveform's own sample rate, after clock-synchronised scheduling; results are posted to the render loop:
 
 | Input | Description |
 |---|---|
@@ -114,14 +119,14 @@ Derived from the PCM feed per display in a Web Worker, after clock-synchronised 
 | `audio.bass`, `audio.mid`, `audio.treb` | Three-band energies |
 | `audio.bands[n]` | Perceptual bands (sub-bass … air) |
 | `audio.flux`, `audio.centroid` | Spectral flux and centroid |
-| `audio.balance` | Stereo balance (0 when mono) |
+| `audio.balance` | Stereo balance; always 0, as the visualizer data is mono |
 | `*_fast`, `*_slow` | Fast and slow envelopes for each of the above |
 | `audio.waveform`, `audio.spectrum` | Textures available to shaders |
 | `beat.downbeat`, `beat.pulse`, `beat.source` | Beat events; `source` is `ma` or `estimated` |
 
 - Auto-gain normalises levels against a rolling slow envelope, with a gain floor so silence is not amplified into noise.
 - When MA downbeats are unavailable, a client-side onset estimator provides beat events with `beat.source = "estimated"`.
-- Silence, pause, stream end, and "no decoded audio" (external sources) are distinct engine states exposed to presets (`stream.state`).
+- Silence, pause, stream end, and "no visualizer audio" (sources without visualizer data) are distinct engine states exposed to presets (`stream.state`).
 
 ### 4.1 Synchronisation
 - Client clock syncs to the server periodically; small drift is slewed, discontinuities (server restart, seek) reset scheduling.
@@ -230,7 +235,7 @@ Initial flags: `imported_shaders`, `legacy_milkdrop`, `particles`, `text_labels`
 | Situation | Behaviour |
 |---|---|
 | Silence / pause / stream end | Audio forces decay to the preset's idle state; `stream.state` reflects it. No beats are manufactured. |
-| External source (no decoded audio) | `stream.state = "no_audio"`; HUD shows the source status. |
+| Source without visualizer data | `stream.state = "no_audio"`; HUD shows the source status. |
 | Relay disconnect / missing plugin | Stop consuming stale audio; retry with exponential backoff and jitter; show status. |
 | Auth failure | Stop retrying until credentials change; prompt. |
 | Clock drift / server restart | Periodic resync; slew small drift; reset on discontinuity. |

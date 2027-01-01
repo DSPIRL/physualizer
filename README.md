@@ -2,6 +2,8 @@
 
 A music visualizer plugin for [Music Assistant](https://www.music-assistant.io/) with a WebGL2 preset engine. See [SPEC.md](SPEC.md).
 
+It needs Music Assistant 2.12 or newer: it draws the server's visualizer data of a player, which is mono, so a preset's `audio.balance` is always 0. Sources without visualizer data, such as AirPlay or Spotify Connect receivers, show that they have nothing to draw.
+
 ## Setup
 
 Requires [mise](https://mise.jdx.dev/) and ffmpeg 8 or newer.
