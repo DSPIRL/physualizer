@@ -1066,6 +1066,7 @@ async function main(): Promise<void> {
     if (!offered && panel?.kind === "players") closePanel();
     if (playersOffered !== (offered && playersButton !== null)) {
       playersOffered = offered && playersButton !== null;
+      controlsHud?.refreshAvailable();
       flushControls();
     }
   };
