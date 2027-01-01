@@ -505,6 +505,7 @@ describe("PhysualizerFeed players", () => {
   function playerSetup(player: string | null = null) {
     const sockets: FakeSocket[] = [];
     let gone = 0;
+    const playing: number[] = [];
     const feed = new PhysualizerFeed({
       url: "ws://ma/physualizer/ws",
       token: "secret",
@@ -516,11 +517,21 @@ describe("PhysualizerFeed players", () => {
       },
       nowUs: () => 1_000,
       random: () => 0.5,
-      handlers: { onPlayerGone: () => gone++ },
+      handlers: { onPlayerGone: () => gone++, onPlaying: (count) => playing.push(count) },
     });
     const requests = (socket: FakeSocket) => socket.sent.filter((m) => typeof m["id"] === "string");
-    return { feed, sockets, requests, gone: () => gone };
+    return { feed, sockets, requests, gone: () => gone, playing };
   }
+
+  it("passes on how many players play", () => {
+    const { feed, sockets, playing } = playerSetup();
+    feed.start();
+    sockets[0]!.open();
+    sockets[0]!.text(server["hello with players"]);
+    sockets[0]!.text(server["playing"]);
+    sockets[0]!.text({ type: "playing", count: -1 });
+    expect(playing).toEqual([2]);
+  });
 
   it("lists players and keeps the chosen one for reconnects", async () => {
     const { feed, sockets, requests } = playerSetup();

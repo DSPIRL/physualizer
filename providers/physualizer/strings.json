@@ -257,7 +257,7 @@
     },
     "flag_frame_polling": {
       "label": "Poll for the app's page over Remote Access",
-      "description": "When the app can not stream to its page, as over Remote Access, ask the server for the track, artwork and preset changes every few seconds instead. A display's flags address parameter still wins.",
+      "description": "When the app cannot stream to its page, as over Remote Access, ask the server for the track, artwork and preset changes every few seconds instead. A display's flags address parameter still wins.",
       "options": {
         "default": "Default",
         "on": "On",
@@ -436,7 +436,7 @@
       "nudge_earlier": "{0} ms earlier",
       "nudge_later": "{0} ms later",
       "delay_only": "In the app, sync can only delay the visuals, not make them earlier.",
-      "no_earlier": "The visuals would have to come earlier, which the app can not do, so the offset stays at {0} ms."
+      "no_earlier": "The visuals would have to come earlier, which the app cannot do, so the offset stays at {0} ms."
     },
     "legacy": {
       "title": "Import a MilkDrop preset",
@@ -799,7 +799,7 @@
     },
     "app": {
       "title": "Live audio needs a browser",
-      "hint": "Live audio could not reach this page, and this app can not hand it over itself. Open Physualizer in a browser to see it move with the music.",
+      "hint": "Live audio could not reach this page from the app. Open Physualizer in a browser to see it move with the music.",
       "open": "Open in browser",
       "close": "Close"
     },
@@ -815,7 +815,7 @@
       "follow": "Follow playback",
       "follow_detail": "Default: shows whichever player is playing",
       "follow_app": "Follow app player",
-      "follow_app_detail": "Default: the audio follows the player chosen in the app; the track info follows whichever player is playing, as a page can not yet learn which player the app shows",
+      "follow_app_detail": "Default: audio follows the app's selected player; track info shows only while one player is playing. Pick a player below to match both.",
       "playing": "Playing now",
       "missing": "Not available",
       "loading": "Loading players…",

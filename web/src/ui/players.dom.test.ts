@@ -95,7 +95,7 @@ describe("PlayerChooser", () => {
     const { rows } = chooser({ followApp: true });
     await settle();
     expect(rows()[0]).toContain("Follow app player");
-    expect(rows()[0]).toContain("as a page can not yet learn which player the app shows");
+    expect(rows()[0]).toContain("track info shows only while one player is playing");
   });
 
   it("switches live when a player is chosen and back to following", async () => {

@@ -44,7 +44,7 @@ describe("Tap to sync", () => {
       tap.tap();
     }
     expect(previews.at(-1)).toBe(0);
-    expect(text()).toContain("which the app can not do, so the offset stays at 0 ms");
+    expect(text()).toContain("which the app cannot do, so the offset stays at 0 ms");
   });
 
   it("goes either way in a browser", () => {

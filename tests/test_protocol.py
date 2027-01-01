@@ -160,6 +160,7 @@ def test_lifecycle_messages() -> None:
     clear = message("stream/clear", generation=8, previous=7, sample_rate=48_000)
     assert loads(clear) == SERVER["stream clear"]
     assert loads(message("stream/end", generation=8)) == SERVER["stream end"]
+    assert loads(message("playing", count=2)) == SERVER["playing"]
 
 
 def test_palette() -> None:

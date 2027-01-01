@@ -326,6 +326,13 @@
       }
     },
     {
+      "name": "playing",
+      "message": {
+        "type": "playing",
+        "count": 2
+      }
+    },
+    {
       "name": "status",
       "message": {
         "type": "status",

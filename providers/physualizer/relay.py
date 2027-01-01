@@ -615,6 +615,7 @@ class Session:
         self.queue = ViewerQueue()
         self.tap: Tap | None = None
         self.auto = False
+        self.playing: int | None = None
         self.reports = 0
         self.greeted = False
         self.hello_seconds: float = HANDSHAKE_TIMEOUT
@@ -714,9 +715,11 @@ class Session:
         query = data.get("player_id")
         if query is None or query == "":
             self.auto = True
+            self.playing = None
             player_id = self.relay.resolve_player(None, user)
             if player_id is not None and (self.tap is None or self.tap.player_id != player_id):
                 await self._attach(player_id)
+            self._count_playing(user)
             return {"player_id": None}
         player_id = self.relay.resolve_player(query, user) if isinstance(query, str) else None
         if player_id is None:
@@ -775,6 +778,7 @@ class Session:
             self.queue.push(message("status", state="no_player"))
         else:
             self.queue.push(message("error", code="no_player", message="No such player"))
+        self._count_playing(self.user)
         self._tasks.append(asyncio.create_task(self._follow_playing()))
 
     async def _attach(self, player_id: str) -> None:
@@ -809,6 +813,7 @@ class Session:
             if not self.auto:
                 await self._check_chosen(user)
                 continue
+            self._count_playing(user)
             if self.tap is not None and not self._viewable(self.tap.player_id, user):
                 await self._detach()
                 self.queue.push(message("status", state="no_player"))
@@ -819,6 +824,15 @@ class Session:
             player_id = self.relay.resolve_player(None, user)
             if player_id is not None and (self.tap is None or player_id != self.tap.player_id):
                 await self._attach(player_id)
+
+    def _count_playing(self, user: User | None) -> None:
+        """While following whichever player plays, tell the viewer how many players play."""
+        if not self.auto or user is None:
+            return
+        playing = sum(1 for entry in self.relay.viewable_players(user) if entry["playing"])
+        if playing != self.playing:
+            self.playing = playing
+            self.queue.push(message("playing", count=playing))
 
     async def _refresh_user(self) -> User | None:
         """Look the connected user up again, so permission changes apply to this connection."""

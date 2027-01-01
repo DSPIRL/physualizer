@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import fixtures from "../../../tests/fixtures/visualizer_features.json";
 import { bandPower, MAX_SKEW_US, SERVER_FEATURE_TYPES, ServerSpectrumTimeline } from "../analysis/serverFeatures";
 import { AnalysisResampler } from "../analysis/resample";
-import { APP_DRIFT_US, APP_STEP_CHANGE, APP_VISUALIZER_TYPES, AppAudio, type AppBeat, appBridge } from "./app";
+import { APP_DRIFT_US, APP_STEP_CHANGE, APP_VISUALIZER_TYPES, AppAudio, type AppBeat, appBridge, appTrackShown } from "./app";
 import { CONNECT_GRACE, delivered, FakeApp, type RelayFrame } from "./appTesting";
 import type { FeatureFrame, WaveformFrame } from "./protocol";
 
@@ -50,6 +50,17 @@ describe("appBridge", () => {
     expect(appBridge({})).toBeNull();
     expect(appBridge({ musicAssistant: { version: 1, toast: () => undefined } })).toBeNull();
     expect(appBridge({ musicAssistant: null })).toBeNull();
+  });
+});
+
+describe("appTrackShown", () => {
+  it("shows the track of a chosen player, and while following the app only when one player plays", () => {
+    expect(appTrackShown(false, null)).toBe(true);
+    expect(appTrackShown(false, 3)).toBe(true);
+    expect(appTrackShown(true, 1)).toBe(true);
+    expect(appTrackShown(true, 0)).toBe(false);
+    expect(appTrackShown(true, 2)).toBe(false);
+    expect(appTrackShown(true, null)).toBe(false);
   });
 });
 

@@ -15,11 +15,11 @@ import { FrameCap, frameRate, frameTimes, QuietTimer } from "./engine/cadence";
 import { FixedStepLoop } from "./engine/loop";
 import { GpuTimer } from "./engine/gputimer";
 import { AdaptiveResolution } from "./engine/resolution";
-import { APP_VISUALIZER_TYPES, AppAudio, appBridge } from "./feed/app";
+import { APP_VISUALIZER_TYPES, AppAudio, appBridge, appTrackShown } from "./feed/app";
 import { FeedClient, type FeedState } from "./feed/client";
 import type { ServerClock } from "./feed/clock";
 import { clearsStream, idleStreamState, PhysualizerFeed, type PhysualizerFeedState, STATUS_DETAIL } from "./feed/physualizer";
-import { type WaveformFrame, waveformChannels } from "./feed/protocol";
+import { type ArtworkFrame, type Track, type WaveformFrame, waveformChannels } from "./feed/protocol";
 import { capabilityReport } from "./feed/report";
 import { Freshness, FrameScheduler } from "./feed/scheduler";
 import { FetchSocket, FRAME_OPEN_TIMEOUT_MS, frameFeedUrl, framePollUrl, PollSocket } from "./feed/stream";
@@ -453,8 +453,32 @@ async function main(): Promise<void> {
         { types: [...APP_VISUALIZER_TYPES, ...serverFeatureTypes(flags)] },
       )
     : null;
+  let serverTrack: Track | null = null;
+  let serverArtwork: ArtworkFrame | null = null;
+  let playingCount: number | null = null;
+  const trackShown = () => appTrackShown(appAudio !== null && requested.player === null, playingCount);
+  const showTrack = () => {
+    const track = trackShown() ? serverTrack : null;
+    const key = track ? (track.queueItemId ?? `${track.title}|${track.artist}`) : null;
+    if (key !== trackKey) {
+      trackChanged = trackKey !== null && key !== null;
+      trackKey = key;
+      trackStartedMs = performance.now();
+    }
+    trackDuration = track?.duration ?? 0;
+    trackText = { title: track?.title ?? "", artist: track?.artist ?? "", album: track?.album ?? "" };
+  };
+  const showArtwork = () => {
+    if (serverArtwork && trackShown()) void artwork.receive(serverArtwork);
+    else artwork.clear();
+  };
+  const showPlaying = () => {
+    showTrack();
+    showArtwork();
+  };
   const watchApp = (next: string | null) => {
     if (!appAudio) return;
+    showPlaying();
     resetStream();
     if (document.visibilityState === "hidden") appAudio.stop();
     else appAudio.watch(next);
@@ -528,6 +552,8 @@ async function main(): Promise<void> {
     if (source === "physualizer") {
       let synced = false;
       serverStatus = null;
+      serverArtwork = null;
+      playingCount = null;
       artwork.clear();
       const client: PhysualizerFeed = new PhysualizerFeed({
         ...feedTransport(),
@@ -540,20 +566,22 @@ async function main(): Promise<void> {
           onFeature: (frame) => send({ type: "feature", frame }),
           onBeat: receiveBeat,
           onTrack: (track) => {
-            const key = track ? (track.queueItemId ?? `${track.title}|${track.artist}`) : null;
-            if (key !== trackKey) {
-              trackChanged = trackKey !== null && key !== null;
-              trackKey = key;
-              trackStartedMs = performance.now();
-            }
-            trackDuration = track?.duration ?? 0;
-            trackText = { title: track?.title ?? "", artist: track?.artist ?? "", album: track?.album ?? "" };
+            if (feed !== client) return;
+            serverTrack = track;
+            showTrack();
           },
           onPalette: (colors) => {
-            palette = paletteFromServer(colors);
+            if (!appAudio) palette = paletteFromServer(colors);
           },
           onArtwork: (frame) => {
-            if (feed === client) void artwork.receive(frame);
+            if (feed !== client) return;
+            serverArtwork = frame;
+            showArtwork();
+          },
+          onPlaying: (count) => {
+            if (feed !== client) return;
+            playingCount = count;
+            showPlaying();
           },
           onStatus: (state) => {
             if (feed !== client) return;

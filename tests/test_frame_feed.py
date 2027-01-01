@@ -155,8 +155,8 @@ async def test_messages_are_delivered(
     client = {entry["name"]: entry["message"] for entry in FIXTURES["client"]}
     status = await _post(session, page, stream_id, client["hello without player"], client["time"])
     assert status == 204
-    replies = [await stream.text(), await stream.text()]
-    assert {reply["type"] for reply in replies} == {"status", "server/time"}
+    replies = [await stream.text(), await stream.text(), await stream.text()]
+    assert {reply["type"] for reply in replies} == {"status", "playing", "server/time"}
     assert await _post(session, page, stream_id, {"type": "presets/list", "id": 7}) == 204
     while (reply := await stream.text())["type"] != "result":
         pass

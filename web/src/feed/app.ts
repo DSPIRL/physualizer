@@ -23,6 +23,10 @@ export function appBridge(scope: object = globalThis): AppBridge | null {
   return typeof (bridge as { watchVisualizer?: unknown }).watchVisualizer === "function" ? (bridge as AppBridge) : null;
 }
 
+export function appTrackShown(followingApp: boolean, playing: number | null): boolean {
+  return !followingApp || playing === 1;
+}
+
 export interface AppBeat {
   readonly timestampUs: number;
   readonly downbeat: boolean;

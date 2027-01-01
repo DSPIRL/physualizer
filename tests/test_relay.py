@@ -60,12 +60,14 @@ async def session() -> AsyncGenerator[aiohttp.ClientSession]:
         yield client
 
 
-async def _receive(ws: aiohttp.ClientWebSocketResponse) -> dict[str, Any]:
-    """Return the next text message."""
-    msg = await ws.receive(timeout=5)
-    assert msg.type == aiohttp.WSMsgType.TEXT, msg
-    result: dict[str, Any] = loads(msg.data)
-    return result
+async def _receive(ws: aiohttp.ClientWebSocketResponse, *, counts: bool = False) -> dict[str, Any]:
+    """Return the next text message, skipping counts of playing players unless asked for."""
+    while True:
+        msg = await ws.receive(timeout=5)
+        assert msg.type == aiohttp.WSMsgType.TEXT, msg
+        result: dict[str, Any] = loads(msg.data)
+        if counts or result.get("type") != "playing":
+            return result
 
 
 async def _next_text(ws: aiohttp.ClientWebSocketResponse) -> dict[str, Any]:
@@ -75,7 +77,8 @@ async def _next_text(ws: aiohttp.ClientWebSocketResponse) -> dict[str, Any]:
         if msg.type != aiohttp.WSMsgType.BINARY:
             assert msg.type == aiohttp.WSMsgType.TEXT, msg
             result: dict[str, Any] = loads(msg.data)
-            return result
+            if result.get("type") != "playing":
+                return result
 
 
 async def _send(ws: aiohttp.ClientWebSocketResponse, **data: Any) -> None:
@@ -156,6 +159,7 @@ async def test_handshake_and_clock(
 
         await _send(ws, type="client/hello", protocol=[2], types=TYPES)
         assert await _receive(ws) == {"type": "status", "state": "no_player"}
+        assert await _receive(ws, counts=True) == {"type": "playing", "count": 0}
 
         await _send(ws, type="client/time", client_us=1234)
         reply = await _receive(ws)
@@ -619,6 +623,36 @@ async def test_following_moves_from_a_live_source_to_a_queue(
         await watched("attic")
         live_attic["kitchen"] = SimpleNamespace(state=PlaybackState.PLAYING)
         await watched("kitchen")
+    finally:
+        await viewer.close()
+
+
+@pytest.mark.usefixtures("quick_follow")
+async def test_follower_hears_how_many_players_play(
+    relay_url: str,
+    session: aiohttp.ClientSession,
+    token: str,
+    players: dict[str, SimpleNamespace],
+) -> None:
+    """A viewer that follows whichever player plays hears how many play, once per change."""
+    viewer = await _viewer(session, relay_url, token)
+
+    async def counted() -> int:
+        while True:
+            msg = await viewer.receive(timeout=5)
+            if (
+                msg.type == aiohttp.WSMsgType.TEXT
+                and (reply := loads(msg.data))["type"] == "playing"
+            ):
+                count: int = reply["count"]
+                return count
+
+    try:
+        assert await counted() == 1
+        players["attic"].playback_state = PlaybackState.PLAYING
+        assert await counted() == 2
+        players["attic"].playback_state = None
+        assert await counted() == 1
     finally:
         await viewer.close()
 

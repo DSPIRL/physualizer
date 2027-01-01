@@ -155,6 +155,7 @@ export type ServerMessage =
     }
   | { readonly type: "player"; readonly playerId: string; readonly name: string }
   | { readonly type: "status"; readonly state: string }
+  | { readonly type: "playing"; readonly count: number }
   | ({ readonly type: "stream/start"; readonly generation: number } & AudioFormat)
   | { readonly type: "stream/clear"; readonly generation: number; readonly previous: number | null; readonly sampleRate: number | null }
   | { readonly type: "stream/end"; readonly generation: number }
@@ -365,6 +366,10 @@ export function parseMessage(raw: string): ServerMessage | null {
     case "status": {
       const state = stringOrNull(body["state"]);
       return state === null ? null : { type: "status", state };
+    }
+    case "playing": {
+      const count = body["count"];
+      return isFiniteNumber(count) && count >= 0 ? { type: "playing", count } : null;
     }
     case "stream/start": {
       const audio = parseAudio(body);

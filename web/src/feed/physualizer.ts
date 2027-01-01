@@ -40,6 +40,7 @@ export interface PhysualizerHandlers {
   onPalette?(colors: Readonly<Record<string, Rgb | null>>): void;
   onArtwork?(artwork: ArtworkFrame): void;
   onPlayer?(playerId: string, name: string): void;
+  onPlaying?(count: number): void;
   onPlayerGone?(): void;
   onStatus?(state: string): void;
   onStreamReset?(generation: number | null): void;
@@ -342,6 +343,9 @@ export class PhysualizerFeed {
         break;
       case "player":
         handlers.onPlayer?.(message.playerId, message.name);
+        break;
+      case "playing":
+        handlers.onPlaying?.(message.count);
         break;
       case "status":
         handlers.onStatus?.(message.state);
