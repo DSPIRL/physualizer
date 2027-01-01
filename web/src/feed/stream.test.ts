@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import fixtures from "../../../tests/fixtures/protocol_v1.json";
+import fixtures from "../../../tests/fixtures/protocol_v2.json";
 import { AUTH_FAILED_CODE } from "./client";
 import { PhysualizerFeed, type PhysualizerFeedState } from "./physualizer";
 import { PROTOCOL_MISMATCH_CODE } from "./protocol";
@@ -251,7 +251,7 @@ describe("PhysualizerFeed over the frame transport", () => {
     server.push(open("s1"), text(serverMessages["hello"]));
     await settle();
     expect(server.posts()[0]).toEqual([
-      { type: "client/hello", protocol: [1], types: ["waveform", "beat"], player: "kitchen" },
+      { type: "client/hello", protocol: [2], types: ["waveform", "beat"], player: "kitchen" },
       { type: "client/time", client_us: 1_000 },
     ]);
     const listed = feed.request("presets/list");

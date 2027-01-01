@@ -1,5 +1,5 @@
-export const PROTOCOL_VERSION = 1;
-export const SUPPORTED_PROTOCOLS: readonly number[] = [1];
+export const PROTOCOL_VERSION = 2;
+export const SUPPORTED_PROTOCOLS: readonly number[] = [2];
 export const BEAT_KIND = 2;
 export const ARTWORK_KIND = 3;
 export const WAVEFORM_KIND = 4;

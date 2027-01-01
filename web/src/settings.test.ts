@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import fixtures from "../../tests/fixtures/protocol_v1.json";
+import fixtures from "../../tests/fixtures/protocol_v2.json";
 import { sanitizeSwitch } from "./preset/policy";
 import { DISPLAY_FLAGS_KEY, resolveFlags, SERVER_FLAGS_KEY, storeDisplayFlag, storedDisplayFlags, storedServerFlags } from "./flags";
 import type { DisplaySettings } from "./presets/api";

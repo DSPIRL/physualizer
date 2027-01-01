@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import fixtures from "../../../tests/fixtures/protocol_v1.json";
+import fixtures from "../../../tests/fixtures/protocol_v2.json";
 import { AUTH_FAILED_CODE, type SocketLike } from "./client";
 import { idleStreamState, PhysualizerFeed, type PhysualizerFeedState, RequestFailure } from "./physualizer";
 import { PROTOCOL_MISMATCH_CODE } from "./protocol";
@@ -95,7 +95,7 @@ describe("PhysualizerFeed", () => {
     expect(sockets[0]!.binaryType).toBe("arraybuffer");
     expect(sockets[0]!.sent.slice(0, 3)).toEqual([
       { type: "auth", token: "secret", player: "kitchen" },
-      { type: "client/hello", protocol: [1], types: ["waveform", "beat"], player: "kitchen" },
+      { type: "client/hello", protocol: [2], types: ["waveform", "beat"], player: "kitchen" },
       { type: "client/time", client_us: 1_000 },
     ]);
     sockets[0]!.text({ type: "server/time", client_us: 1_000, received_us: 6_000, sent_us: 6_000 });
@@ -106,7 +106,7 @@ describe("PhysualizerFeed", () => {
     const { feed, sockets } = setup(null);
     feed.start();
     sockets[0]!.open();
-    expect(sockets[0]!.sent[0]).toEqual({ type: "client/hello", protocol: [1], types: ["waveform", "beat"] });
+    expect(sockets[0]!.sent[0]).toEqual({ type: "client/hello", protocol: [2], types: ["waveform", "beat"] });
   });
 
   it("passes the server defaults of the hello on", () => {
@@ -222,12 +222,26 @@ describe("PhysualizerFeed", () => {
     sockets[0]!.open();
     sockets[0]!.text(fixtures.future_hello);
     expect(states.at(-1)?.[0]).toBe("incompatible");
-    expect(states.at(-1)?.[1]).toContain("protocol 2, 3");
+    expect(states.at(-1)?.[1]).toContain("protocol 3, 4");
     expect(states.at(-1)?.[1]).toContain("3.0.0");
     expect(sockets[0]!.closed).toBe(true);
     sockets[0]!.remoteClose(1000);
     vi.advanceTimersByTime(60_000);
     expect(sockets).toHaveLength(1);
+  });
+
+  it("refuses a protocol 1 server, as after a rollback of the plugin, and does not reconnect", () => {
+    const { feed, sockets, states, waveforms } = setup();
+    feed.start();
+    sockets[0]!.open();
+    sockets[0]!.text(fixtures.old_hello);
+    expect(states.at(-1)?.[0]).toBe("incompatible");
+    expect(states.at(-1)?.[1]).toContain("protocol 1 (Music Assistant 2.11.0)");
+    expect(sockets[0]!.closed).toBe(true);
+    sockets[0]!.remoteClose(1000);
+    vi.advanceTimersByTime(60_000);
+    expect(sockets).toHaveLength(1);
+    expect(waveforms).toEqual([]);
   });
 
   it("stops when the server refuses its protocol", () => {
@@ -237,7 +251,7 @@ describe("PhysualizerFeed", () => {
     sockets[0]!.text(server["protocol error"]);
     sockets[0]!.remoteClose(PROTOCOL_MISMATCH_CODE, "Unsupported protocol");
     expect(states.at(-1)?.[0]).toBe("incompatible");
-    expect(states.at(-1)?.[1]).toContain("protocol 1");
+    expect(states.at(-1)?.[1]).toContain("protocol 2");
     vi.advanceTimersByTime(60_000);
     expect(sockets).toHaveLength(1);
   });
@@ -479,7 +493,7 @@ describe("PhysualizerFeed players", () => {
     sockets[1]!.open();
     expect(sockets[1]!.sent.slice(0, 2)).toEqual([
       { type: "auth", token: "secret", player: "kitchen" },
-      { type: "client/hello", protocol: [1], types: ["waveform", "beat"], player: "kitchen" },
+      { type: "client/hello", protocol: [2], types: ["waveform", "beat"], player: "kitchen" },
     ]);
     sockets[1]!.text(server["hello with players"]);
     const followed = feed.selectPlayer(null);

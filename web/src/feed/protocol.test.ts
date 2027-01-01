@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import fixtures from "../../../tests/fixtures/protocol_v1.json";
+import fixtures from "../../../tests/fixtures/protocol_v2.json";
 import {
   PLAYERS_EXTENSION,
   PROTOCOL_VERSION,
@@ -96,8 +96,8 @@ describe("text messages", () => {
   it("reads the hello", () => {
     expect(parseMessage(JSON.stringify(server["hello"]))).toEqual({
       type: "hello",
-      protocol: 1,
-      supported: [1],
+      protocol: 2,
+      supported: [2],
       serverUs: 1_000_000,
       user: "admin",
       serverVersion: "2.12.0",

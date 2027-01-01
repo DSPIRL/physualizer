@@ -25,7 +25,7 @@ from music_assistant.controllers.webserver.helpers.auth_middleware import user_a
 from music_assistant.mass import MusicAssistant
 from tests import DOMAIN
 
-FIXTURES = loads((Path(__file__).parent / "fixtures" / "protocol_v1.json").read_bytes())
+FIXTURES = loads((Path(__file__).parent / "fixtures" / "protocol_v2.json").read_bytes())
 CLIENT = {entry["name"]: entry["message"] for entry in FIXTURES["client"]}
 SERVER = {entry["name"]: entry["message"] for entry in FIXTURES["server"]}
 
@@ -148,12 +148,12 @@ async def test_handshake_and_clock(
         assert await _receive(ws) == {"type": "auth_ok"}
         greeting = await _receive(ws)
         assert greeting["type"] == "hello"
-        assert greeting["protocol"] == 1
+        assert greeting["protocol"] == 2
         assert greeting["user"] == "viewer"
         assert greeting["audio"] == {"source": "visualizer", "frame_samples": 1024}
         assert "flags" not in greeting
 
-        await _send(ws, type="client/hello", protocol=[1], types=TYPES)
+        await _send(ws, type="client/hello", protocol=[2], types=TYPES)
         assert await _receive(ws) == {"type": "status", "state": "no_player"}
 
         await _send(ws, type="client/time", client_us=1234)
@@ -181,7 +181,7 @@ async def test_unsupported_protocol(
         await _send(ws, type="client/hello", protocol=[99])
         error = await _receive(ws)
         assert error["code"] == "protocol"
-        assert error["supported"] == [1]
+        assert error["supported"] == [2]
         msg = await ws.receive(timeout=5)
         assert msg.type == aiohttp.WSMsgType.CLOSE
         assert ws.close_code == PROTOCOL_MISMATCH_CODE
@@ -193,7 +193,7 @@ async def test_unknown_player(relay_url: str, session: aiohttp.ClientSession, to
         await _send(ws, type="auth", token=token, player="nobody")
         await _receive(ws)
         await _receive(ws)
-        await _send(ws, type="client/hello", protocol=[1], types=TYPES)
+        await _send(ws, type="client/hello", protocol=[2], types=TYPES)
         assert (await _receive(ws))["code"] == "no_player"
 
 
@@ -205,7 +205,7 @@ async def test_streams_waveform(relay_url: str, session: aiohttp.ClientSession, 
         await _receive(ws)
         greeting = await _receive(ws)
         assert "waveform" in greeting["extensions"]
-        await _send(ws, type="client/hello", protocol=[1], types=TYPES, player="fake")
+        await _send(ws, type="client/hello", protocol=[2], types=TYPES, player="fake")
         texts: list[dict[str, Any]] = []
         frames: list[WaveformFrame] = []
         while len(frames) < 40:
@@ -235,18 +235,27 @@ async def test_streams_waveform(relay_url: str, session: aiohttp.ClientSession, 
 
 
 @pytest.mark.usefixtures("playing")
-async def test_outdated_display_is_told_to_reload(
-    relay_url: str, session: aiohttp.ClientSession, token: str
+async def test_protocol_1_display_never_reaches_a_tap(
+    mass: MusicAssistant, relay_url: str, session: aiohttp.ClientSession, token: str
 ) -> None:
-    """A display that does not take the waveform frames is asked to reload, and gets no audio."""
+    """A display of protocol 1 is refused before its hello, whatever it asks for first."""
+    relay = cast("Any", mass.get_provider(DOMAIN))._relay
     async with session.ws_connect(relay_url) as ws:
-        await _send(ws, type="auth", token=token)
+        await _send(ws, type="auth", token=token, player="fake")
         await _receive(ws)
-        await _receive(ws)
+        greeting = await _receive(ws)
+        assert greeting["supported"] == [2]
+        await _send(ws, type="player/select", id="r1", player_id="fake")
+        refused = await _receive(ws)
+        assert refused["ok"] is False
+        assert refused["error"]["code"] == "bad_request"
         await _send(ws, type="client/hello", protocol=[1], player="fake")
-        assert await _receive(ws) == SERVER["outdated"]
-        with pytest.raises(TimeoutError):
-            await ws.receive(timeout=1)
+        error = await _receive(ws)
+        assert error["code"] == "protocol"
+        msg = await ws.receive(timeout=5)
+        assert msg.type == aiohttp.WSMsgType.CLOSE
+        assert ws.close_code == PROTOCOL_MISMATCH_CODE
+    assert relay.taps._taps == {}
 
 
 @pytest.mark.usefixtures("playing")
@@ -259,7 +268,7 @@ async def test_features_reach_the_display_that_asks(
         await _receive(ws)
         await _receive(ws)
         await _send(
-            ws, type="client/hello", protocol=[1], types=[*TYPES, "spectrum"], player="fake"
+            ws, type="client/hello", protocol=[2], types=[*TYPES, "spectrum"], player="fake"
         )
         spectra: list[FeatureFrame] = []
         while len(spectra) < 5:
@@ -286,7 +295,7 @@ async def test_page_mode(mass: MusicAssistant, session: aiohttp.ClientSession) -
         greeting = await _receive(ws)
         assert greeting["type"] == "hello"
         assert greeting["user"] == "pager"
-        await _send(ws, type="client/hello", protocol=[1], types=TYPES)
+        await _send(ws, type="client/hello", protocol=[2], types=TYPES)
         assert await _receive(ws) == {"type": "status", "state": "no_player"}
 
 
@@ -298,7 +307,7 @@ async def _viewer(
     await _send(ws, type="auth", token=token)
     assert await _receive(ws) == {"type": "auth_ok"}
     assert (await _receive(ws))["extensions"] == [*OFFERED, "players"]
-    await _send(ws, type="client/hello", protocol=[1], types=TYPES)
+    await _send(ws, type="client/hello", protocol=[2], types=TYPES)
     assert (await _receive(ws))["type"] in {"status", "player"}
     return ws
 
@@ -430,7 +439,7 @@ async def test_page_mode_presets(mass: MusicAssistant, session: aiohttp.ClientSe
     url = f"{mass.webserver.base_url}/{address}ws".replace("http", "ws", 1)
     async with session.ws_connect(url) as ws:
         await _receive(ws)
-        await _send(ws, type="client/hello", protocol=[1], types=TYPES)
+        await _send(ws, type="client/hello", protocol=[2], types=TYPES)
         await _receive(ws)
         created = await _ask(ws, **CLIENT["presets create"])
         assert created["data"]["owner"] == {"id": user.user_id, "name": "pageowner"}
@@ -543,13 +552,13 @@ async def test_hello_player_respects_access(
         await _send(ws, type="auth", token=token, player="kitchen")
         await _receive(ws)
         await _receive(ws)
-        await _send(ws, type="client/hello", protocol=[1], types=TYPES)
+        await _send(ws, type="client/hello", protocol=[2], types=TYPES)
         assert (await _receive(ws))["code"] == "no_player"
     async with session.ws_connect(relay_url) as ws:
         await _send(ws, type="auth", token=token)
         await _receive(ws)
         await _receive(ws)
-        await _send(ws, type="client/hello", protocol=[1], types=TYPES)
+        await _send(ws, type="client/hello", protocol=[2], types=TYPES)
         assert await _receive(ws) == {"type": "status", "state": "no_player"}
 
 
@@ -644,7 +653,7 @@ async def test_player_choice_can_be_turned_off(
         await _receive(ws)
         greeting = await _receive(ws)
         assert greeting["extensions"] == OFFERED
-        await _send(ws, type="client/hello", protocol=[1], types=TYPES)
+        await _send(ws, type="client/hello", protocol=[2], types=TYPES)
         await _receive(ws)
         refused = await _ask(ws, **CLIENT["players list"])
         assert refused["error"]["code"] == "unsupported"
@@ -669,7 +678,7 @@ async def test_server_defaults_reach_displays(
         await _send(ws, type="auth", token=token)
         await _receive(ws)
         assert (await _receive(ws))["defaults"] == SERVER_DEFAULTS
-        await _send(ws, type="client/hello", protocol=[1], types=TYPES)
+        await _send(ws, type="client/hello", protocol=[2], types=TYPES)
         got = await _ask(ws, **{**CLIENT["display get"], "display_id": "fresh"})
         assert got["data"]["settings"] == {
             "mode": "timer",
@@ -707,6 +716,6 @@ async def test_no_server_defaults_when_turned_off(
         await _send(ws, type="auth", token=token)
         await _receive(ws)
         assert "defaults" not in await _receive(ws)
-        await _send(ws, type="client/hello", protocol=[1], types=TYPES)
+        await _send(ws, type="client/hello", protocol=[2], types=TYPES)
         got = await _ask(ws, **{**CLIENT["display get"], "display_id": "fresh"})
         assert got["data"]["settings"] == FIXTURES["presets"]["display_defaults"]

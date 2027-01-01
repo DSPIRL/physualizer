@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import fixtures from "../../../tests/fixtures/protocol_v1.json";
+import fixtures from "../../../tests/fixtures/protocol_v2.json";
 import type { RequestType } from "../feed/protocol";
 import {
   MAX_PRESET_BYTES,

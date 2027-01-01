@@ -79,7 +79,7 @@ flowchart LR
 - Transport: WebSocket on the MA webserver; also reachable through Home Assistant Ingress.
 - Auth: first message `{"type":"auth","token":...,"player":...}` → `auth_ok`; close code 4001 on failure. Ingress connections are authenticated by HA headers and **do not** receive `auth_ok`; the client must not block on it.
 - Content:
-  - Waveform frames (extension `waveform`; the display names `waveform` in the `types` of its `client/hello`, else it gets the error `outdated`): binary kind 4, a 24-byte header (kind u8; sample format u8: 1 u8 with 128 as zero, 2 int16 LE; channels u8; reserved u8; samples per channel u16 LE; reserved u16; generation u32 LE; sample rate u32 LE; end timestamp i64 LE, the server-clock µs at which the window's last sample has been heard) and the interleaved samples. The visualizer data is forwarded as it comes: 1024 mono u8 samples per window at its own rate (the track's, at most 48 kHz), windows back to back.
+  - Waveform frames (protocol 2, extension `waveform`): binary kind 4, a 24-byte header (kind u8; sample format u8: 1 u8 with 128 as zero, 2 int16 LE; channels u8; reserved u8; samples per channel u16 LE; reserved u16; generation u32 LE; sample rate u32 LE; end timestamp i64 LE, the server-clock µs at which the window's last sample has been heard) and the interleaved samples. The visualizer data is forwarded as it comes: 1024 mono u8 samples per window at its own rate (the track's, at most 48 kHz), windows back to back.
   - Spectrum, loudness and peak frames (extensions `spectrum`, `loudness`, `peak`, offered when the server computes them; a display asks for them in `types`): kinds 5, 6 and 7, a 16-byte header (kind u8; reserved u8; value count u16 LE; generation u32 LE; timestamp i64 LE) and the values: 64 mel bands 40 Hz–16 kHz as u16 LE, 0..65535 for -60..0 dB; loudness as one such u16; a peak's strength as one u8.
   - Beat and downbeat schedule entries (kind 2), from Smart Fades' analysis when the server has it.
   - Artwork palette updates.
@@ -87,11 +87,11 @@ flowchart LR
   - Track metadata updates (title, artist, album, duration).
   - Stream lifecycle: `start`, `clear`, `end`, each carrying a stream generation id; `start` and `clear` also carry the sample rate of the waveform from then on.
   - Clock sync request/reply.
-- The protocol carries an explicit version. The client rejects incompatible versions with a visible message naming supported MA/plugin versions.
+- The protocol carries an explicit version, 2 since the move to the visualizer data. The client rejects incompatible versions with a visible message naming supported MA/plugin versions and stops reconnecting; the server answers a `client/hello` without a common version with a `protocol` error and close code 4002 before anything else is allowed, so a display from before the change can never reach a player's stream.
 - Frame lengths, types and message sizes are validated; malformed frames are dropped.
 
 #### 3.2.1 Frame transport
-The MA app shows the provider page in a sandboxed frame whose policy forbids WebSockets (`connect-src 'none'`); the app relays the page's `fetch` calls to the page's own paths, streamed responses included. In that frame the viewer speaks the same protocol v1 messages over a stream pair under the page address (flag `frame_feed`, default on; also a plugin setting that turns the endpoints off):
+The MA app shows the provider page in a sandboxed frame whose policy forbids WebSockets (`connect-src 'none'`); the app relays the page's `fetch` calls to the page's own paths, streamed responses included. In that frame the viewer speaks the same protocol v2 messages over a stream pair under the page address (flag `frame_feed`, default on; also a plugin setting that turns the endpoints off):
 - **`GET stream`** — one long streamed response (`application/vnd.physualizer.stream`) of records: kind (u8), payload length (u32 LE, at most 1 MiB), payload.
   - `4` open: the stream id (ASCII), always the first record.
   - `1` text: one protocol text message (UTF-8 JSON), starting with `hello`.

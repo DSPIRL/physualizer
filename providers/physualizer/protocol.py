@@ -1,12 +1,12 @@
 """
-Wire format of the Physualizer relay, protocol version 1.
+Wire format of the Physualizer relay, protocol version 2.
 
 Binary frames are little-endian. A waveform frame is a 24-byte header followed by the samples
 of one window of Music Assistant's visualizer data, in its own sample rate, channel count and
 sample format, stamped with the moment the window ends; a beat frame is 16 bytes; spectrum,
 loudness and peak frames are a 16-byte header followed by their values; an artwork frame is an
 8-byte header followed by the encoded image. Text frames are JSON objects with a ``type``.
-The shared fixtures in tests/fixtures/protocol_v1.json pin the format for both the
+The shared fixtures in tests/fixtures/protocol_v2.json pin the format for both the
 provider and the web client.
 """
 
@@ -18,8 +18,8 @@ from typing import Any
 
 from orjson import dumps
 
-PROTOCOL_VERSION = 1
-SUPPORTED_PROTOCOLS = (1,)
+PROTOCOL_VERSION = 2
+SUPPORTED_PROTOCOLS = (2,)
 FRAME_SAMPLES = 1024
 MAX_FRAME_SAMPLES = 8192
 MAX_CHANNELS = 8

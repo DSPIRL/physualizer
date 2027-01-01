@@ -1,5 +1,5 @@
 {
-  "protocol": 1,
+  "protocol": 2,
   "binary": [
     {
       "name": "mono u8 waveform",
@@ -212,9 +212,9 @@
       "name": "hello",
       "message": {
         "type": "hello",
-        "protocol": 1,
+        "protocol": 2,
         "supported": [
-          1
+          2
         ],
         "server_us": 1000000,
         "user": "admin",
@@ -234,9 +234,9 @@
       "name": "hello with flags",
       "message": {
         "type": "hello",
-        "protocol": 1,
+        "protocol": 2,
         "supported": [
-          1
+          2
         ],
         "server_us": 1000000,
         "user": "admin",
@@ -260,9 +260,9 @@
       "name": "hello with players",
       "message": {
         "type": "hello",
-        "protocol": 1,
+        "protocol": 2,
         "supported": [
-          1
+          2
         ],
         "server_us": 1000000,
         "user": "admin",
@@ -283,9 +283,9 @@
       "name": "hello with defaults",
       "message": {
         "type": "hello",
-        "protocol": 1,
+        "protocol": 2,
         "supported": [
-          1
+          2
         ],
         "server_us": 1000000,
         "user": "admin",
@@ -416,7 +416,7 @@
         "type": "error",
         "code": "protocol",
         "supported": [
-          1
+          2
         ],
         "server_version": "2.12.0",
         "message": "Unsupported protocol version"
@@ -428,14 +428,6 @@
         "type": "error",
         "code": "no_player",
         "message": "No such player"
-      }
-    },
-    {
-      "name": "outdated",
-      "message": {
-        "type": "error",
-        "code": "outdated",
-        "message": "This display is out of date; reload the page to update it"
       }
     },
     {
@@ -678,10 +670,10 @@
   ],
   "future_hello": {
     "type": "hello",
-    "protocol": 2,
+    "protocol": 3,
     "supported": [
-      2,
-      3
+      3,
+      4
     ],
     "server_us": 1,
     "user": "admin",
@@ -706,7 +698,7 @@
       "message": {
         "type": "client/hello",
         "protocol": [
-          1
+          2
         ],
         "player": "kitchen",
         "types": [
@@ -720,7 +712,7 @@
       "message": {
         "type": "client/hello",
         "protocol": [
-          1
+          2
         ],
         "types": [
           "waveform",
@@ -733,7 +725,7 @@
       "message": {
         "type": "client/hello",
         "protocol": [
-          1
+          2
         ],
         "types": [
           "waveform",
@@ -912,29 +904,42 @@
   "handshake": [
     {
       "offered": [
-        1
+        2
       ],
-      "agreed": 1
+      "agreed": 2
     },
     {
-      "offered": 1,
-      "agreed": 1
+      "offered": 2,
+      "agreed": 2
     },
     {
       "offered": [
         1,
         2
       ],
-      "agreed": 1
+      "agreed": 2
     },
     {
       "offered": [
-        2
+        2,
+        3
+      ],
+      "agreed": 2
+    },
+    {
+      "offered": [
+        1
       ],
       "agreed": null
     },
     {
-      "offered": "1",
+      "offered": [
+        3
+      ],
+      "agreed": null
+    },
+    {
+      "offered": "2",
       "agreed": null
     },
     {
@@ -1160,5 +1165,24 @@
         "hex": "09020000007879"
       }
     ]
+  },
+  "old_hello": {
+    "type": "hello",
+    "protocol": 1,
+    "supported": [
+      1
+    ],
+    "server_us": 1,
+    "user": "admin",
+    "server_version": "2.11.0",
+    "extensions": [
+      "presets",
+      "artwork"
+    ],
+    "audio": {
+      "sample_rate": 22050,
+      "channels": 2,
+      "frame_samples": 1024
+    }
   }
 }

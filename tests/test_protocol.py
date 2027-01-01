@@ -31,7 +31,7 @@ from physualizer.protocol import (
 from physualizer.relay import report_fields
 from physualizer.tap import Tap, feature_values, palette_payload, track_payload
 
-FIXTURES = json.loads((Path(__file__).parent / "fixtures" / "protocol_v1.json").read_text())
+FIXTURES = json.loads((Path(__file__).parent / "fixtures" / "protocol_v2.json").read_text())
 SERVER = {entry["name"]: entry["message"] for entry in FIXTURES["server"]}
 CLIENT = {entry["name"]: entry["message"] for entry in FIXTURES["client"]}
 SERVER_FEATURE = {

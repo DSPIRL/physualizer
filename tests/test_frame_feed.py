@@ -27,7 +27,7 @@ from physualizer.transport import (
 from music_assistant.mass import MusicAssistant
 from tests import DOMAIN
 
-FIXTURES = loads((Path(__file__).parent / "fixtures" / "protocol_v1.json").read_bytes())
+FIXTURES = loads((Path(__file__).parent / "fixtures" / "protocol_v2.json").read_bytes())
 FIXTURE_PRESETS = Path(__file__).parent / "fixtures" / "presets"
 
 
@@ -166,7 +166,7 @@ async def test_streams_waveform(new_page: PageFactory, session: aiohttp.ClientSe
             session,
             page,
             stream_id,
-            {"type": "client/hello", "protocol": [1], "types": ["waveform"], "player": "fake"},
+            {"type": "client/hello", "protocol": [2], "types": ["waveform"], "player": "fake"},
         )
         == 204
     )
@@ -189,7 +189,7 @@ async def test_anonymous_and_foreign_access_is_refused(
     page = await new_page("owner")
     other = await new_page("intruder")
     stream, stream_id = await _open(session, page)
-    hello = {"type": "client/hello", "protocol": [1], "types": ["waveform"]}
+    hello = {"type": "client/hello", "protocol": [2], "types": ["waveform"]}
     assert await _post(session, other, stream_id, hello) == 404
     assert await _post(session, page, "unknown", hello) == 404
     async with session.post(

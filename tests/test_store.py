@@ -19,7 +19,7 @@ from physualizer.store import (
     slug,
 )
 
-FIXTURES = json.loads((Path(__file__).parent / "fixtures" / "protocol_v1.json").read_text())
+FIXTURES = json.loads((Path(__file__).parent / "fixtures" / "protocol_v2.json").read_text())
 PRESETS = FIXTURES["presets"]
 CLIENT = {entry["name"]: entry["message"] for entry in FIXTURES["client"]}
 SERVER = {entry["name"]: entry["message"] for entry in FIXTURES["server"]}

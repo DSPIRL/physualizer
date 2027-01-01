@@ -1,5 +1,5 @@
 """
-Relay of the visualizer taps to Physualizer viewers over WebSocket, protocol version 1.
+Relay of the visualizer taps to Physualizer viewers over WebSocket, protocol version 2.
 
 A connection opens with ``{"type": "auth", "token": ...}`` on the provider's own route; a
 provider page or Home Assistant Ingress connection is already authenticated and skips it.
@@ -48,7 +48,6 @@ from .protocol import (
     PROTOCOL_MISMATCH_CODE,
     REQUEST_TYPES,
     SUPPORTED_PROTOCOLS,
-    WAVEFORM_EXTENSION,
     accepts,
     hello,
     message,
@@ -654,15 +653,6 @@ class Session:
         types = (
             {kind for kind in types if isinstance(kind, str)} if isinstance(types, list) else set()
         )
-        if WAVEFORM_EXTENSION not in types:
-            self.queue.push(
-                message(
-                    "error",
-                    code="outdated",
-                    message="This display is out of date; reload the page to update it",
-                )
-            )
-            return
         self.queue.features = frozenset(types) & frozenset(FEATURE_EXTENSIONS)
         query = self.request.query.get("player") or data.get("player") or self.auth.get("player")
         query = query if isinstance(query, str) and query else None
