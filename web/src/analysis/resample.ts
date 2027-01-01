@@ -2,6 +2,9 @@ export const ANALYSIS_RATE = 22_050;
 export const ANALYSIS_BLOCK = 1024;
 const FILTER_TAPS = 63;
 const CUTOFF = 0.9;
+const SPACING_TOLERANCE = 0.25;
+const MIN_SPEED = 0.25;
+const MAX_SPEED = 4;
 
 export interface AnalysisBlock {
   readonly timestampUs: number;
@@ -96,29 +99,46 @@ export class AnalysisResampler {
   private dropped = 0;
   private anchorIndex = 0;
   private anchorUs = 0;
-  private expectedEndUs: number | null = null;
+  private usPerSample = 0;
+  private previousEndUs: number | null = null;
+  private slopeUs: number | null = null;
+  private lastSlopeUs: number | null = null;
 
   constructor(readonly targetRate = ANALYSIS_RATE) {}
 
   reset(): void {
     this.sourceRate = 0;
     this.channels = [];
-    this.expectedEndUs = null;
+    this.previousEndUs = null;
+    this.slopeUs = null;
+    this.lastSlopeUs = null;
   }
 
   push(input: WaveformInput, sampleRate: number, endUs: number): AnalysisBlock[] {
     const count = input.samples.length;
     if (count === 0 || sampleRate <= 0) return [];
     const stereo = input.right !== undefined;
-    const windowUs = (count * 1_000_000) / sampleRate;
-    const continuous = this.expectedEndUs !== null && Math.abs(endUs - this.expectedEndUs) <= windowUs / 2;
-    if (sampleRate !== this.sourceRate || stereo !== this.stereo || !continuous) this.start(sampleRate, stereo);
-    this.expectedEndUs = endUs + windowUs;
+    if (sampleRate !== this.sourceRate || stereo !== this.stereo) this.reset();
+    const slope = this.previousEndUs === null ? null : (endUs - this.previousEndUs) / count;
+    const continuous = slope !== null && this.follows(slope, sampleRate);
+    if (continuous) this.slopeUs = slope;
+    else this.start(sampleRate, stereo);
+    this.lastSlopeUs = slope;
+    this.previousEndUs = endUs;
+    this.usPerSample = this.slopeUs ?? 1_000_000 / sampleRate;
     this.channels[0]!.filter(input.samples);
     if (input.right) this.channels[1]!.filter(input.right);
     this.anchorIndex = this.dropped + this.channels[0]!.available;
     this.anchorUs = endUs;
     return this.drain();
+  }
+
+  private follows(slope: number, sampleRate: number): boolean {
+    const nominal = 1_000_000 / sampleRate;
+    if (slope < nominal * MIN_SPEED || slope > nominal * MAX_SPEED) return false;
+    const near = (reference: number | null) =>
+      reference !== null && Math.abs(slope - reference) <= reference * SPACING_TOLERANCE;
+    return this.slopeUs === null || near(this.slopeUs) || near(this.lastSlopeUs);
   }
 
   private start(sampleRate: number, stereo: boolean): void {
@@ -143,7 +163,7 @@ export class AnalysisResampler {
       this.filled++;
       if (this.filled === ANALYSIS_BLOCK) {
         const last = this.dropped + this.position;
-        const endUs = this.anchorUs + ((last + 1 - delay - this.anchorIndex) * 1_000_000) / this.sourceRate;
+        const endUs = this.anchorUs + (last + 1 - delay - this.anchorIndex) * this.usPerSample;
         const samples = left.take();
         blocks.push(
           right

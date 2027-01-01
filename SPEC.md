@@ -112,7 +112,7 @@ The MA app shows the provider page in a sandboxed frame whose policy forbids Web
 
 ## 4. Audio analysis (browser)
 
-Derived from the waveform per display in a Web Worker after clock-synchronised scheduling; results are posted to the render loop. A waveform faster than 22.05 kHz is low-pass filtered and resampled to 22.05 kHz across frames and cut into whole 1024-sample blocks, each keeping the server-clock time of its last sample, so analysis is the same whatever the track's rate. When no block has been heard for a second the features fall back to rest until data resumes:
+Derived from the waveform per display in a Web Worker after clock-synchronised scheduling; results are posted to the render loop. A waveform faster than 22.05 kHz is low-pass filtered and resampled to 22.05 kHz across frames and cut into whole 1024-sample blocks, each keeping the server-clock time of its last sample, so analysis is the same whatever the track's rate. Frames follow on from each other while the spacing of their end times matches the one seen before within a quarter, so a change of playback speed keeps one stream and block times follow the server clock at any speed; a frame that does not follow starts the resampler over. When no block has been heard for a second the features fall back to rest until data resumes:
 
 | Input | Description |
 |---|---|

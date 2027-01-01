@@ -22,6 +22,34 @@ function resampled(rate: number, seconds: number): AnalysisBlock[] {
   return waveform(rate, seconds).flatMap((frame) => resampler.push(frame, rate, frame.timestampUs));
 }
 
+function played(rate: number, speeds: readonly number[]) {
+  const resampler = new AnalysisResampler();
+  const packetUs = (1024 / rate) * 1_000_000;
+  const edges = [{ clockUs: START_US, mediaUs: 0, speed: speeds[0]! }];
+  const blocks: AnalysisBlock[] = [];
+  let clockUs = START_US;
+  speeds.forEach((speed, f) => {
+    if (speed !== edges.at(-1)!.speed) edges.push({ clockUs, mediaUs: f * packetUs, speed });
+    clockUs += packetUs / speed;
+    const samples = Float32Array.from({ length: 1024 }, (_, i) => u8(signal((f * 1024 + i) / rate)));
+    blocks.push(...resampler.push({ samples }, rate, Math.round(clockUs)));
+  });
+  const mediaSeconds = (timestampUs: number) => {
+    const edge = edges.findLast((e) => e.clockUs <= timestampUs) ?? edges[0]!;
+    return (edge.mediaUs + (timestampUs - edge.clockUs) * edge.speed) / 1_000_000;
+  };
+  return { blocks, mediaSeconds };
+}
+
+function expectOnSignal(block: AnalysisBlock, rate: number, mediaSeconds: (timestampUs: number) => number) {
+  const endSec = mediaSeconds(block.timestampUs) - 1 / rate;
+  let worst = 0;
+  for (let k = 0; k < ANALYSIS_BLOCK; k++) {
+    worst = Math.max(worst, Math.abs((block.samples[k] ?? 0) - signal(endSec - (ANALYSIS_BLOCK - 1 - k) / ANALYSIS_RATE)));
+  }
+  expect(worst).toBeLessThan(0.03);
+}
+
 function analyse(blocks: readonly AnalysisBlock[]) {
   const analyzer = new Analyzer();
   analyzer.handle({ type: "configure", sampleRate: ANALYSIS_RATE });
@@ -83,5 +111,39 @@ describe("AnalysisResampler", () => {
     const blocks = waveform(48_000, 1).flatMap((frame) => resampler.push(frame, 48_000, frame.timestampUs + 20_000_000));
     expect(blocks.every((block) => block.samples.length === ANALYSIS_BLOCK)).toBe(true);
     expect(Math.min(...blocks.map((block) => block.timestampUs))).toBeGreaterThan(START_US + 20_000_000);
+  });
+
+  for (const speed of [0.5, 1, 2]) {
+    it(`keeps one stream of blocks at ${speed}x playback speed`, () => {
+      const { blocks, mediaSeconds } = played(48_000, Array(300).fill(speed));
+      expect(blocks).toHaveLength(Math.floor((((300 * 1024 - 62) * ANALYSIS_RATE) / 48_000 - 1) / ANALYSIS_BLOCK));
+      const step = ((ANALYSIS_BLOCK / ANALYSIS_RATE) * 1_000_000) / speed;
+      for (let i = 1; i < blocks.length; i++) expect(Math.abs(blocks[i]!.timestampUs - blocks[i - 1]!.timestampUs - step)).toBeLessThanOrEqual(2);
+      for (const block of blocks.slice(2)) expectOnSignal(block, 48_000, mediaSeconds);
+    });
+  }
+
+  it("follows a change of playback speed with the clock of each part", () => {
+    const { blocks, mediaSeconds } = played(48_000, [...Array(150).fill(1), ...Array(150).fill(2)]);
+    expect(blocks.length).toBeGreaterThanOrEqual(135);
+    const steps = blocks.slice(1).map((block, i) => block.timestampUs - blocks[i]!.timestampUs);
+    expect(steps.every((step) => step > 0)).toBe(true);
+    const full = (ANALYSIS_BLOCK / ANALYSIS_RATE) * 1_000_000;
+    expect(steps.filter((step) => Math.abs(step - full) <= 2).length).toBeGreaterThanOrEqual(65);
+    expect(steps.filter((step) => Math.abs(step - full / 2) <= 2).length).toBeGreaterThanOrEqual(65);
+    for (const block of [...blocks.slice(2, 60), ...blocks.slice(-60)]) expectOnSignal(block, 48_000, mediaSeconds);
+  });
+
+  it("starts over once for a lost packet and keeps the clock of the stream", () => {
+    const resampler = new AnalysisResampler();
+    const frames = waveform(48_000, 2);
+    const kept = frames.filter((_, f) => f !== 40);
+    const blocks = kept.flatMap((frame) => resampler.push(frame, 48_000, frame.timestampUs));
+    const after = blocks.filter((block) => block.timestampUs > frames[40]!.timestampUs);
+    const step = (ANALYSIS_BLOCK / ANALYSIS_RATE) * 1_000_000;
+    for (let i = 1; i < after.length; i++) expect(Math.abs(after[i]!.timestampUs - after[i - 1]!.timestampUs - step)).toBeLessThanOrEqual(2);
+    expect(after.length).toBe(Math.floor((((kept.length - 40) * 1024 - 62) * ANALYSIS_RATE) / 48_000 / ANALYSIS_BLOCK));
+    const mediaSeconds = (timestampUs: number) => (timestampUs - START_US) / 1_000_000;
+    for (const block of after.slice(2)) expectOnSignal(block, 48_000, mediaSeconds);
   });
 });
