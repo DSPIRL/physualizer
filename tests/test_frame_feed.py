@@ -5,6 +5,7 @@ import itertools
 import struct
 import sys
 from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import suppress
 from pathlib import Path
 from typing import Any, cast
 
@@ -12,14 +13,18 @@ import aiohttp
 import pytest
 from music_assistant_models.auth import Scope
 from orjson import dumps, loads
-from physualizer.protocol import PROTOCOL_MISMATCH_CODE, WaveformFrame, unpack
+from physualizer.protocol import PROTOCOL_MISMATCH_CODE, WaveformFrame, pack_artwork, unpack
 from physualizer.transport import (
     BINARY_RECORD,
     CLOSE_RECORD,
     KEEPALIVE_RECORD,
+    MAX_POLL_BYTES,
+    MAX_POLLED_ARTWORK_BYTES,
     OPEN_RECORD,
+    REVISION_RECORD,
     STREAM_CONTENT_TYPE,
     TEXT_RECORD,
+    PollChannel,
     close_record,
     record,
 )
@@ -124,12 +129,17 @@ def test_records_match_the_shared_fixtures() -> None:
         if decoded["kind"] == "close":
             encoded = close_record(decoded["code"], decoded["reason"])
         else:
-            kind = {"open": OPEN_RECORD, "text": TEXT_RECORD, "binary": BINARY_RECORD}.get(
-                decoded["kind"], KEEPALIVE_RECORD
-            )
+            kind = {
+                "open": OPEN_RECORD,
+                "text": TEXT_RECORD,
+                "binary": BINARY_RECORD,
+                "revision": REVISION_RECORD,
+            }.get(decoded["kind"], KEEPALIVE_RECORD)
             payload = (
                 bytes.fromhex(decoded.get("hex", ""))
-                or str(decoded.get("text", decoded.get("stream", ""))).encode()
+                or str(
+                    decoded.get("text", decoded.get("stream", decoded.get("revision", "")))
+                ).encode()
             )
             encoded = record(kind, payload)
         assert encoded.hex() == entry["hex"], entry["name"]
@@ -248,8 +258,10 @@ async def test_silent_viewer_is_closed(
     session: aiohttp.ClientSession,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A stream that never says hello ends with the protocol close record."""
-    monkeypatch.setattr(sys.modules[type(provider._relay).__module__], "HANDSHAKE_TIMEOUT", 0.2)
+    """A stream that never says hello, as over Remote Access, soon ends with the close record."""
+    relay_module = sys.modules[type(provider._relay).__module__]
+    assert relay_module.STREAM_HELLO_SECONDS < relay_module.HANDSHAKE_TIMEOUT
+    monkeypatch.setattr(relay_module, "STREAM_HELLO_SECONDS", 0.2)
     page = await new_page("mute")
     stream, _stream_id = await _open(session, page)
     kind, payload = await stream.record()
@@ -288,3 +300,164 @@ async def test_setting_turns_the_endpoints_off(
     )
     async with session.get(f"{mass.webserver.base_url}/{address}stream") as response:
         assert response.status == 404
+
+
+def _records(body: bytes) -> list[tuple[int, bytes]]:
+    """Split a polled body into its records."""
+    records = []
+    offset = 0
+    while offset < len(body):
+        kind, length = struct.unpack_from("<BI", body, offset)
+        records.append((kind, body[offset + 5 : offset + 5 + length]))
+        offset += 5 + length
+    return records
+
+
+async def _poll(
+    session: aiohttp.ClientSession, page: str, stream_id: str | None = None, after: int = 0
+) -> tuple[int, list[tuple[int, bytes]]]:
+    """Poll, or open a polled session, and return the status and the records."""
+    params = {"stream": stream_id, "after": str(after)} if stream_id else {}
+    async with session.get(page + "poll", params=params) as response:
+        return response.status, _records(await response.read())
+
+
+def _revision(records: list[tuple[int, bytes]]) -> int:
+    """Return the revision a polled body leads with."""
+    kind, payload = records[0]
+    assert kind == REVISION_RECORD
+    return int(payload)
+
+
+async def _poll_until(
+    session: aiohttp.ClientSession, page: str, stream_id: str, after: int, wanted: str
+) -> tuple[int, list[dict[str, Any]], list[bytes]]:
+    """Poll until a message of a type arrives; return the revision, texts and frames seen."""
+    texts: list[dict[str, Any]] = []
+    frames: list[bytes] = []
+    for _ in range(100):
+        status, records = await _poll(session, page, stream_id, after)
+        if status == 200:
+            after = _revision(records)
+            texts += [loads(p) for kind, p in records if kind == TEXT_RECORD]
+            frames += [p for kind, p in records if kind == BINARY_RECORD]
+            if any(text["type"] == wanted for text in texts):
+                return after, texts, frames
+        else:
+            assert status == 204
+        await asyncio.sleep(0.05)
+    raise AssertionError(f"no {wanted}")
+
+
+@pytest.mark.usefixtures("playing")
+async def test_polled_session_carries_no_audio(
+    new_page: PageFactory, session: aiohttp.ClientSession
+) -> None:
+    """A polled session opens with its id and hello and answers requests, but sends no audio."""
+    page = await new_page("remote")
+    status, records = await _poll(session, page)
+    assert status == 200
+    assert records[1][0] == OPEN_RECORD
+    assert loads(records[2][1])["type"] == "hello"
+    stream_id = records[1][1].decode()
+    after = _revision(records)
+    hello = {"type": "client/hello", "protocol": [2], "types": ["waveform"], "player": "fake"}
+    assert await _post(session, page, stream_id, hello, {"type": "presets/list", "id": 3}) == 204
+    after, texts, frames = await _poll_until(session, page, stream_id, after, "result")
+    assert {"player", "status", "track"} <= {text["type"] for text in texts}
+    assert all(frame[0] == 3 for frame in frames)
+    await asyncio.sleep(0.3)
+    status, records = await _poll(session, page, stream_id, after)
+    assert status == 204 or all(kind != BINARY_RECORD or p[0] == 3 for kind, p in records[1:])
+    assert await _post(session, page, stream_id, {"type": "presets/list", "id": 4}) == 204
+    answered, _texts, _frames = await _poll_until(session, page, stream_id, after, "result")
+    status, again = await _poll(session, page, stream_id, after)
+    assert status == 200
+    assert _revision(again) >= answered
+
+
+async def test_polls_are_checked(new_page: PageFactory, session: aiohttp.ClientSession) -> None:
+    """A poll must name a revision and come through its own page."""
+    page = await new_page("poller")
+    other = await new_page("other poller")
+    _status, records = await _poll(session, page)
+    stream_id = records[1][1].decode()
+    async with session.get(page + "poll", params={"stream": stream_id}) as response:
+        assert response.status == 400
+    assert (await _poll(session, other, stream_id))[0] == 404
+    assert (await _poll(session, page, "unknown"))[0] == 404
+    stream, streamed = await _open(session, page)
+    assert (await _poll(session, page, streamed))[0] == 400
+    stream.response.close()
+
+
+async def test_idle_polled_session_is_dropped(
+    provider: Any,
+    new_page: PageFactory,
+    session: aiohttp.ClientSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A polled session whose viewer stops polling ends, and its id is forgotten."""
+    relay_module = sys.modules[type(provider._relay).__module__]
+    monkeypatch.setattr(relay_module, "POLL_IDLE_SECONDS", 0.2)
+    relay = _relay(provider)
+    page = await new_page("gone")
+    _status, records = await _poll(session, page)
+    stream_id = records[1][1].decode()
+    hello = {"type": "client/hello", "protocol": [2], "types": []}
+    assert await _post(session, page, stream_id, hello) == 204
+    for _ in range(100):
+        if not relay._streams and not relay._sessions:
+            break
+        await asyncio.sleep(0.05)
+    assert not relay._streams
+    assert not relay._sessions
+    assert (await _poll(session, page, stream_id))[0] == 404
+
+
+async def test_polling_setting_turns_the_poll_off(
+    mass: MusicAssistant, provider: Any, session: aiohttp.ClientSession
+) -> None:
+    """With the polling setting off only the stream is served."""
+    await mass.config.save_provider_config(
+        DOMAIN, {"flag_frame_polling": "off"}, provider.instance_id
+    )
+    reloaded = mass.get_provider(DOMAIN)
+    assert reloaded is not None
+    user = await mass.webserver.auth.create_user("no polls")
+    address = mass.webserver.provider_pages.create_address(
+        user.user_id, reloaded, Scope.PLAYERS_READ
+    )
+    async with session.get(f"{mass.webserver.base_url}/{address}poll") as response:
+        assert response.status == 404
+
+
+async def test_poll_channel_bounds_what_it_holds() -> None:
+    """Polls are paged, large artwork goes as none, and a viewer far behind is dropped."""
+    channel = PollChannel()
+    chunk = "x" * (MAX_POLL_BYTES // 3)
+    for _ in range(4):
+        await channel.send_text(chunk)
+    first = channel.take(0)
+    assert first is not None
+    records = _records(first)
+    assert len(records) == 3
+    revision = _revision(records)
+    assert revision == 2
+    second = channel.take(revision)
+    assert second is not None
+    assert _revision(_records(second)) == 4
+    assert channel.take(4) is None
+    art = pack_artwork(7, "jpeg", b"\xff" * (MAX_POLLED_ARTWORK_BYTES + 1))
+    await channel.send_bytes(art)
+    small = pack_artwork(8, "jpeg", b"\xff\xd8")
+    await channel.send_bytes(small)
+    body = channel.take(4)
+    assert body is not None
+    assert [p for _, p in _records(body)[1:]] == [pack_artwork(7, None), small]
+    for _ in range(100):
+        with suppress(ConnectionResetError):
+            await channel.send_text("y" * 100_000)
+    assert channel.closed
+    with pytest.raises(ConnectionResetError):
+        await channel.send_text("late")

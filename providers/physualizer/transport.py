@@ -4,17 +4,24 @@ Transports a viewer session runs over: the WebSocket, or the stream pair of the 
 The stream pair is for the Music Assistant app's provider-page frame, which can not open a
 WebSocket but whose ``fetch`` the app relays, streamed responses included. The viewer reads
 one long streamed GET of length-prefixed records and posts its own messages in batches.
+
+Over Remote Access the app relays whole responses only, so the frame polls instead: each GET
+returns the records after the revision it names, led by a revision record, or 204 when there
+are none. A polled session carries no audio, and artwork only while it is small.
 """
 
 from __future__ import annotations
 
 import asyncio
 import struct
+from collections import deque
 from contextlib import suppress
 from typing import TYPE_CHECKING, Any, Protocol
 
 from aiohttp import WSMsgType, web
 from orjson import loads
+
+from .protocol import ARTWORK_KIND, ArtworkFrame, pack_artwork, unpack
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -27,7 +34,11 @@ TEXT_RECORD = 1
 BINARY_RECORD = 2
 CLOSE_RECORD = 3
 OPEN_RECORD = 4
+REVISION_RECORD = 5
 MAX_RECORD_BYTES = 1024 * 1024
+MAX_POLL_BYTES = 256 * 1024
+MAX_POLL_BACKLOG = 2 * 1024 * 1024
+MAX_POLLED_ARTWORK_BYTES = 192 * 1024
 INBOX_MESSAGES = 64
 NORMAL_CLOSE = 1000
 
@@ -120,29 +131,18 @@ class WebSocketChannel:
                 yield parse_message(msg.data)
 
 
-class StreamChannel:
-    """A session's streamed response, with the messages the viewer posts in an inbox."""
+class PostedChannel:
+    """A channel whose viewer posts its messages, which wait in an inbox."""
 
-    carries_audio = True
-
-    def __init__(self, response: web.StreamResponse, request: web.Request) -> None:
-        """
-        Initialize the channel.
-
-        :param response: The prepared streamed response.
-        :param request: The request the response answers.
-        """
-        self.response = response
-        self.request = request
+    def __init__(self) -> None:
+        """Initialize the inbox."""
         self.inbox: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue(INBOX_MESSAGES)
         self._closed = False
-        self._lock = asyncio.Lock()
 
     @property
     def closed(self) -> bool:
-        """Return whether the stream has ended."""
-        transport = self.request.transport
-        return self._closed or transport is None or transport.is_closing()
+        """Return whether the channel has ended."""
+        return self._closed
 
     def accept(self, batch: list[dict[str, Any]]) -> bool:
         """
@@ -156,6 +156,47 @@ class StreamChannel:
         for item in batch:
             self.inbox.put_nowait(item)
         return True
+
+    async def messages(self) -> AsyncIterator[dict[str, Any]]:
+        """Yield the posted messages until the channel ends."""
+        while not self.closed:
+            item = await self.inbox.get()
+            if item is None:
+                return
+            yield item
+
+    def _shut(self) -> None:
+        """Mark the channel ended and wake the message loop."""
+        if self._closed:
+            return
+        self._closed = True
+        if self.inbox.full():
+            self.inbox.get_nowait()
+        self.inbox.put_nowait(None)
+
+
+class StreamChannel(PostedChannel):
+    """A session's streamed response, with the messages the viewer posts in an inbox."""
+
+    carries_audio = True
+
+    def __init__(self, response: web.StreamResponse, request: web.Request) -> None:
+        """
+        Initialize the channel.
+
+        :param response: The prepared streamed response.
+        :param request: The request the response answers.
+        """
+        super().__init__()
+        self.response = response
+        self.request = request
+        self._lock = asyncio.Lock()
+
+    @property
+    def closed(self) -> bool:
+        """Return whether the stream has ended."""
+        transport = self.request.transport
+        return self._closed or transport is None or transport.is_closing()
 
     async def send_text(self, text: str) -> None:
         """Send a text message."""
@@ -182,14 +223,6 @@ class StreamChannel:
             await self._write(close_record(code, reason))
         self._shut()
 
-    async def messages(self) -> AsyncIterator[dict[str, Any]]:
-        """Yield the posted messages until the stream ends."""
-        while not self.closed:
-            item = await self.inbox.get()
-            if item is None:
-                return
-            yield item
-
     async def _write(self, data: bytes) -> None:
         """Write to the stream, or raise ConnectionError once it is gone."""
         if self.closed:
@@ -202,11 +235,77 @@ class StreamChannel:
                 self._shut()
                 raise ConnectionResetError("The viewer left") from err
 
-    def _shut(self) -> None:
-        """Mark the stream ended and wake the message loop."""
+
+class PollChannel(PostedChannel):
+    """A session the viewer polls for, holding each record until a poll is past its revision."""
+
+    carries_audio = False
+
+    def __init__(self) -> None:
+        """Initialize the channel."""
+        super().__init__()
+        self.revision = 0
+        self.polled = asyncio.Event()
+        self._outbox: deque[tuple[int, bytes]] = deque()
+        self._backlog = 0
+
+    async def send_text(self, text: str) -> None:
+        """Send a text message."""
+        self._put(record(TEXT_RECORD, text.encode()))
+
+    async def send_bytes(self, data: bytes) -> None:
+        """Send a binary frame, with artwork too large to poll for sent as no artwork."""
+        if data[:1] == bytes((ARTWORK_KIND,)) and len(data) > MAX_POLLED_ARTWORK_BYTES:
+            artwork = unpack(data)
+            data = pack_artwork(
+                artwork.artwork_id if isinstance(artwork, ArtworkFrame) else 0, None
+            )
+        self._put(record(BINARY_RECORD, data))
+
+    async def send_open(self, stream_id: str) -> None:
+        """Tell the viewer the id its polls and posts must name."""
+        self._put(record(OPEN_RECORD, stream_id.encode()))
+
+    async def close(self, code: int = NORMAL_CLOSE, reason: str = "") -> None:
+        """End the session, leaving the close record for the next poll."""
+        if not self._closed:
+            self._put(close_record(code, reason))
+        self._shut()
+
+    def take(self, after: int) -> bytes | None:
+        """
+        Return the records after a revision, led by the revision of the last, or None.
+
+        :param after: The revision the viewer has read up to.
+        """
+        self.polled.set()
+        while self._outbox and self._outbox[0][0] <= after:
+            self._backlog -= len(self._outbox.popleft()[1])
+        parts: list[bytes] = []
+        size = 0
+        last = after
+        for revision, data in self._outbox:
+            if parts and size + len(data) > MAX_POLL_BYTES:
+                break
+            parts.append(data)
+            size += len(data)
+            last = revision
+        if not parts:
+            return None
+        return record(REVISION_RECORD, str(last).encode()) + b"".join(parts)
+
+    @property
+    def drained(self) -> bool:
+        """Return whether every record has been read."""
+        return not self._outbox
+
+    def _put(self, data: bytes) -> None:
+        """Hold a record for the next poll, ending a session whose viewer falls too far behind."""
         if self._closed:
-            return
-        self._closed = True
-        if self.inbox.full():
-            self.inbox.get_nowait()
-        self.inbox.put_nowait(None)
+            raise ConnectionResetError("The viewer left")
+        self.revision += 1
+        self._outbox.append((self.revision, data))
+        self._backlog += len(data)
+        if self._backlog > MAX_POLL_BACKLOG:
+            self._shut()
+            raise ConnectionResetError("The viewer polls too slowly")

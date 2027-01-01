@@ -6,13 +6,19 @@ import { PROTOCOL_MISMATCH_CODE } from "./protocol";
 import {
   ABNORMAL_CLOSE,
   FetchSocket,
+  MAX_POLL_POST_BYTES,
   MAX_RECORD_BYTES,
+  POLL_HIDDEN_MS,
+  POLL_INTERVAL_MS,
+  POLL_SOON_MS,
+  PollSocket,
   RECORD,
   STREAM_CONTENT_TYPE,
   StreamDecoder,
   type StreamRecord,
   encodeRecord,
   frameFeedUrl,
+  framePollUrl,
 } from "./stream";
 
 function bytes(hex: string): Uint8Array {
@@ -69,7 +75,7 @@ describe("StreamDecoder", () => {
           ? bytes(String(decoded["hex"]))
           : decoded["kind"] === "close"
             ? close(Number(decoded["code"]), String(decoded["reason"])).subarray(5)
-            : encoder.encode(String(decoded["text"] ?? decoded["stream"] ?? ""));
+            : encoder.encode(String(decoded["text"] ?? decoded["stream"] ?? decoded["revision"] ?? ""));
       expect(hex(encodeRecord(RECORD[decoded["kind"] as keyof typeof RECORD], payload))).toBe(entry.hex);
     }
   });
@@ -224,6 +230,143 @@ describe("FetchSocket", () => {
   });
 });
 
+const revision = (value: number) => encodeRecord(RECORD.revision, encoder.encode(String(value)));
+
+const joined = (...records: Uint8Array[]) => {
+  const out = new Uint8Array(records.reduce((sum, record) => sum + record.length, 0));
+  let offset = 0;
+  for (const record of records) {
+    out.set(record, offset);
+    offset += record.length;
+  }
+  return out;
+};
+
+class FakePoller {
+  readonly calls: Call[] = [];
+  readonly answers: (Uint8Array | number)[] = [];
+  postStatus = 204;
+  pending: ((response: Response) => void) | null = null;
+  hold = false;
+
+  readonly fetch = (url: string, init: RequestInit): Promise<Response> => {
+    this.calls.push({ url, init });
+    if (init.method === "POST") return Promise.resolve(new Response(null, { status: this.postStatus }));
+    if (this.hold) return new Promise((resolve) => void (this.pending = resolve));
+    return Promise.resolve(this.answer());
+  };
+
+  answer(): Response {
+    const next = this.answers.shift() ?? 204;
+    return typeof next === "number" ? new Response(null, { status: next }) : new Response(next.slice().buffer, { status: 200 });
+  }
+
+  polls(): string[] {
+    return this.calls.filter((call) => call.init.method === "GET").map((call) => call.url);
+  }
+
+  posts(): unknown[][] {
+    return this.calls.filter((call) => call.init.method === "POST").map((call) => JSON.parse(String(call.init.body)) as unknown[]);
+  }
+}
+
+describe("PollSocket", () => {
+  const url = "https://page.invalid/poll";
+
+  it("opens with its first poll, then polls after the revision it read", async () => {
+    const server = new FakePoller();
+    server.answers.push(joined(revision(2), open("s1"), text({ type: "hello" })), 204, joined(revision(3), text({ type: "player" })));
+    expect(framePollUrl("https://page.invalid/index.html?x=1")).toBe(url);
+    const socket = new PollSocket(url, { fetch: server.fetch, hidden: () => false });
+    const events: unknown[] = [];
+    socket.onopen = () => events.push("open");
+    socket.onmessage = (event) => events.push(event.data);
+    await settle();
+    expect(events).toEqual(["open", '{"type":"hello"}']);
+    await vi.advanceTimersByTimeAsync(POLL_SOON_MS);
+    expect(server.polls()).toEqual([url, `${url}?stream=s1&after=2`]);
+    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS - 1);
+    expect(server.polls()).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(server.polls()).toHaveLength(3);
+    expect(events.at(-1)).toBe('{"type":"player"}');
+    await vi.advanceTimersByTimeAsync(POLL_SOON_MS);
+    expect(server.polls().at(-1)).toBe(`${url}?stream=s1&after=3`);
+    socket.close();
+  });
+
+  it("never overlaps polls, polls soon after a post or when asked, and slows down while hidden", async () => {
+    const server = new FakePoller();
+    let hidden = false;
+    server.answers.push(joined(revision(1), open("s1")));
+    const socket = new PollSocket(url, { fetch: server.fetch, hidden: () => hidden });
+    await settle();
+    await vi.advanceTimersByTimeAsync(POLL_SOON_MS);
+    expect(server.polls()).toHaveLength(2);
+    server.hold = true;
+    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+    expect(server.polls()).toHaveLength(3);
+    socket.pollNow();
+    socket.send('{"type":"a"}');
+    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+    expect(server.polls()).toHaveLength(3);
+    expect(server.posts()).toEqual([[{ type: "a" }]]);
+    server.hold = false;
+    server.pending?.(new Response(null, { status: 204 }));
+    await settle();
+    await vi.advanceTimersByTimeAsync(POLL_SOON_MS);
+    expect(server.polls()).toHaveLength(4);
+    hidden = true;
+    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+    expect(server.polls()).toHaveLength(5);
+    await vi.advanceTimersByTimeAsync(POLL_HIDDEN_MS - 1);
+    expect(server.polls()).toHaveLength(5);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(server.polls()).toHaveLength(6);
+    socket.close();
+  });
+
+  it("keeps posts small and answers a request too large to send itself", async () => {
+    const server = new FakePoller();
+    server.answers.push(joined(revision(1), open("s1")));
+    const socket = new PollSocket(url, { fetch: server.fetch, hidden: () => false });
+    const messages: unknown[] = [];
+    socket.onmessage = (event) => messages.push(JSON.parse(String(event.data)));
+    await settle();
+    const big = "x".repeat(MAX_POLL_POST_BYTES / 2);
+    socket.send(JSON.stringify({ type: "a", id: "r1", pad: big }));
+    socket.send(JSON.stringify({ type: "b", id: "r2", pad: big }));
+    socket.send(JSON.stringify({ type: "presets/save", id: "r3", preset: big + big }));
+    await settle();
+    expect(server.posts().map((batch) => batch.map((m) => (m as { id: string }).id))).toEqual([["r1"], ["r2"]]);
+    expect(messages).toEqual([{ type: "result", id: "r3", ok: false, error: { code: "too_large", message: "This is too large to send over Remote Access" } }]);
+    server.postStatus = 413;
+    socket.send(JSON.stringify({ type: "c", id: 9 }));
+    await settle();
+    expect(messages.at(-1)).toMatchObject({ id: 9, ok: false, error: { code: "too_large" } });
+    socket.close();
+  });
+
+  it("closes abnormally on a lost session, a failed poll or a first poll that opens nothing", async () => {
+    for (const answers of [[joined(revision(1), open("s1")), 404], [500], [204]]) {
+      const server = new FakePoller();
+      server.answers.push(...answers);
+      const socket = new PollSocket(url, { fetch: server.fetch, hidden: () => false });
+      const closes: number[] = [];
+      socket.onclose = (event) => closes.push(event.code);
+      await vi.advanceTimersByTimeAsync(POLL_SOON_MS);
+      expect(closes).toEqual([ABNORMAL_CLOSE]);
+    }
+    const refused = new FakePoller();
+    refused.answers.push(403);
+    const socket = new PollSocket(url, { fetch: refused.fetch });
+    const closes: number[] = [];
+    socket.onclose = (event) => closes.push(event.code);
+    await settle();
+    expect(closes).toEqual([AUTH_FAILED_CODE]);
+  });
+});
+
 describe("PhysualizerFeed over the frame transport", () => {
   const serverMessages = Object.fromEntries(fixtures.server.map((entry) => [entry.name, entry.message]));
   const binary = Object.fromEntries(fixtures.binary.map((entry) => [entry.name, entry.hex]));
@@ -268,6 +411,28 @@ describe("PhysualizerFeed over the frame transport", () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(servers).toHaveLength(2);
     expect(states.at(-1)).toBe("connecting");
+    feed.stop();
+  });
+
+  it("takes only the controls over polls, without clock pings", async () => {
+    const server = new FakePoller();
+    server.answers.push(joined(revision(2), open("s1"), text(serverMessages["hello"])));
+    const feed = new PhysualizerFeed({
+      url: "https://page.invalid/stream",
+      token: null,
+      player: null,
+      audio: false,
+      createSocket: () => new PollSocket("https://page.invalid/poll", { fetch: server.fetch, hidden: () => false }),
+      handlers: {},
+    });
+    feed.start();
+    await settle();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(server.posts()).toEqual([[{ type: "client/hello", protocol: [2], types: [] }]]);
+    feed.refresh();
+    const before = server.polls().length;
+    await settle();
+    expect(server.polls().length).toBe(before + 1);
     feed.stop();
   });
 });

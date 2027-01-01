@@ -55,6 +55,7 @@ export interface PhysualizerFeedOptions {
   readonly token: string | null;
   readonly player: string | null;
   readonly features?: readonly FeatureKind[];
+  readonly audio?: boolean;
   readonly handlers: PhysualizerHandlers;
   readonly clock?: ServerClock;
   readonly createSocket?: (url: string) => SocketLike;
@@ -203,6 +204,10 @@ export class PhysualizerFeed {
     this.fallenBack = false;
   }
 
+  refresh(): void {
+    this.socket?.pollNow?.();
+  }
+
   followForNow(): Promise<unknown> {
     this.fallenBack = true;
     return this.request("player/select", { player_id: null });
@@ -266,10 +271,10 @@ export class PhysualizerFeed {
     this.socket = socket;
     socket.onopen = () => {
       if (this.options.token) this.send(authMessage(this.options.token, this.player));
-      this.send(clientHello(this.player, this.options.features));
+      this.send(clientHello(this.player, this.options.features, this.options.audio ?? true));
       this.syncSent = 0;
       this.clock.restart();
-      this.sync();
+      if (this.options.audio ?? true) this.sync();
     };
     socket.onmessage = (event) => this.receive(event.data);
     socket.onerror = () => undefined;

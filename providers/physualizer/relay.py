@@ -12,7 +12,8 @@ returns the players the user may view and ``player/select`` moves the viewer ont
 or back to following playback.
 
 The provider page also serves the same session over a streamed response and posts, for the
-app's frame, which can not open a WebSocket (see transport.py).
+app's frame, which can not open a WebSocket, or over polls and posts where the app can not
+stream either, as over Remote Access (see transport.py).
 """
 
 from __future__ import annotations
@@ -62,6 +63,8 @@ from .transport import (
     NORMAL_CLOSE,
     STREAM_CONTENT_TYPE,
     Channel,
+    PollChannel,
+    PostedChannel,
     StreamChannel,
     WebSocketChannel,
     parse_message,
@@ -77,6 +80,8 @@ if TYPE_CHECKING:
     from .tap import Tap
 
 HANDSHAKE_TIMEOUT = 10
+STREAM_HELLO_SECONDS = 3
+POLL_IDLE_SECONDS = 60
 HEARTBEAT_SECONDS = 30
 AUTO_PLAYER_POLL_SECONDS = 2.0
 MAX_REPORTS = 20
@@ -148,12 +153,17 @@ class Relay:
         self.defaults = defaults
         self._sessions: set[Session] = set()
         self._streams: dict[str, tuple[str, Session]] = {}
+        self._polls: set[asyncio.Task[None]] = set()
 
     async def close(self) -> None:
         """Close every viewer and tear down the taps."""
         for session in list(self._sessions):
             with suppress(Exception):
                 await session.channel.close()
+        for task in list(self._polls):
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
         await self.taps.close()
 
     async def serve(self, request: web.Request, user: User | None) -> web.WebSocketResponse:
@@ -203,9 +213,7 @@ class Relay:
         :param user: The user of the page session.
         :param page: The page address the stream belongs to; posts must come through it too.
         """
-        user_id = str(user.user_id)
-        open_streams = sum(1 for _, other in self._streams.values() if other.user_id == user_id)
-        if open_streams >= MAX_STREAMS_PER_USER:
+        if self._too_many(user):
             return web.Response(status=429, text="Too many open displays")
         response = web.StreamResponse(
             headers={"Content-Type": STREAM_CONTENT_TYPE, "Cache-Control": "no-store"}
@@ -214,6 +222,7 @@ class Relay:
         channel = StreamChannel(response, request)
         stream_id = secrets.token_urlsafe(24)
         session = Session(self, channel, request, {}, user)
+        session.hello_seconds = STREAM_HELLO_SECONDS
         self._streams[stream_id] = (page, session)
         self._sessions.add(session)
         keepalive = asyncio.create_task(_keep_alive(channel))
@@ -240,6 +249,91 @@ class Relay:
             await channel.close()
         return response
 
+    async def poll(self, request: web.Request, user: User, page: str) -> web.Response:
+        """
+        Open a polled session for the app's frame, or answer a poll of one.
+
+        :param request: The GET; a poll names its ``stream`` and the revision it has read
+            ``after``, an open names neither.
+        :param user: The user of the page session.
+        :param page: The page address the polls and posts must come through.
+        """
+        stream_id = request.query.get("stream")
+        if stream_id is None:
+            return await self._open_poll(request, user, page)
+        entry = self._streams.get(stream_id)
+        if entry is None or entry[0] != page or entry[1].user_id != str(user.user_id):
+            return web.Response(status=404, text="No such stream")
+        channel = entry[1].channel
+        after = request.query.get("after", "")
+        if not isinstance(channel, PollChannel) or not after.isdigit():
+            return web.Response(status=400, text="A poll names the revision it has read")
+        return self._poll_answer(stream_id, channel, int(after))
+
+    async def _open_poll(self, request: web.Request, user: User, page: str) -> web.Response:
+        """Start a polled session and answer with its opening records."""
+        if self._too_many(user):
+            return web.Response(status=429, text="Too many open displays")
+        channel = PollChannel()
+        stream_id = secrets.token_urlsafe(24)
+        session = Session(self, channel, request, {}, user)
+        self._streams[stream_id] = (page, session)
+        self._sessions.add(session)
+        await channel.send_open(stream_id)
+        await channel.send_text(
+            hello(
+                server_now_us(),
+                session.username,
+                self.mass.version,
+                {"flags": self.flags(), "defaults": self.defaults()},
+                self.extensions(),
+            )
+        )
+        for run in (self._run_poll(session), self._expire_poll(stream_id, channel)):
+            task = asyncio.create_task(run)
+            self._polls.add(task)
+            task.add_done_callback(self._polls.discard)
+        return self._poll_answer(stream_id, channel, 0)
+
+    def _poll_answer(self, stream_id: str, channel: PollChannel, after: int) -> web.Response:
+        """Answer a poll with the records after a revision, 204 without any."""
+        body = channel.take(after)
+        if body is None:
+            if channel.closed:
+                self._streams.pop(stream_id, None)
+                return web.Response(status=404, text="No such stream")
+            return web.Response(status=204, headers={"Cache-Control": "no-store"})
+        return web.Response(
+            body=body, content_type=STREAM_CONTENT_TYPE, headers={"Cache-Control": "no-store"}
+        )
+
+    async def _run_poll(self, session: Session) -> None:
+        """Run a polled session until it ends."""
+        try:
+            await session.run()
+        except ConnectionError:
+            pass
+        finally:
+            self._sessions.discard(session)
+            await session.channel.close()
+
+    async def _expire_poll(self, stream_id: str, channel: PollChannel) -> None:
+        """Forget a polled session once its viewer stops polling."""
+        try:
+            with suppress(TimeoutError):
+                while True:
+                    channel.polled.clear()
+                    await asyncio.wait_for(channel.polled.wait(), POLL_IDLE_SECONDS)
+        finally:
+            self._streams.pop(stream_id, None)
+            await channel.close()
+
+    def _too_many(self, user: User) -> bool:
+        """Return whether a user has as many frame sessions open as one may."""
+        user_id = str(user.user_id)
+        open_streams = sum(1 for _, other in self._streams.values() if other.user_id == user_id)
+        return open_streams >= MAX_STREAMS_PER_USER
+
     async def deliver(self, request: web.Request, user: User, page: str) -> web.Response:
         """
         Hand the messages a frame posts to its stream's session.
@@ -262,7 +356,7 @@ class Relay:
             return web.Response(status=400, text="The post must be a list of messages")
         messages = [item if isinstance(item, dict) else {} for item in batch]
         channel = entry[1].channel
-        if not isinstance(channel, StreamChannel) or not channel.accept(messages):
+        if not isinstance(channel, PostedChannel) or not channel.accept(messages):
             return web.Response(status=429, text="The display sends too fast")
         return web.Response(status=204)
 
@@ -523,6 +617,7 @@ class Session:
         self.auto = False
         self.reports = 0
         self.greeted = False
+        self.hello_seconds: float = HANDSHAKE_TIMEOUT
         self._tasks: list[asyncio.Task[None]] = []
 
     async def run(self) -> None:
@@ -633,7 +728,7 @@ class Session:
 
     async def _expect_hello(self) -> None:
         """Close a connection that does not say hello in time."""
-        await asyncio.sleep(HANDSHAKE_TIMEOUT)
+        await asyncio.sleep(self.hello_seconds)
         if not self.greeted:
             await self.channel.close(PROTOCOL_MISMATCH_CODE, "No client/hello")
 

@@ -19,6 +19,7 @@ export interface SocketLike {
   onerror: ((event: Event) => void) | null;
   send(data: string): void;
   close(code?: number): void;
+  pollNow?(): void;
 }
 
 export interface FeedHandlers {

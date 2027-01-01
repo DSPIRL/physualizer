@@ -31,7 +31,9 @@ WWW = Path(__file__).parent / "www"
 FRAMED_DOCUMENT = "page.html"
 STREAM_PATH = "stream"
 SEND_PATH = "send"
+POLL_PATH = "poll"
 FRAME_FEED_FLAG = "frame_feed"
+FRAME_POLLING_FLAG = "frame_polling"
 HEAD = b"<head>"
 POLICY_ESCAPES = {"<": "\\u003c", ">": "\\u003e", "&": "\\u0026"}
 
@@ -88,7 +90,7 @@ class PhysualizerProvider(PluginProvider):
         :param request: The request to the page.
         :param path: The part of the address after the page's root.
         """
-        if path in ("ws", STREAM_PATH, SEND_PATH):
+        if path in ("ws", STREAM_PATH, SEND_PATH, POLL_PATH):
             return await self._feed_request(request, path)
         if path == "" and _framed(request) and await asyncio.to_thread(_has_framed_document):
             return await _static_response(FRAMED_DOCUMENT, self._policy())
@@ -96,28 +98,35 @@ class PhysualizerProvider(PluginProvider):
 
     async def _feed_request(self, request: web.Request, path: str) -> web.StreamResponse:
         """
-        Serve the page's WebSocket, or the stream pair of the app's frame, to the page's user.
+        Serve the page's WebSocket, or the stream pair or polls of the app's frame, to its user.
 
         :param request: The request to the page.
-        :param path: ``ws``, ``stream`` or ``send``.
+        :param path: ``ws``, ``stream``, ``send`` or ``poll``.
         """
         user = get_current_user()
         if user is None:
             return web.Response(status=401)
         if path == "ws":
             return await self._relay.serve(request, user)
-        if not self._frame_feed():
+        if not self._frame_feed() or (path == POLL_PATH and not self._frame_polling()):
             return web.Response(status=404)
-        page = request.match_info.get("session", "")
-        if path == STREAM_PATH and request.method == "GET":
-            return await self._relay.serve_stream(request, user, page)
-        if path == SEND_PATH and request.method == "POST":
-            return await self._relay.deliver(request, user, page)
-        return web.Response(status=405)
+        routes = {
+            (STREAM_PATH, "GET"): self._relay.serve_stream,
+            (SEND_PATH, "POST"): self._relay.deliver,
+            (POLL_PATH, "GET"): self._relay.poll,
+        }
+        handler = routes.get((path, request.method))
+        if handler is None:
+            return web.Response(status=405)
+        return await handler(request, user, request.match_info.get("session", ""))
 
     def _frame_feed(self) -> bool:
         """Return whether the settings leave the app frame's stream transport on."""
         return flag_overrides(self.config.get_value).get(FRAME_FEED_FLAG, True)
+
+    def _frame_polling(self) -> bool:
+        """Return whether the settings let the app's frame poll where it can not stream."""
+        return flag_overrides(self.config.get_value).get(FRAME_POLLING_FLAG, True)
 
     async def _handle_route_static(self, request: web.Request) -> web.StreamResponse:
         """Serve the web app on the provider's own route, for kiosk and bookmarked displays."""

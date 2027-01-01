@@ -1143,6 +1143,14 @@
         }
       },
       {
+        "name": "revision",
+        "hex": "05020000003432",
+        "decoded": {
+          "kind": "revision",
+          "revision": 42
+        }
+      },
+      {
         "name": "keepalive",
         "hex": "0000000000",
         "decoded": {

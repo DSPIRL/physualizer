@@ -431,8 +431,8 @@ export type ReportValue = string | number | boolean | null;
 export const authMessage = (token: string, player: string | null) =>
   player ? { type: "auth", token, player } : { type: "auth", token };
 
-export const clientHello = (player: string | null, features: readonly FeatureKind[] = []) => {
-  const hello = { type: "client/hello", protocol: [...SUPPORTED_PROTOCOLS], types: [...BASE_TYPES, ...features] };
+export const clientHello = (player: string | null, features: readonly FeatureKind[] = [], audio = true) => {
+  const hello = { type: "client/hello", protocol: [...SUPPORTED_PROTOCOLS], types: audio ? [...BASE_TYPES, ...features] : [] };
   return player ? { ...hello, player } : hello;
 };
 
