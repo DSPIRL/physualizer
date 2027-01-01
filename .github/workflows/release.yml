@@ -29,7 +29,7 @@ jobs:
       - name: Wait for the CI run of the tagged commit on main
         run: |
           for attempt in $(seq 120); do
-            run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --event push --branch main --commit "$SHA" -L 1 --json status,conclusion -q '.[0] | "\(.status) \(.conclusion)"')
+            run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --event push --branch main --commit "$SHA" -L 1 --json status,conclusion -q '.[0] // empty | "\(.status) \(.conclusion)"')
             case "$run" in
               "completed success") exit 0 ;;
               completed*) echo "CI failed on $SHA: $run"; exit 1 ;;
@@ -102,7 +102,7 @@ jobs:
           git checkout --detach
           rsync -a --delete "dist/physualizer-$VERSION/providers/physualizer/" providers/physualizer/
           git add -f providers/physualizer
-          git commit -m "Release $TAG" -m "Built from $(git rev-parse HEAD^) by the release workflow."
+          git commit -m "Release $TAG" -m "Built from $(git rev-parse HEAD) by the release workflow."
           rm -rf "$RUNNER_TEMP/archive"
           mkdir -p "$RUNNER_TEMP/archive"
           git archive HEAD providers/physualizer | tar -x -C "$RUNNER_TEMP/archive"
@@ -128,10 +128,14 @@ jobs:
     name: Point the release branch at the published release
     if: github.event_name == 'release' && github.server_url == 'https://github.com'
     runs-on: ubuntu-latest
+    concurrency:
+      group: release-branch
+      cancel-in-progress: false
     permissions:
       contents: write
     env:
       TAG: ${{ github.event.release.tag_name }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -142,4 +146,6 @@ jobs:
       - name: Move the release branch
         run: |
           git ls-tree -d --name-only HEAD providers/physualizer/ | grep -qx providers/physualizer/www || { echo "$TAG is not a release commit"; exit 1; }
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" -q .tag_name)
+          [ "$latest" = "$TAG" ] || { echo "$TAG is not the latest release ($latest); leaving the release branch alone"; exit 0; }
           git push -f origin "HEAD:refs/heads/release"
