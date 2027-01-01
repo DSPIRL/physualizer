@@ -453,13 +453,19 @@ async function main(): Promise<void> {
         { types: [...APP_VISUALIZER_TYPES, ...serverFeatureTypes(flags)] },
       )
     : null;
+  const watchApp = (next: string | null) => {
+    if (!appAudio) return;
+    resetStream();
+    if (document.visibilityState === "hidden") appAudio.stop();
+    else appAudio.watch(next);
+  };
   const restartFeed = () => {
     const previous = feed;
     feed = null;
     previous?.stop();
     player = null;
     resetStream();
-    appAudio?.watch(requested.player);
+    watchApp(requested.player);
     void startFeed();
   };
   const switchPlayer = (next: string | null) => {
@@ -564,7 +570,7 @@ async function main(): Promise<void> {
             player = null;
             playerMissing = true;
             void client.followForNow().catch(() => undefined);
-            appAudio?.watch(null);
+            watchApp(null);
             board.notice({ id: "player_gone" }, performance.now(), 6_000);
             void panel?.players?.refresh();
           },
@@ -635,13 +641,10 @@ async function main(): Promise<void> {
   };
   if (appAudio) {
     onState("connecting");
-    appAudio.watch(requested.player);
+    watchApp(requested.player);
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") appAudio.stop();
-      else if (!appAudio.watching) {
-        resetStream();
-        appAudio.watch(requested.player);
-      }
+      else if (!appAudio.watching) watchApp(requested.player);
     });
   }
   if (source === "physualizer" || (source === "milkdrop" && context.mode === "route")) void startFeed();
@@ -737,7 +740,10 @@ async function main(): Promise<void> {
         pinnedPlayer = next;
         storePlayerHint(storage, next);
         if (!next) switchPlayer(null);
-        else requested = choosePlayer(null, next);
+        else {
+          requested = choosePlayer(null, next);
+          watchApp(next);
+        }
         flushControls();
       })
       .catch(() => undefined);
@@ -761,6 +767,7 @@ async function main(): Promise<void> {
         if (remembered) pinnedPlayer = next;
       }
     }
+    watchApp(requested.player);
     flushControls();
     return remembered;
   };
