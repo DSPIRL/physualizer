@@ -51,7 +51,7 @@ import { icon } from "./ui/icons";
 import { feedAccepted, markOnboardingSeen, OnboardingCard, onboardingSeen, PresetFlash } from "./ui/onboarding";
 import { askForToken, forgetToken, rememberedToken } from "./ui/token";
 import { viewerContext, withIngress } from "./viewer";
-import { type ServerDefaults, ServerPolicy, startPreset, withServerSwitch } from "./settings";
+import { injectedPolicy, type ServerDefaults, ServerPolicy, startPreset, withServerSwitch } from "./settings";
 
 interface AudioBlock {
   readonly timestampUs: number;
@@ -100,7 +100,7 @@ async function main(): Promise<void> {
     changed: () => {
       if (flags.enabled("server_defaults")) location.reload();
     },
-  });
+  }, injectedPolicy(document));
   let serverDefaults = flags.enabled("server_defaults") ? serverPolicy.defaults : null;
   const onServerDefaults = (received: unknown) => serverPolicy.receive(received);
   const t = createTranslator({ url: context.lang, storage, languages: navigator.languages ?? [navigator.language] });
@@ -304,7 +304,7 @@ async function main(): Promise<void> {
     if (!switchingOverridden(context.switching)) policy.settings = sanitizeSwitch(withServerSwitch(context.switching, next));
     if (!context.preset && next.preset && allowed(library.find(next.preset))) select(next.preset, false);
   };
-  if (source === "physualizer" && resolveFlags(storedServerFlags(storage)).enabled("server_defaults") && serverPolicy.hold(revealStage)) canvas.style.visibility = "hidden";
+  if (resolveFlags(storedServerFlags(storage)).enabled("server_defaults") && serverPolicy.hold(revealStage)) canvas.style.visibility = "hidden";
 
   if (context.framed && !frameFeed) board.set("app", { id: "framed" });
   else if (!source) board.set("app", { id: "no_feed" });

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import fixtures from "../../tests/fixtures/protocol_v1.json";
 import { sanitizeSwitch } from "./preset/policy";
-import { adoptServerDefaults, FIRST_DEFAULTS_WAIT_MS, guardStage, holdForDefaults, parseServerDefaults, SERVER_DEFAULTS_KEY, ServerPolicy, startPreset, storedServerDefaults, withServerSwitch } from "./settings";
+import { adoptServerDefaults, FIRST_DEFAULTS_WAIT_MS, guardStage, holdForDefaults, injectedPolicy, parseServerDefaults, SERVER_DEFAULTS_KEY, ServerPolicy, startPreset, storedServerDefaults, withServerSwitch } from "./settings";
 import { initialSafeMode } from "./ui/safety";
 
 const server = Object.fromEntries(fixtures.server.map((entry) => [entry.name, entry.message]));
@@ -197,5 +197,47 @@ describe("server Safe Mode policy", () => {
     adoptServerDefaults(cached, null, sent);
     guardStage(stage, cached);
     expect(limits.at(-1)).toBe(true);
+  });
+});
+
+describe("injected server policy", () => {
+  const page = (text: string | null) => ({ getElementById: (id: string) => (id === "server-policy" && text !== null ? { textContent: text } : null) }) as Pick<Document, "getElementById">;
+
+  it("reads the policy the server put in the page and ignores anything else", () => {
+    expect(injectedPolicy(page(JSON.stringify({ defaults: sent })))).toEqual({ defaults: sent });
+    expect(injectedPolicy(page(JSON.stringify({ defaults: null })))).toEqual({ defaults: null });
+    expect(injectedPolicy(page(null))).toBeNull();
+    expect(injectedPolicy(page("{"))).toBeNull();
+    expect(injectedPolicy(page("[]"))).toBeNull();
+  });
+
+  it("locks Safe Mode before the first frame without any feed and replaces a stale cache", () => {
+    const storage = new MemoryStorage();
+    adoptServerDefaults(storage, null, device);
+    const events: string[] = [];
+    const policy = new ServerPolicy(storage, { lock: (locked) => events.push(String(locked)) }, injectedPolicy(page(JSON.stringify({ defaults: sent }))));
+    expect(policy.locked).toBe(true);
+    expect(policy.hold(() => events.push("reveal"))).toBe(false);
+    expect(storedServerDefaults(storage)).toEqual(defaults);
+    expect(initialSafeMode({ available: true, url: false, stored: false, reducedMotion: false, server: policy.locked ? "always" : "device" })).toBe(true);
+    policy.receive(device);
+    expect(events).toEqual(["false"]);
+  });
+
+  it("does not hold when the server says it has no defaults, even without a cache", () => {
+    const storage = new MemoryStorage();
+    adoptServerDefaults(storage, null, sent);
+    const policy = new ServerPolicy(new BrokenStorage(), { lock: () => undefined }, { defaults: null });
+    expect(policy.locked).toBe(false);
+    expect(policy.hold(() => undefined)).toBe(false);
+    expect(new ServerPolicy(storage, { lock: () => undefined }, { defaults: null }).locked).toBe(false);
+    expect(storage.items.has(SERVER_DEFAULTS_KEY)).toBe(false);
+  });
+
+  it("limits flashes in Studio from the injected policy", () => {
+    const limits: boolean[] = [];
+    const policy = guardStage({ setFlashLimit: (enabled) => limits.push(enabled) }, null, undefined, { defaults: sent });
+    expect(limits).toEqual([true]);
+    expect(policy.locked).toBe(true);
   });
 });

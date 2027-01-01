@@ -84,6 +84,23 @@ export function holdForDefaults(onHello: (received: unknown) => void, onTimeout:
   };
 }
 
+export const SERVER_POLICY_ID = "server-policy";
+
+export interface InjectedPolicy {
+  readonly defaults: unknown;
+}
+
+export function injectedPolicy(doc: Pick<Document, "getElementById">): InjectedPolicy | null {
+  const text = doc.getElementById(SERVER_POLICY_ID)?.textContent;
+  if (!text) return null;
+  try {
+    const body: unknown = JSON.parse(text);
+    return typeof body === "object" && body !== null && "defaults" in body ? { defaults: body.defaults } : null;
+  } catch {
+    return null;
+  }
+}
+
 export interface PolicyHandlers {
   readonly lock: (locked: boolean) => void;
   readonly first?: (defaults: ServerDefaults | null) => void;
@@ -92,13 +109,17 @@ export interface PolicyHandlers {
 
 export class ServerPolicy {
   private known: ServerDefaults | null;
+  private readonly injected: boolean;
   private holding: { receive(received: unknown): boolean } | null = null;
 
   constructor(
     private readonly storage: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null,
     private readonly handlers: PolicyHandlers,
+    injected: InjectedPolicy | null = null,
   ) {
-    this.known = storedServerDefaults(storage);
+    this.injected = injected !== null;
+    if (injected) adoptServerDefaults(storage, null, injected.defaults);
+    this.known = injected ? parseServerDefaults(injected.defaults) : storedServerDefaults(storage);
   }
 
   get defaults(): ServerDefaults | null {
@@ -110,7 +131,7 @@ export class ServerPolicy {
   }
 
   hold(reveal: () => void, waitMs = FIRST_DEFAULTS_WAIT_MS): boolean {
-    if (this.known) return false;
+    if (this.known || this.injected) return false;
     this.holding = holdForDefaults(
       (received) => {
         this.handlers.first?.(parseServerDefaults(received));
@@ -136,12 +157,13 @@ export function guardStage(
   stage: { setFlashLimit(enabled: boolean): void },
   storage: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null,
   onLock: (locked: boolean) => void = () => undefined,
+  injected: InjectedPolicy | null = null,
 ): ServerPolicy {
   const lock = (locked: boolean) => {
     stage.setFlashLimit(locked);
     onLock(locked);
   };
-  const policy = new ServerPolicy(storage, { lock });
+  const policy = new ServerPolicy(storage, { lock }, injected);
   lock(policy.locked);
   return policy;
 }

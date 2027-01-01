@@ -22,7 +22,7 @@ import { ENGINE_CAPABILITIES, type Preset, presetUsesShaders } from "../preset/f
 import { PresetLibrary } from "../preset/library";
 import { layerConfig, type PresetEntry, type RuntimeProblem } from "../preset/runtime";
 import { Stage } from "../preset/stage";
-import { guardStage } from "../settings";
+import { guardStage, injectedPolicy } from "../settings";
 import { exportPreset, PresetApi } from "../presets/api";
 import { loadBundledFont } from "../text";
 import { bundledShaderSet, usesOnlyBundledShaders } from "../ui/customizerModel";
@@ -305,7 +305,8 @@ function start(
       showDiagnostics();
     },
   });
-  const serverPolicy = guardStage(stage, storage, (locked) => previewFrame.setSafeRequired(locked));
+  const serverPolicy = guardStage(stage, storage, (locked) => previewFrame.setSafeRequired(locked), injectedPolicy(document));
+  if (resolveFlags(storedServerFlags(storage)).enabled("server_defaults") && serverPolicy.hold(() => (canvas.style.visibility = ""))) canvas.style.visibility = "hidden";
 
   let editable = new Set<string>();
   const doc = new StudioDocument(fallback.preset);
@@ -1018,10 +1019,10 @@ function start(
     });
   });
   if (flags.enabled("feed_physualizer")) {
-    const token = context.mode === "route" ? rememberedToken(storage) : null;
-    if (context.mode !== "route" || token) {
-      if (resolveFlags(storedServerFlags(storage)).enabled("server_defaults") && serverPolicy.hold(() => (canvas.style.visibility = ""))) canvas.style.visibility = "hidden";
-      connect(token);
+    if (context.mode !== "route") connect(null);
+    else {
+      const token = rememberedToken(storage);
+      if (token) connect(token);
     }
   }
   updateButtons();
@@ -1118,7 +1119,7 @@ function start(
       waveform,
       spectrum,
       beatSourceName: source,
-      allowShake: !(reducedMotion?.matches ?? false),
+      allowShake: !serverPolicy.locked && !(reducedMotion?.matches ?? false),
       track: testTrack,
     });
   };

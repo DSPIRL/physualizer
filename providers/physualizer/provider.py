@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import mimetypes
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from aiohttp import web
 
@@ -31,6 +32,8 @@ FRAMED_DOCUMENT = "page.html"
 STREAM_PATH = "stream"
 SEND_PATH = "send"
 FRAME_FEED_FLAG = "frame_feed"
+HEAD = b"<head>"
+POLICY_ESCAPES = {"<": "\\u003c", ">": "\\u003e", "&": "\\u0026"}
 
 
 class PhysualizerProvider(PluginProvider):
@@ -88,8 +91,8 @@ class PhysualizerProvider(PluginProvider):
         if path in ("ws", STREAM_PATH, SEND_PATH):
             return await self._feed_request(request, path)
         if path == "" and _framed(request) and await asyncio.to_thread(_has_framed_document):
-            return await _static_response(FRAMED_DOCUMENT)
-        return await _static_response(path)
+            return await _static_response(FRAMED_DOCUMENT, self._policy())
+        return await _static_response(path, self._policy())
 
     async def _feed_request(self, request: web.Request, path: str) -> web.StreamResponse:
         """
@@ -118,7 +121,11 @@ class PhysualizerProvider(PluginProvider):
 
     async def _handle_route_static(self, request: web.Request) -> web.StreamResponse:
         """Serve the web app on the provider's own route, for kiosk and bookmarked displays."""
-        return await _static_response(request.path.removeprefix(ROUTE).lstrip("/"))
+        return await _static_response(request.path.removeprefix(ROUTE).lstrip("/"), self._policy())
+
+    def _policy(self) -> dict[str, Any]:
+        """Return the server policy a served page reads before its first frame."""
+        return {"defaults": server_defaults(self.config.get_value)}
 
     async def _handle_route_ws(self, request: web.Request) -> web.WebSocketResponse:
         """Serve the viewer WebSocket on the provider's own route; the first message is auth."""
@@ -139,15 +146,31 @@ def _has_framed_document() -> bool:
     return (WWW / FRAMED_DOCUMENT).is_file()
 
 
-async def _static_response(path: str) -> web.StreamResponse:
+def policy_script(policy: dict[str, Any]) -> bytes:
     """
-    Return a file of the built web app, or its index for the root.
+    Return the server policy as a JSON script element that no value can break out of.
+
+    :param policy: The policy to embed.
+    """
+    text = json.dumps(policy, separators=(",", ":"))
+    for char, escaped in POLICY_ESCAPES.items():
+        text = text.replace(char, escaped)
+    return f'<script type="application/json" id="server-policy">{text}</script>'.encode()
+
+
+async def _static_response(path: str, policy: dict[str, Any]) -> web.StreamResponse:
+    """
+    Return a file of the built web app, or its index for the root, with the policy in documents.
 
     :param path: The path inside the web app.
+    :param policy: The server policy to embed in each HTML document.
     """
     target = (WWW / (path or "index.html")).resolve()
     if not target.is_relative_to(WWW.resolve()) or not await asyncio.to_thread(target.is_file):
         return web.Response(status=404)
     content_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
     body = await asyncio.to_thread(target.read_bytes)
-    return web.Response(body=body, content_type=content_type)
+    if content_type != "text/html":
+        return web.Response(body=body, content_type=content_type)
+    body = body.replace(HEAD, HEAD + policy_script(policy), 1)
+    return web.Response(body=body, content_type=content_type, headers={"Cache-Control": "no-store"})

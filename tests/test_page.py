@@ -1,5 +1,6 @@
 """The provider page: the single-file document for the app's frame, the full app for a tab."""
 
+import json
 import re
 import sys
 from collections.abc import AsyncGenerator
@@ -13,8 +14,16 @@ from physualizer import provider
 from music_assistant.mass import MusicAssistant
 from tests import DOMAIN, REPOSITORY
 
-FRAMED = "<!doctype html><title>framed</title>"
-TAB = "<!doctype html><title>tab</title>"
+FRAMED = "<!doctype html><head><title>framed</title>"
+TAB = "<!doctype html><head><title>tab</title>"
+POLICY = re.compile(r'<script type="application/json" id="server-policy">(.*?)</script>')
+DEFAULTS = {
+    "preset": None,
+    "mode": "manual",
+    "timer_seconds": 60,
+    "favourites_only": False,
+    "safe_mode": "device",
+}
 BUILT_PAGE = REPOSITORY / "providers" / DOMAIN / "www" / provider.FRAMED_DOCUMENT
 
 
@@ -48,11 +57,17 @@ async def session() -> AsyncGenerator[aiohttp.ClientSession]:
 
 
 async def _get(session: aiohttp.ClientSession, url: str, mode: str | None) -> tuple[str, str]:
-    """Return the body and content security policy of a page request in a fetch mode."""
+    """Return the body without its server policy, and the content security policy."""
     headers = {"Sec-Fetch-Mode": mode} if mode else {}
     async with session.get(url, headers=headers) as response:
         assert response.status == 200
-        return await response.text(), ", ".join(response.headers.getall("Content-Security-Policy"))
+        assert response.headers["Cache-Control"] == "no-store"
+        body = await response.text()
+        found = POLICY.search(body)
+        assert found is not None
+        assert json.loads(found.group(1)) == {"defaults": DEFAULTS}
+        stripped = body[: found.start()] + body[found.end() :]
+        return stripped, ", ".join(response.headers.getall("Content-Security-Policy", []))
 
 
 async def test_frame_gets_single_file_document(
@@ -80,6 +95,32 @@ async def test_frame_falls_back_to_full_app(
     (www / provider.FRAMED_DOCUMENT).unlink()
     body, _policy = await _get(session, page_url, "cors")
     assert body == TAB
+
+
+async def test_route_pages_carry_the_policy(
+    mass: MusicAssistant, www: Path, session: aiohttp.ClientSession
+) -> None:
+    """Pages on the provider's own route carry the policy too; other files do not."""
+    (www / "studio.html").write_text("<!doctype html><head><title>studio</title>")
+    (www / "app.js").write_text("<head>")
+    base = f"{mass.webserver.base_url}{provider.ROUTE}/"
+    body, _policy = await _get(session, base, None)
+    assert body == TAB
+    body, _policy = await _get(session, base + "studio.html", None)
+    assert body == "<!doctype html><head><title>studio</title>"
+    async with session.get(base + "app.js") as response:
+        assert await response.text() == "<head>"
+        assert "Cache-Control" not in response.headers
+
+
+def test_policy_cannot_close_its_script() -> None:
+    """A stored value cannot end the policy element or start markup of its own."""
+    hostile = {"defaults": {"preset": "</script><script>alert(1)</script>&"}}
+    script = provider.policy_script(hostile).decode()
+    inner = script.removeprefix('<script type="application/json" id="server-policy">')
+    inner = inner.removesuffix("</script>")
+    assert not set("<>&") & set(inner)
+    assert json.loads(inner) == hostile
 
 
 @pytest.mark.skipif(not BUILT_PAGE.is_file(), reason="the web app is not built")
