@@ -409,7 +409,9 @@ async def test_whole_track_beats_are_held_back() -> None:
         tap = await manager.acquire(PLAYER)
         queue = ViewerQueue()
         manager.attach(tap, queue)
-        await _until(lambda: len(tap.pending_beats) > 4_500)
+        await _until(
+            lambda: len(tap.pending_beats) > 4_500 and bool(_waveforms(list(queue._items)))
+        )
         assert len(tap.pending_beats) + len(tap.beats) > tap_module.VIEWER_QUEUE_ITEMS
         lead_us = time.monotonic_ns() // 1000 + tap_module.LEAD_SECONDS * 1_000_000
         beats = [f for f in _frames(list(queue._items)) if isinstance(f, BeatFrame)]
