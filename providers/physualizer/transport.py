@@ -13,6 +13,7 @@ are none. A polled session carries no audio, and artwork only while it is small.
 from __future__ import annotations
 
 import asyncio
+import logging
 import struct
 from collections import deque
 from contextlib import suppress
@@ -21,7 +22,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from aiohttp import WSMsgType, web
 from orjson import loads
 
-from .protocol import ARTWORK_KIND, ArtworkFrame, pack_artwork, unpack
+from .protocol import ARTWORK_KIND, ArtworkFrame, pack_artwork, result_error, unpack
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -39,6 +40,9 @@ MAX_RECORD_BYTES = 1024 * 1024
 MAX_POLL_BYTES = 256 * 1024
 MAX_POLL_BACKLOG = 2 * 1024 * 1024
 MAX_POLLED_ARTWORK_BYTES = 192 * 1024
+REVISION_RESERVE = 32
+MAX_POLLED_RECORD_BYTES = MAX_POLL_BYTES - REVISION_RESERVE
+TOO_LARGE_TEXT = "This is too large to send over Remote Access"
 INBOX_MESSAGES = 64
 NORMAL_CLOSE = 1000
 
@@ -241,17 +245,26 @@ class PollChannel(PostedChannel):
 
     carries_audio = False
 
-    def __init__(self) -> None:
-        """Initialize the channel."""
+    def __init__(self, logger: logging.Logger | None = None) -> None:
+        """
+        Initialize the channel.
+
+        :param logger: Where to say why a record was not sent.
+        """
         super().__init__()
+        self.logger = logger
         self.revision = 0
         self.polled = asyncio.Event()
         self._outbox: deque[tuple[int, bytes]] = deque()
         self._backlog = 0
 
     async def send_text(self, text: str) -> None:
-        """Send a text message."""
-        self._put(record(TEXT_RECORD, text.encode()))
+        """Send a text message, with a reply too large to poll for sent as a too_large error."""
+        data = record(TEXT_RECORD, text.encode())
+        if len(data) > MAX_POLLED_RECORD_BYTES:
+            data = self._refuse(text, len(data))
+        if data:
+            self._put(data)
 
     async def send_bytes(self, data: bytes) -> None:
         """Send a binary frame, with artwork too large to poll for sent as no artwork."""
@@ -260,7 +273,11 @@ class PollChannel(PostedChannel):
             data = pack_artwork(
                 artwork.artwork_id if isinstance(artwork, ArtworkFrame) else 0, None
             )
-        self._put(record(BINARY_RECORD, data))
+        framed = record(BINARY_RECORD, data)
+        if len(framed) > MAX_POLLED_RECORD_BYTES:
+            self._log_refused(len(framed))
+            return
+        self._put(framed)
 
     async def send_open(self, stream_id: str) -> None:
         """Tell the viewer the id its polls and posts must name."""
@@ -285,7 +302,7 @@ class PollChannel(PostedChannel):
         size = 0
         last = after
         for revision, data in self._outbox:
-            if parts and size + len(data) > MAX_POLL_BYTES:
+            if size + len(data) > MAX_POLLED_RECORD_BYTES:
                 break
             parts.append(data)
             size += len(data)
@@ -298,6 +315,26 @@ class PollChannel(PostedChannel):
     def drained(self) -> bool:
         """Return whether every record has been read."""
         return not self._outbox
+
+    def _refuse(self, text: str, size: int) -> bytes:
+        """Return the too_large error for an oversized reply, or nothing for another message."""
+        self._log_refused(size)
+        with suppress(ValueError):
+            sent = loads(text)
+            if isinstance(sent, dict) and sent.get("type") == "result":
+                return record(
+                    TEXT_RECORD, result_error(sent.get("id"), "too_large", TOO_LARGE_TEXT).encode()
+                )
+        return b""
+
+    def _log_refused(self, size: int) -> None:
+        """Say why a record was not sent."""
+        if self.logger is not None:
+            self.logger.warning(
+                "Not sent to a polling display: %d bytes, over the %d-byte limit of a poll",
+                size,
+                MAX_POLLED_RECORD_BYTES,
+            )
 
     def _put(self, data: bytes) -> None:
         """Hold a record for the next poll, ending a session whose viewer falls too far behind."""

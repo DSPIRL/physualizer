@@ -274,7 +274,7 @@ class Relay:
         """Start a polled session and answer with its opening records."""
         if self._too_many(user):
             return web.Response(status=429, text="Too many open displays")
-        channel = PollChannel()
+        channel = PollChannel(self.logger)
         stream_id = secrets.token_urlsafe(24)
         session = Session(self, channel, request, {}, user)
         self._streams[stream_id] = (page, session)

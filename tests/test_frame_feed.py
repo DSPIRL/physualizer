@@ -2,6 +2,7 @@
 
 import asyncio
 import itertools
+import logging
 import struct
 import sys
 from collections.abc import AsyncGenerator, Awaitable, Callable
@@ -461,3 +462,33 @@ async def test_poll_channel_bounds_what_it_holds() -> None:
     assert channel.closed
     with pytest.raises(ConnectionResetError):
         await channel.send_text("late")
+
+
+async def test_poll_replies_never_pass_the_cap(caplog: pytest.LogCaptureFixture) -> None:
+    """No reply passes the cap: an oversized reply goes as a too_large error, anything else as none."""
+    caplog.set_level(logging.WARNING)
+    channel = PollChannel(logging.getLogger("physualizer-test"))
+    await channel.send_text(
+        dumps({"type": "result", "id": "r7", "ok": True, "data": "x" * 400_000}).decode()
+    )
+    await channel.send_text(dumps({"type": "presets/changed", "padding": "y" * 400_000}).decode())
+    await channel.send_bytes(bytes((9,)) + b"z" * MAX_POLL_BYTES)
+    body = channel.take(0)
+    assert body is not None
+    assert len(body) <= MAX_POLL_BYTES
+    records = _records(body)
+    assert [kind for kind, _ in records] == [REVISION_RECORD, TEXT_RECORD]
+    assert loads(records[1][1]) == {
+        "type": "result",
+        "id": "r7",
+        "ok": False,
+        "error": {"code": "too_large", "message": "This is too large to send over Remote Access"},
+    }
+    assert sum("Not sent to a polling display" in r.getMessage() for r in caplog.records) == 3
+    revision = _revision(records)
+    for size in (MAX_POLL_BYTES // 2, MAX_POLL_BYTES // 2, MAX_POLL_BYTES - 64, 10, 20):
+        await channel.send_text("w" * size)
+    while (reply := channel.take(revision)) is not None:
+        assert len(reply) <= MAX_POLL_BYTES
+        revision = _revision(_records(reply))
+    assert revision == channel.revision
