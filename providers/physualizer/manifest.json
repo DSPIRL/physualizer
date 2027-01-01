@@ -3,7 +3,7 @@
   "domain": "physualizer",
   "stage": "alpha",
   "name": "Physualizer",
-  "description": "A music visualizer with a preset engine: shaders, feedback, shapes and simple physics that react to what a player is playing. It draws Music Assistant's visualizer data of the player: the waveform, beats and colors the server makes of what it plays, whatever protocol the player renders over.",
+  "description": "A music visualizer with a preset engine: shaders, feedback, shapes and simple physics that react to what a player is playing. It uses Music Assistant's built-in visualizer data (waveform, beats and artwork colors), so it works whatever protocol the player renders over.",
   "codeowners": [
     "@DSPIRL"
   ],

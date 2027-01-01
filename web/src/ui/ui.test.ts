@@ -6,7 +6,8 @@ import { Activity, helpRows } from "./hud";
 import { actionForKey, SHORTCUTS, swipeAction } from "./input";
 import { choosePlayer, playerFromDisplay } from "./player";
 import { eligibleEntries, initialSafeMode, safeEligible } from "./safety";
-import { feedStatus, STATUS, StatusBoard, statusAction, statusText, SUSTAINED_MS } from "./status";
+import { STATUS_DETAIL } from "../feed/physualizer";
+import { feedStatus, isAmbient, STATUS, StatusBoard, statusAction, statusText, SUSTAINED_MS } from "./status";
 import { BeatHistory, clampOffset, tapOffset } from "./tapsync";
 
 const t = createTranslator({ url: "en", storage: null, languages: [] });
@@ -25,7 +26,10 @@ describe("status table", () => {
     expect(feedStatus("connecting", undefined, false)?.id).toBe("connecting");
     expect(feedStatus("connecting", undefined, true)?.id).toBe("reconnecting");
     expect(feedStatus("waiting", "This source doesn't provide visualizer audio", true)?.id).toBe("no_audio");
-    expect(feedStatus("waiting", "Waiting for visualizer data", true)).toEqual({ id: "waiting", detail: "Waiting for visualizer data" });
+    expect(feedStatus("waiting", STATUS_DETAIL["unsupported"], true)).toEqual({ id: "unsupported" });
+    expect(STATUS.unsupported).toMatchObject({ level: "error", kiosk: "always" });
+    expect(isAmbient({ id: "unsupported" })).toBe(false);
+    expect(feedStatus("waiting", "Waiting for visualizer audio", true)).toEqual({ id: "waiting", detail: "Waiting for visualizer audio" });
     expect(feedStatus("waiting", "Waiting for playback", true)).toEqual({ id: "waiting" });
     expect(feedStatus("auth_failed", "bad", false)).toEqual({ id: "auth_failed", detail: "bad" });
     expect(feedStatus("incompatible", undefined, false)).toEqual({ id: "incompatible" });

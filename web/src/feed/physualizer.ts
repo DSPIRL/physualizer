@@ -107,7 +107,7 @@ export const STATUS_DETAIL: Readonly<Record<string, string>> = {
   no_queue: "The player has no queue",
   no_item: "Nothing is loaded",
   no_visualizer: "This source doesn't provide visualizer audio",
-  waiting_data: "Waiting for visualizer data",
+  waiting_data: "Waiting for visualizer audio",
   unsupported: "This Music Assistant server has no visualizer data; update it to 2.12 or later",
   no_player: "No player is playing",
   starting: "Starting",

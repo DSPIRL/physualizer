@@ -213,7 +213,7 @@ describe("PhysualizerFeed", () => {
     sockets[0]!.text(server["status"]);
     expect(states.at(-1)).toEqual(["waiting", "This source doesn't provide visualizer audio"]);
     sockets[0]!.text(server["waiting for data"]);
-    expect(states.at(-1)).toEqual(["waiting", "Waiting for visualizer data"]);
+    expect(states.at(-1)).toEqual(["waiting", "Waiting for visualizer audio"]);
   });
 
   it("refuses a server without a common protocol and does not reconnect", () => {

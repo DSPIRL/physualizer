@@ -24,6 +24,7 @@ export const STATUS = {
   unreachable: { key: "status.unreachable", level: "error" },
   waiting: { key: "status.waiting", level: "info", ambient: true },
   no_audio: { key: "status.no_audio", level: "info", ambient: true },
+  unsupported: { key: "status.unsupported", level: "error", kiosk: "always" },
   auth_failed: { key: "status.auth_failed", level: "error", kiosk: "always", action: "token" },
   token_required: { key: "status.token_required", level: "warning", kiosk: "always", action: "token" },
   incompatible: { key: "status.incompatible", level: "error", kiosk: "always", action: "reload" },
@@ -90,6 +91,7 @@ export function feedStatus(state: FeedState | PhysualizerFeedState, detail: stri
       return { id: streamedBefore ? "reconnecting" : "connecting" };
     case "waiting":
       if (detail === STATUS_DETAIL["no_visualizer"]) return { id: "no_audio" };
+      if (detail === STATUS_DETAIL["unsupported"]) return { id: "unsupported" };
       return detail && detail !== "Waiting for playback" ? { id: "waiting", detail } : { id: "waiting" };
     case "auth_failed":
     case "incompatible":

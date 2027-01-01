@@ -1,7 +1,7 @@
 {
   "manifest": {
     "name": "Physualizer",
-    "description": "A music visualizer with a preset engine: shaders, feedback, shapes and simple physics that react to what a player is playing. It draws Music Assistant's visualizer data of the player: the waveform, beats and colors the server makes of what it plays, whatever protocol the player renders over."
+    "description": "A music visualizer with a preset engine: shaders, feedback, shapes and simple physics that react to what a player is playing. It uses Music Assistant's built-in visualizer data (waveform, beats and artwork colors), so it works whatever protocol the player renders over."
   },
   "config_entries": {
     "default_preset": {
@@ -301,6 +301,7 @@
       "context_lost": "The graphics context was lost. Restarting…",
       "context_restored": "Graphics restored; started a bundled preset.",
       "no_audio": "This source doesn't provide visualizer audio, so there is nothing to show.",
+      "unsupported": "This Music Assistant server has no visualizer data. Update it to 2.12 or later.",
       "no_preset_in_safe_mode": "No preset is available in Safe Mode.",
       "safe_dimmed": "Safe Mode dimmed the picture because graphics memory is low.",
       "preset_saved": "Saved “{0}”",
@@ -318,7 +319,7 @@
       "no_queue": "The player has no queue",
       "no_item": "Nothing is loaded",
       "no_visualizer": "This source doesn't provide visualizer audio",
-      "waiting_data": "Waiting for visualizer data",
+      "waiting_data": "Waiting for visualizer audio",
       "unsupported": "This Music Assistant server has no visualizer data; update it to 2.12 or later",
       "no_player": "No player is playing",
       "starting": "Starting",
