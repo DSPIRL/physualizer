@@ -86,7 +86,7 @@ flowchart LR
   - Artwork palette updates.
   - Artwork (extension `artwork`): binary kind 3, an 8-byte header (kind u8, format u8: 0 none, 1 JPEG, 2 PNG, 3 WebP; reserved u16; artwork id u32 LE, rising with each change) and the encoded image, at most 512 KiB; format 0 with no image clears it. The provider sends a 512 px JPEG thumbnail whenever the player's image changes and replays the current one to viewers that join; a full viewer queue never drops it. Artwork frames belong to no stream generation.
   - Track metadata updates (title, artist, album, duration).
-  - While a display follows whichever player plays, `{"type":"playing","count":n}`: how many players it may view are playing, after its hello and whenever the number changes.
+  - While a display follows whichever player plays, `{"type":"playing","count":n}`: how many players it may view and could follow are playing, those hidden in the UI too, after its hello and whenever the number changes.
   - Stream lifecycle: `start`, `clear`, `end`, each carrying a stream generation id; `start` and `clear` also carry the sample rate of the waveform from then on.
   - Clock sync request/reply.
 - The protocol carries an explicit version, 2 since the move to the visualizer data. The client rejects incompatible versions with a visible message naming supported MA/plugin versions and stops reconnecting; the server answers a `client/hello` without a common version with a `protocol` error and close code 4002 before anything else is allowed, so a display from before the change can never reach a player's stream.

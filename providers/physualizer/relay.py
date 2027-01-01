@@ -531,6 +531,18 @@ class Relay:
         ]
         return sorted(found, key=lambda entry: (entry["name"].casefold(), entry["player_id"]))
 
+    def playing_count(self, user: User) -> int:
+        """
+        Return how many players the user may view are playing, hidden ones too, as any can be followed.
+
+        :param user: The connected user.
+        """
+        return sum(
+            1
+            for player in self.mass.players
+            if self.usable(user, player) and self.is_playing(str(player.player_id))
+        )
+
     def usable(self, user: User, player: Any) -> bool:
         """
         Return whether a player is enabled and available, and the user may view it.
@@ -830,7 +842,7 @@ class Session:
         """While following whichever player plays, tell the viewer how many players play."""
         if not self.auto or user is None:
             return
-        playing = sum(1 for entry in self.relay.viewable_players(user) if entry["playing"])
+        playing = self.relay.playing_count(user)
         if playing != self.playing:
             self.playing = playing
             self.queue.push(message("playing", count=playing))

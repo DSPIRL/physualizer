@@ -634,7 +634,7 @@ async def test_follower_hears_how_many_players_play(
     token: str,
     players: dict[str, SimpleNamespace],
 ) -> None:
-    """A viewer that follows whichever player plays hears how many play, once per change."""
+    """A follower hears how many players it may view play, hidden ones too, once per change."""
     viewer = await _viewer(session, relay_url, token)
 
     async def counted() -> int:
@@ -652,6 +652,11 @@ async def test_follower_hears_how_many_players_play(
         players["attic"].playback_state = PlaybackState.PLAYING
         assert await counted() == 2
         players["attic"].playback_state = None
+        assert await counted() == 1
+        players["hidden"].playback_state = PlaybackState.PLAYING
+        assert await counted() == 2
+        players["off"].playback_state = PlaybackState.PLAYING
+        players["hidden"].playback_state = None
         assert await counted() == 1
     finally:
         await viewer.close()
