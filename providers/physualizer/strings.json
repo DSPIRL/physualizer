@@ -799,8 +799,9 @@
     },
     "app": {
       "title": "Live audio needs a browser",
-      "hint": "This app can not hand live audio to the page. Open Physualizer in a browser to see it move with the music.",
-      "open": "Open in browser"
+      "hint": "Live audio could not reach this page, and this app can not hand it over itself. Open Physualizer in a browser to see it move with the music.",
+      "open": "Open in browser",
+      "close": "Close"
     },
     "onboarding": {
       "title": "Welcome to Physualizer",

@@ -317,7 +317,8 @@ async function main(): Promise<void> {
   if (resolveFlags(serverFlags).enabled("server_defaults") && serverPolicy.hold(revealStage)) canvas.style.visibility = "hidden";
 
   if (context.framed) {
-    if (!frameFeed && !appWatch && !appMissing) board.set("app", { id: "framed" });
+    if (!frameFeed && appMissing) document.body.append(appFallbackCard(t));
+    else if (!frameFeed && !appWatch) board.set("app", { id: "framed" });
   } else if (!source) board.set("app", { id: "no_feed" });
   else if (source === "milkdrop" && context.mode === "page") board.set("app", { id: "dev_feed_page" });
 
@@ -325,7 +326,8 @@ async function main(): Promise<void> {
   onFrameFeedFailure = () => {
     if (frameFeedFailed || board.fatal) return;
     frameFeedFailed = true;
-    board.set("app", { id: "frame_feed_failed" });
+    if (appMissing) document.body.append(appFallbackCard(t));
+    else board.set("app", { id: "frame_feed_failed" });
   };
 
   let palette: PaletteColours = DEFAULT_PALETTE;
@@ -642,7 +644,6 @@ async function main(): Promise<void> {
       }
     });
   }
-  if (appMissing) document.body.append(appFallbackCard(t));
   if (source === "physualizer" || (source === "milkdrop" && context.mode === "route")) void startFeed();
   else revealOnboarding();
 

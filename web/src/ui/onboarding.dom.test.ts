@@ -110,4 +110,11 @@ describe("the app without live audio", () => {
     expect(link.target).toBe("_blank");
     expect(link.textContent).toBe("Open in browser");
   });
+
+  it("closes", () => {
+    const card = appFallbackCard(t);
+    document.body.append(card);
+    (card.querySelector("button[aria-label='Close']") as HTMLButtonElement).click();
+    expect(card.isConnected).toBe(false);
+  });
 });

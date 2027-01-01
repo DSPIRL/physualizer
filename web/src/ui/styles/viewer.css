@@ -1081,6 +1081,10 @@ body.embed #fallback {
   margin: 0;
 }
 
+.app-card {
+  grid-template-columns: auto 1fr auto;
+}
+
 a.onboarding-dismiss {
   border-radius: var(--r-sm);
   text-decoration: none;

@@ -116,7 +116,14 @@ export function appFallbackCard(t: Translator): HTMLElement {
   open.target = "_blank";
   open.rel = "noopener";
   open.textContent = t.t("app.open");
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "icon-button";
+  close.title = t.t("app.close");
+  close.setAttribute("aria-label", t.t("app.close"));
+  close.append(icon("close"));
+  close.addEventListener("click", () => card.remove());
   card.addEventListener("pointerdown", (event) => event.stopPropagation());
-  card.append(icon("sparkles", { className: "onboarding-icon" }), heading, hint, open);
+  card.append(icon("sparkles", { className: "onboarding-icon" }), heading, close, hint, open);
   return card;
 }
