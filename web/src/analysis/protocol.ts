@@ -1,3 +1,4 @@
+import type { FeatureFrame } from "../feed/protocol";
 import type { AudioFeatures } from "./features";
 
 export type AnalysisRequest =
@@ -9,6 +10,7 @@ export type AnalysisRequest =
       readonly samples: Float32Array;
       readonly right?: Float32Array;
     }
+  | { readonly type: "feature"; readonly frame: FeatureFrame }
   | { readonly type: "reset" };
 
 export interface EstimatedBeatEvent {

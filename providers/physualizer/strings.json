@@ -66,6 +66,15 @@
         "off": "Off"
       }
     },
+    "flag_server_features": {
+      "label": "Server spectrum",
+      "description": "Use Music Assistant's spectrum, when the server offers it, for the quiet detail its 8-bit waveform loses. A display's flags address parameter still wins.",
+      "options": {
+        "default": "Default",
+        "on": "On",
+        "off": "Off"
+      }
+    },
     "flag_imported_shaders": {
       "label": "Imported shaders",
       "description": "Let presets that were not bundled run their own shaders. A display's flags address parameter still wins.",

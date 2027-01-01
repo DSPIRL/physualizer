@@ -23,6 +23,7 @@ ON = "on"
 OFF = "off"
 FLAGS = (
     "beat_estimation",
+    "server_features",
     "imported_shaders",
     "legacy_milkdrop",
     "preset_store",

@@ -1,4 +1,5 @@
 import { Fft } from "./fft";
+import { SERVER_GATE, SpectrumCalibration } from "./serverFeatures";
 
 export const SCALAR_FEATURES = ["rms", "bass", "mid", "treb", "flux", "centroid", "balance"] as const;
 export type ScalarFeature = (typeof SCALAR_FEATURES)[number];
@@ -77,6 +78,7 @@ const MAX_VALUE = 4;
 const LOG_COMPRESSION = 100;
 const CENTROID_LOW_HZ = 100;
 const CENTROID_HIGH_HZ = 10_000;
+const SERVER_BLEND_S = 0.25;
 
 const follow = (current: number, target: number, tau: number, dt: number) =>
   current + (target - current) * (1 - Math.exp(-dt / tau));
@@ -94,8 +96,8 @@ class GainEnvelope {
     private readonly gate = NOISE_GATE,
   ) {}
 
-  update(input: number, dt: number): void {
-    const raw = input < this.gate ? 0 : input;
+  update(input: number, dt: number, gate = this.gate): void {
+    const raw = input < gate ? 0 : input;
     this.raw = raw;
     this.fast = follow(this.fast, raw, raw > this.fast ? ATTACK_S : RELEASE_S, dt);
     this.slow = follow(this.slow, raw, SLOW_S, dt);
@@ -132,6 +134,30 @@ class SmoothEnvelope {
   }
 }
 
+class SpectralFlux {
+  private readonly previous: Float32Array;
+  private valid = false;
+
+  constructor(size: number) {
+    this.previous = new Float32Array(size);
+  }
+
+  update(magnitudes: Float32Array): number {
+    let flux = 0;
+    for (let i = 1; i < magnitudes.length; i++) {
+      const current = Math.log1p(LOG_COMPRESSION * (magnitudes[i] ?? 0));
+      if (this.valid) flux += Math.max(0, current - (this.previous[i] ?? 0));
+      this.previous[i] = current;
+    }
+    this.valid = true;
+    return finite(flux);
+  }
+
+  forget(): void {
+    this.valid = false;
+  }
+}
+
 type BinRange = readonly [number, number];
 
 function binRange(low: number, high: number, binHz: number, maxBin: number): BinRange | null {
@@ -144,8 +170,14 @@ function binRange(low: number, high: number, binHz: number, maxBin: number): Bin
 export class FeatureExtractor {
   private readonly fft: Fft;
   private readonly magnitudes: Float32Array;
+  private readonly waveMagnitudes: Float32Array;
   private readonly rightMagnitudes: Float32Array;
-  private readonly previousLog: Float32Array;
+  private readonly serverMagnitudes: Float32Array;
+  private readonly waveFlux: SpectralFlux;
+  private readonly serverFlux: SpectralFlux;
+  private readonly calibration: SpectrumCalibration;
+  private serverBands: Uint16Array | null = null;
+  private serverWeight = 0;
   private readonly spectrumState: Float32Array;
   private readonly spectrumEdges: Float32Array;
   private readonly binHz: number;
@@ -162,7 +194,6 @@ export class FeatureExtractor {
   private readonly bandGain: GainEnvelope[] = PERCEPTUAL_BANDS.map(() => new GainEnvelope());
   private readonly threeBands: Record<"bass" | "mid" | "treb", BinRange | null>;
   private readonly perceptual: (BinRange | null)[];
-  private hasPrevious = false;
 
   constructor(
     readonly sampleRate: number,
@@ -170,11 +201,15 @@ export class FeatureExtractor {
   ) {
     this.fft = new Fft(blockSize);
     this.magnitudes = new Float32Array(blockSize / 2);
+    this.waveMagnitudes = new Float32Array(blockSize / 2);
     this.rightMagnitudes = new Float32Array(blockSize / 2);
-    this.previousLog = new Float32Array(blockSize / 2);
+    this.serverMagnitudes = new Float32Array(blockSize / 2);
+    this.waveFlux = new SpectralFlux(blockSize / 2);
+    this.serverFlux = new SpectralFlux(blockSize / 2);
     this.spectrumState = new Float32Array(SPECTRUM_BINS);
     this.binHz = sampleRate / blockSize;
     this.maxBin = blockSize / 2 - 1;
+    this.calibration = new SpectrumCalibration(this.binHz, blockSize / 2);
     this.threeBands = {
       bass: binRange(20, 250, this.binHz, this.maxBin),
       mid: binRange(250, 4_000, this.binHz, this.maxBin),
@@ -188,32 +223,66 @@ export class FeatureExtractor {
     }
   }
 
-  process(left: Float32Array, right: Float32Array | null = null): AnalysisFrame {
+  get serverShare(): number {
+    return this.serverWeight;
+  }
+
+  process(left: Float32Array, right: Float32Array | null = null, serverBands: Uint16Array | null = null): AnalysisFrame {
     const dt = this.blockSize / this.sampleRate;
+    if (serverBands) this.serverBands = serverBands;
+    const step = dt / SERVER_BLEND_S;
+    this.serverWeight = Math.max(0, Math.min(1, this.serverWeight + (serverBands ? step : -step)));
+    const weight = this.serverBands ? this.serverWeight : 0;
+    if (weight === 0) this.serverBands = null;
     const leftRms = rmsOf(left);
     const rightRms = right ? rmsOf(right) : leftRms;
-    const rawRms = right ? Math.sqrt((leftRms * leftRms + rightRms * rightRms) / 2) : leftRms;
-    const gated = rawRms < NOISE_GATE;
+    const waveRms = right ? Math.sqrt((leftRms * leftRms + rightRms * rightRms) / 2) : leftRms;
+    let rawRms = waveRms < NOISE_GATE ? 0 : waveRms;
 
-    this.fft.magnitudes(left, this.magnitudes);
-    if (right) {
-      this.fft.magnitudes(right, this.rightMagnitudes);
-      for (let i = 0; i < this.magnitudes.length; i++) {
-        const l = this.magnitudes[i] ?? 0;
-        const r = this.rightMagnitudes[i] ?? 0;
-        this.magnitudes[i] = Math.sqrt((l * l + r * r) / 2);
+    const wave = this.waveMagnitudes;
+    const server = this.serverMagnitudes;
+    if (weight < 1) {
+      this.fft.magnitudes(left, wave);
+      if (right) {
+        this.fft.magnitudes(right, this.rightMagnitudes);
+        for (let i = 0; i < wave.length; i++) {
+          const l = wave[i] ?? 0;
+          const r = this.rightMagnitudes[i] ?? 0;
+          wave[i] = Math.sqrt((l * l + r * r) / 2);
+        }
       }
     }
-    if (gated) this.magnitudes.fill(0);
-    for (let i = 0; i < this.magnitudes.length; i++) this.magnitudes[i] = finite(this.magnitudes[i] ?? 0);
-
-    this.gain.rms.update(gated ? 0 : finite(rawRms), dt);
-    for (const band of ["bass", "mid", "treb"] as const) {
-      this.gain[band].update(this.energy(this.threeBands[band]), dt);
+    if (weight < 1 && rawRms === 0) wave.fill(0);
+    if (this.serverBands && weight > 0) {
+      let serverRms = this.calibration.apply(this.serverBands, server);
+      if (serverRms < SERVER_GATE) {
+        serverRms = 0;
+        server.fill(0);
+      }
+      rawRms = Math.sqrt(weight * serverRms * serverRms + (1 - weight) * rawRms * rawRms);
     }
-    this.perceptual.forEach((range, i) => this.bandGain[i]?.update(this.energy(range), dt));
+    const gate = NOISE_GATE + (SERVER_GATE - NOISE_GATE) * weight;
+    const gated = rawRms === 0;
+    for (const magnitudes of weight === 0 ? [wave] : weight === 1 ? [server] : [wave, server]) {
+      for (let i = 0; i < magnitudes.length; i++) magnitudes[i] = finite(magnitudes[i] ?? 0);
+    }
+    if (weight === 0) this.magnitudes.set(wave);
+    else if (weight === 1) this.magnitudes.set(server);
+    else {
+      for (let i = 0; i < this.magnitudes.length; i++) {
+        const s = server[i] ?? 0;
+        const w = wave[i] ?? 0;
+        this.magnitudes[i] = Math.sqrt(weight * s * s + (1 - weight) * w * w);
+      }
+    }
 
-    const onset = this.flux();
+    this.gain.rms.update(finite(rawRms), dt, 0);
+    for (const band of ["bass", "mid", "treb"] as const) {
+      this.gain[band].update(this.energy(this.threeBands[band]), dt, gate);
+    }
+    this.perceptual.forEach((range, i) => this.bandGain[i]?.update(this.energy(range), dt, gate));
+
+    const onset = this.flux(weight);
     this.gain.flux.update(onset, dt);
     this.centroid.update(gated ? 0 : this.spectralCentroid(), dt);
     const balance = !right || gated ? 0 : (rightRms - leftRms) / Math.max(leftRms + rightRms, 1e-9);
@@ -256,15 +325,12 @@ export class FeatureExtractor {
     return Math.sqrt(energy);
   }
 
-  private flux(): number {
-    let flux = 0;
-    for (let i = 1; i < this.magnitudes.length; i++) {
-      const current = Math.log1p(LOG_COMPRESSION * (this.magnitudes[i] ?? 0));
-      if (this.hasPrevious) flux += Math.max(0, current - (this.previousLog[i] ?? 0));
-      this.previousLog[i] = current;
-    }
-    this.hasPrevious = true;
-    return finite(flux);
+  private flux(weight: number): number {
+    if (weight === 1) this.waveFlux.forget();
+    if (weight === 0) this.serverFlux.forget();
+    const wave = weight < 1 ? this.waveFlux.update(this.waveMagnitudes) : 0;
+    const server = weight > 0 ? this.serverFlux.update(this.serverMagnitudes) : 0;
+    return weight * server + (1 - weight) * wave;
   }
 
   private spectralCentroid(): number {

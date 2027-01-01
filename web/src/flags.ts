@@ -17,6 +17,10 @@ export const FLAG_DEFINITIONS = {
     default: true,
     description: "Estimate beats from the audio when the server sends none.",
   },
+  server_features: {
+    default: true,
+    description: "Use Music Assistant's spectrum, when the server offers it, for the quiet detail its 8-bit waveform loses.",
+  },
   imported_shaders: {
     default: false,
     description: "Allow presets that were not bundled to run their own shaders.",
