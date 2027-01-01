@@ -7,6 +7,7 @@ import type { AnalysisRequest, AnalysisResult } from "./analysis/protocol";
 import { AnalysisResampler } from "./analysis/resample";
 import { SampleRateEstimator } from "./analysis/sampleRate";
 import { spawnAnalysis } from "./analysis/host";
+import { serverFeatureTypes } from "./analysis/serverFeatures";
 import AnalysisWorker from "./analysis/worker?worker&inline";
 import { BeatPulse, BeatSourceSelector } from "./engine/beat";
 import { createContext } from "./gl/context";
@@ -479,10 +480,12 @@ async function main(): Promise<void> {
         ...feedTransport(),
         token: needsToken ? token : null,
         player: requested.player,
+        features: serverFeatureTypes(flags),
         handlers: {
           onWaveform: (frame) => {
             for (const block of resampler.push(waveformChannels(frame), frame.sampleRate, frame.endUs)) waveforms.push(block);
           },
+          onFeature: (frame) => send({ type: "feature", frame }),
           onBeat: (frame) => {
             beatSource.noteServerBeat();
             beats.push(frame);
