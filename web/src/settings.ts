@@ -223,6 +223,7 @@ export const REMEMBER_DELAY_MS = 2_000;
 
 export class PresetMemory {
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private held = false;
 
   constructor(
     private readonly save: (id: string) => void,
@@ -235,10 +236,20 @@ export class PresetMemory {
 
   remember(id: string): void {
     this.cancel();
+    if (this.held) return;
     this.timer = setTimeout(() => {
       this.timer = null;
-      this.save(id);
+      if (!this.held) this.save(id);
     }, this.delayMs);
+  }
+
+  hold(): void {
+    this.cancel();
+    this.held = true;
+  }
+
+  release(): void {
+    this.held = false;
   }
 
   cancel(): void {
@@ -248,7 +259,7 @@ export class PresetMemory {
 }
 
 export interface DisplayResetHooks {
-  readonly memory: Pick<PresetMemory, "cancel">;
+  readonly memory: Pick<PresetMemory, "hold" | "release">;
   readonly server: (() => Promise<DisplaySettings>) | null;
   readonly storage: Pick<Storage, "getItem" | "removeItem"> | null;
   readonly storageError: string;
@@ -257,11 +268,14 @@ export interface DisplayResetHooks {
 }
 
 export async function resetDisplay(hooks: DisplayResetHooks): Promise<ServerChoices> {
-  hooks.memory.cancel();
-  const display = hooks.server ? await hooks.server() : null;
-  hooks.memory.cancel();
-  if (!forgetDisplayChoices(hooks.storage)) throw new Error(hooks.storageError);
-  const choices = serverChoices(hooks.sources(display));
-  hooks.apply(choices);
-  return choices;
+  hooks.memory.hold();
+  try {
+    const display = hooks.server ? await hooks.server() : null;
+    if (!forgetDisplayChoices(hooks.storage)) throw new Error(hooks.storageError);
+    const choices = serverChoices(hooks.sources(display));
+    hooks.apply(choices);
+    return choices;
+  } finally {
+    hooks.memory.release();
+  }
 }

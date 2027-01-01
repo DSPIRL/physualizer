@@ -401,6 +401,30 @@ describe("resetting a display", () => {
     expect(applied).toEqual([choices]);
   });
 
+  it("saves no preset picked while a slow reset is in flight and remembers again after it", async () => {
+    vi.useFakeTimers();
+    const saved: string[] = [];
+    const memory = new PresetMemory((id) => saved.push(id));
+    let answer: (value: DisplaySettings) => void = () => undefined;
+    const reset = resetDisplay({
+      memory,
+      server: () => new Promise<DisplaySettings>((resolve) => (answer = resolve)),
+      storage: new MemoryStorage(),
+      storageError: "blocked",
+      sources,
+      apply: () => undefined,
+    });
+    memory.remember("bundled:auto");
+    vi.advanceTimersByTime(REMEMBER_DELAY_MS * 3);
+    answer(display);
+    await reset;
+    vi.advanceTimersByTime(REMEMBER_DELAY_MS * 2);
+    expect(saved).toEqual([]);
+    memory.remember("bundled:later");
+    vi.advanceTimersByTime(REMEMBER_DELAY_MS);
+    expect(saved).toEqual(["bundled:later"]);
+  });
+
   it("keeps local choices when the server refuses and says when the browser refuses", async () => {
     const storage = new MemoryStorage();
     storeSafeMode(storage, false);
