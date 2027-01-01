@@ -202,6 +202,25 @@ export function cpuWorkloads(): Workload[] {
       checksum: () => resampledChecksum,
     });
   }
+  const served = new Analyzer();
+  served.handle({ type: "configure", sampleRate: ANALYSIS_RATE });
+  const servedResampler = new AnalysisResampler();
+  const servedMono = syntheticPcm(1024, 48_000).map((v) => Math.round(v * 127) / 128);
+  const bands = Uint16Array.from({ length: 64 }, (_, i) => 52_000 - i * 400);
+  let servedChecksum = 0;
+  workloads.push({
+    name: "analysis/mono u8 1024 @ 48000 Hz with the server spectrum",
+    detail: "as the 48000 Hz row, plus one 64-band spectrum frame per waveform frame (more than the server's 30 per second): the timeline lookup and the calibration replace the FFT once blended in",
+    step(frame) {
+      const endUs = (frame + 1) * 1024 / 48_000 * 1e6;
+      served.handle({ type: "feature", frame: { kind: "spectrum", generation: 1, timestampUs: Math.round(endUs - 10_667), values: bands } });
+      for (const block of servedResampler.push({ samples: servedMono }, 48_000, endUs)) {
+        const output = served.handle({ type: "block", timestampUs: block.timestampUs, samples: block.samples });
+        servedChecksum = output?.result.features.levels.rms.value ?? servedChecksum;
+      }
+    },
+    checksum: () => servedChecksum,
+  });
   const audio = new LegacyAudio();
   audio.push(samples, samples, 22_050);
   let audioChecksum = 0;
