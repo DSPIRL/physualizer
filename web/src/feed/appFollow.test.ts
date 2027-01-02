@@ -291,6 +291,105 @@ describe("AppFollow", () => {
     expect(next.sent).toEqual(["attic"]);
   });
 
+  it("moves on to the latest player when an obsolete choice is refused", async () => {
+    const { follow, control, timers } = setup();
+    follow.announce("attic");
+    follow.announce("kitchen");
+    control.answer("no_player");
+    await settle();
+    expect(control.sent).toEqual(["attic", "kitchen"]);
+    expect(timers).toEqual([]);
+    follow.attached("kitchen");
+    control.answer();
+    await settle();
+    expect(follow.view).toBe("shown");
+  });
+
+  it("moves on at once when an obsolete choice times out", async () => {
+    const { follow, control, timers } = setup();
+    follow.announce("attic");
+    follow.announce("kitchen");
+    control.answer("timeout");
+    await settle();
+    expect(control.sent).toEqual(["attic", "kitchen"]);
+    expect(timers).toEqual([]);
+  });
+
+  it("does not refuse a player named again while an older choice of it was refused", async () => {
+    const { follow, control } = await onPlayer("attic");
+    follow.gone();
+    follow.announce(null);
+    follow.announce("attic");
+    control.answer("no_player");
+    await settle();
+    expect(control.sent).toEqual(["attic", "attic", "attic"]);
+    follow.attached("attic");
+    control.answer();
+    await settle();
+    expect(follow.view).toBe("shown");
+  });
+
+  it("selects the player again when the controls ended on another one, whatever was chosen before", async () => {
+    const { follow, control } = await onPlayer("attic");
+    follow.announce("kitchen");
+    follow.attached("kitchen");
+    follow.announce("attic");
+    expect(follow.view).toBe("hidden");
+    control.answer("timeout");
+    await settle();
+    expect(control.sent).toEqual(["attic", "kitchen", "attic"]);
+  });
+
+  it("hides a refused player even while the server shows it on its own", async () => {
+    const { follow, control } = setup();
+    follow.announce("attic");
+    follow.attached("attic");
+    expect(follow.view).toBe("shown");
+    control.answer("forbidden");
+    await settle();
+    expect(follow.view).toBe("hidden");
+    follow.attached("attic");
+    expect(follow.view).toBe("hidden");
+  });
+
+  it("drops a choice and its retry once the controls are lost or the watch stops", async () => {
+    const { follow, control, timers, changes } = setup();
+    follow.announce("attic");
+    control.answer("timeout");
+    await settle();
+    follow.restartWatch();
+    expect(timers[0]?.cleared).toBe(true);
+    follow.announce("attic");
+    expect(control.sent).toEqual(["attic", "attic"]);
+    follow.connection(false);
+    const before = changes();
+    control.answer();
+    await settle();
+    expect(changes()).toBe(before);
+    follow.announce("kitchen");
+    expect(control.sent).toEqual(["attic", "attic"]);
+  });
+
+  it("stops the retry timer once the controls are lost", async () => {
+    const { follow, control, timers } = setup();
+    follow.announce("attic");
+    control.answer("timeout");
+    await settle();
+    follow.connection(false);
+    expect(timers[0]?.cleared).toBe(true);
+  });
+
+  it("hides the player as soon as a manual pick starts", () => {
+    const { follow, changes } = setup();
+    follow.announce("attic");
+    follow.attached("attic");
+    const before = changes();
+    void follow.manual(() => new Promise<void>(() => undefined));
+    expect(changes()).toBe(before + 1);
+    expect(follow.view).toBe("hidden");
+    expect(follow.picking).toBe(true);
+  });
+
   it("tells about changes that come later", async () => {
     const { follow, control, changes } = setup();
     follow.announce("attic");

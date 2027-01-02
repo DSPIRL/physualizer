@@ -26,8 +26,9 @@ export class AppFollow {
   private control: FollowControl | null = null;
   private connected = false;
   private confirmedId: string | null = null;
-  private selected: string | null = null;
+  private pinned: string | null = null;
   private refused: string | null = null;
+  private announcement = 0;
   private selection = 0;
   private selecting = false;
   private manualRuns = 0;
@@ -48,13 +49,18 @@ export class AppFollow {
     return this.confirmedId;
   }
 
+  get picking(): boolean {
+    return this.manualRuns > 0;
+  }
+
   get told(): boolean {
     return this.options.following() && this.watchedId !== undefined;
   }
 
   get view(): FollowView {
     if (!this.told) return "rule";
-    const shown = this.watchedId !== null && this.connected && this.manualRuns === 0 && this.confirmedId === this.watchedId;
+    const watched = this.watchedId;
+    const shown = watched !== null && watched !== this.refused && this.connected && this.manualRuns === 0 && this.confirmedId === watched;
     return shown ? "shown" : "hidden";
   }
 
@@ -62,18 +68,21 @@ export class AppFollow {
     this.control = control;
     this.connected = false;
     this.confirmedId = null;
-    this.selected = null;
+    this.pinned = null;
     this.refused = null;
     this.invalidate();
   }
 
   restartWatch(): void {
     this.watchedId = undefined;
+    this.announcement++;
     this.refused = null;
+    this.stopRetry();
   }
 
   announce(player: string | null): void {
     this.watchedId = player;
+    this.announcement++;
     this.refused = null;
     this.reconcile();
   }
@@ -81,7 +90,8 @@ export class AppFollow {
   connection(connected: boolean): void {
     this.connected = connected;
     this.confirmedId = null;
-    this.selected = null;
+    this.pinned = null;
+    this.invalidate();
     this.reconcile();
   }
 
@@ -92,18 +102,19 @@ export class AppFollow {
 
   gone(): void {
     this.confirmedId = null;
-    this.selected = null;
+    this.pinned = null;
     this.reconcile();
   }
 
   async manual<T>(run: () => Promise<T>): Promise<T> {
     this.manualRuns++;
     this.invalidate();
+    this.options.onChange();
     try {
       return await run();
     } finally {
       this.manualRuns--;
-      this.selected = null;
+      this.pinned = null;
       this.reconcile();
       this.options.onChange();
     }
@@ -125,22 +136,27 @@ export class AppFollow {
     const target = this.watchedId;
     const control = this.control;
     if (typeof target !== "string" || !control || !this.connected || this.manualRuns > 0 || this.selecting) return;
-    if (!this.options.following() || target === this.refused || target === this.selected) return;
+    if (!this.options.following() || target === this.refused) return;
+    if (this.pinned === target && (this.confirmedId === target || this.confirmedId === null)) return;
     this.stopRetry();
     this.selecting = true;
+    this.pinned = null;
     const selection = ++this.selection;
+    const announcement = this.announcement;
+    const current = () => this.watchedId === target && this.announcement === announcement;
     control.selectPlayer(target).then(
       () => {
         if (selection !== this.selection) return;
         this.selecting = false;
-        this.selected = target;
+        if (current()) this.pinned = target;
         this.reconcile();
         this.options.onChange();
       },
       (error: unknown) => {
         if (selection !== this.selection) return;
         this.selecting = false;
-        if (!transientFailure(error)) this.refused = target;
+        if (!current()) this.reconcile();
+        else if (!transientFailure(error)) this.refused = target;
         else
           this.retryTimer = this.setTimer(() => {
             this.retryTimer = null;
