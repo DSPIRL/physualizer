@@ -438,6 +438,15 @@
       }
     },
     {
+      "name": "player gone",
+      "message": {
+        "type": "error",
+        "code": "no_player",
+        "message": "No such player",
+        "player_id": "kitchen"
+      }
+    },
+    {
       "name": "result list",
       "message": {
         "type": "result",

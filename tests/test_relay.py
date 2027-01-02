@@ -199,7 +199,12 @@ async def test_unknown_player(relay_url: str, session: aiohttp.ClientSession, to
         await _receive(ws)
         await _receive(ws)
         await _send(ws, type="client/hello", protocol=[2], types=TYPES)
-        assert (await _receive(ws))["code"] == "no_player"
+        assert await _receive(ws) == {
+            "type": "error",
+            "code": "no_player",
+            "message": "No such player",
+            "player_id": "nobody",
+        }
 
 
 @pytest.mark.usefixtures("playing")
@@ -506,7 +511,11 @@ async def test_players_list_follows_music_assistant_access(
         }
         refused = await _ask(narrow, **CLIENT["player select"])
         assert refused["ok"] is False
-        assert refused["error"]["code"] == "no_player"
+        assert refused["error"] == {
+            "code": "no_player",
+            "message": "No such player",
+            "player_id": "kitchen",
+        }
         chosen = await _ask(viewer, **CLIENT["player select"])
         assert chosen["data"] == {"player_id": "kitchen", "name": "Kitchen"}
         followed = await _ask(viewer, **CLIENT["player follow"])
@@ -573,7 +582,12 @@ async def test_hello_player_respects_access(
         await _receive(ws)
         await _receive(ws)
         await _send(ws, type="client/hello", protocol=[2], types=TYPES)
-        assert (await _receive(ws))["code"] == "no_player"
+        assert await _receive(ws) == {
+            "type": "error",
+            "code": "no_player",
+            "message": "No such player",
+            "player_id": "kitchen",
+        }
     async with session.ws_connect(relay_url) as ws:
         await _send(ws, type="auth", token=token)
         await _receive(ws)
@@ -756,6 +770,7 @@ async def test_chosen_player_that_disappears_is_reported(
         while (reply := await _next_text(viewer))["type"] != "error":
             pass
         assert reply["code"] == "no_player"
+        assert reply["player_id"] == "office"
     finally:
         await viewer.close()
 

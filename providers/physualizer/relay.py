@@ -702,7 +702,7 @@ class Session:
                 actor = await self.relay.actor(self.user_id)
                 payload = await asyncio.shield(self.relay.answer(actor, kind, data))
         except StoreError as err:
-            self.queue.push(result_error(rid, err.code, err.message))
+            self.queue.push(result_error(rid, err.code, err.message, **err.details))
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -746,7 +746,8 @@ class Session:
             return {"player_id": None}
         player_id = self.relay.resolve_player(query, user) if isinstance(query, str) else None
         if player_id is None:
-            raise StoreError("no_player", "No such player")
+            about = {"player_id": query} if isinstance(query, str) else {}
+            raise StoreError("no_player", "No such player", **about)
         self._selection = max(self._selection, ticket)
         async with self._moving:
             self._still_chosen(ticket)
@@ -814,7 +815,9 @@ class Session:
         elif self.auto:
             self.queue.push(message("status", state="no_player"))
         else:
-            self.queue.push(message("error", code="no_player", message="No such player"))
+            self.queue.push(
+                message("error", code="no_player", message="No such player", player_id=query)
+            )
         self._count_playing(self.user)
         self._tasks.append(asyncio.create_task(self._follow_playing()))
 
@@ -891,7 +894,9 @@ class Session:
         if tap is None or self._viewable(tap.player_id, user):
             return
         await self._detach()
-        self.queue.push(message("error", code="no_player", message="No such player"))
+        self.queue.push(
+            message("error", code="no_player", message="No such player", player_id=tap.player_id)
+        )
 
     def _report(self, report: Any) -> None:
         """Log a client report, a bounded number of times per connection."""
