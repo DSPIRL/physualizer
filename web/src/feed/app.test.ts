@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import fixtures from "../../../tests/fixtures/visualizer_features.json";
 import { bandPower, MAX_SKEW_US, SERVER_FEATURE_TYPES, ServerSpectrumTimeline } from "../analysis/serverFeatures";
 import { AnalysisResampler } from "../analysis/resample";
-import { APP_DRIFT_US, APP_FRESH_US, APP_VISUALIZER_TYPES, AppAudio, type AppBeat, appBridge, appTrackShown } from "./app";
+import { APP_DRIFT_US, APP_FRESH_US, APP_VISUALIZER_TYPES, AppAudio, type AppBeat, appBridge, appFollowing, appTrackShown } from "./app";
 import { CONNECT_GRACE, delivered, FakeApp, type RelayFrame } from "./appTesting";
 import type { FeatureFrame, WaveformFrame } from "./protocol";
 
@@ -102,6 +102,95 @@ describe("appTrackShown", () => {
     audio.watch("idle-b");
     await delivered();
     expect(shown()).toBe(false);
+  });
+});
+
+describe("appFollowing", () => {
+  it("follows the app only with its audio and no chosen player", () => {
+    expect(appFollowing(true, null)).toBe(true);
+    expect(appFollowing(true, "kitchen")).toBe(false);
+    expect(appFollowing(false, null)).toBe(false);
+    expect(appFollowing(false, "kitchen")).toBe(false);
+  });
+});
+
+describe("appTrackShown with the app's watched player", () => {
+  const told = { following: true, connected: true, playing: 3, lastFrameUs: null, nowUs: 10_000_000, watched: "attic", shown: "attic" };
+
+  it("shows the watched player's track while the controls show that player, however many play and without audio", () => {
+    expect(appTrackShown(told)).toBe(true);
+    expect(appTrackShown({ ...told, playing: 0 })).toBe(true);
+    expect(appTrackShown({ ...told, playing: null })).toBe(true);
+  });
+
+  it("hides it without the controls, on another player, or without a watched player", () => {
+    expect(appTrackShown({ ...told, connected: false })).toBe(false);
+    expect(appTrackShown({ ...told, shown: "kitchen" })).toBe(false);
+    expect(appTrackShown({ ...told, shown: null })).toBe(false);
+    expect(appTrackShown({ ...told, watched: null, shown: null })).toBe(false);
+    expect(appTrackShown({ ...told, watched: null })).toBe(false);
+  });
+
+  it("keeps the one playing rule until the app names a player", () => {
+    const untold = { ...told, watched: undefined, playing: 1, lastFrameUs: 9_500_000 };
+    expect(appTrackShown(untold)).toBe(true);
+    expect(appTrackShown({ ...untold, playing: 2 })).toBe(false);
+    expect(appTrackShown({ ...untold, lastFrameUs: null })).toBe(false);
+  });
+
+  it("always shows a chosen player's track", () => {
+    expect(appTrackShown({ ...told, following: false, connected: false, watched: null })).toBe(true);
+  });
+});
+
+function manualBridge() {
+  const watches: ((frame: unknown) => void)[] = [];
+  const bridge = appBridge({ musicAssistant: { watchVisualizer: (_options: unknown, onFrame: (frame: unknown) => void) => (watches.push(onFrame), () => undefined) } })!;
+  const watched: (string | null)[] = [];
+  const others: unknown[] = [];
+  const audio = new AppAudio(bridge, { onWaveform: () => undefined, onWatchedPlayer: (player) => watched.push(player), onFrame: (frame) => others.push(frame) });
+  return { audio, watched, others, send: (frame: unknown) => watches.at(-1)?.(frame), sendTo: (index: number, frame: unknown) => watches[index]?.(frame) };
+}
+
+describe("AppAudio's watched player", () => {
+  it("is unknown until the app names one, as apps without player frames never do", async () => {
+    const { app, audio } = setup();
+    audio.watch(null);
+    app.play(48_000);
+    app.queue({ kind: "waveform", samples: samples(1024) });
+    app.tick();
+    await delivered();
+    expect(audio.watched).toBeUndefined();
+  });
+
+  it("takes the app's player frames, null included, and drops malformed ones", () => {
+    const { audio, watched, others, send } = manualBridge();
+    audio.watch(null);
+    send({ type: "player", player: "kitchen" });
+    expect(audio.watched).toBe("kitchen");
+    send({ type: "player", player: null });
+    expect(audio.watched).toBeNull();
+    send({ type: "player", player: "attic" });
+    for (const player of [undefined, "", 3, {}, ["attic"]]) send({ type: "player", player });
+    send({ type: "player" });
+    expect(watched).toEqual(["kitchen", null, "attic"]);
+    expect(audio.watched).toBe("attic");
+    expect(others).toEqual([]);
+  });
+
+  it("forgets the player when the watch restarts or stops, and ignores a replaced watch", () => {
+    const { audio, watched, send, sendTo } = manualBridge();
+    audio.watch(null);
+    send({ type: "player", player: "kitchen" });
+    audio.watch(null);
+    expect(audio.watched).toBeUndefined();
+    sendTo(0, { type: "player", player: "cellar" });
+    expect(audio.watched).toBeUndefined();
+    send({ type: "player", player: "attic" });
+    expect(audio.watched).toBe("attic");
+    audio.stop();
+    expect(audio.watched).toBeUndefined();
+    expect(watched).toEqual(["kitchen", "attic"]);
   });
 });
 

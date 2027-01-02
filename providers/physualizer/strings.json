@@ -255,6 +255,15 @@
         "off": "Off"
       }
     },
+    "flag_app_player": {
+      "label": "Follow the app's player in the app's page",
+      "description": "While the page Music Assistant shows in its own frame follows the app, show the track, artwork and status of the player the app watches, however many players play. Apps that do not say which player they watch keep showing them only while exactly one player plays. A display's flags address parameter still wins.",
+      "options": {
+        "default": "Default",
+        "on": "On",
+        "off": "Off"
+      }
+    },
     "flag_frame_polling": {
       "label": "Poll for the app's page over Remote Access",
       "description": "When the app cannot stream to its page, as over Remote Access, ask the server for the track, artwork and preset changes every few seconds instead. A display's flags address parameter still wins.",

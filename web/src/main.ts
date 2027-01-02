@@ -15,7 +15,7 @@ import { FrameCap, frameRate, frameTimes, QuietTimer } from "./engine/cadence";
 import { FixedStepLoop } from "./engine/loop";
 import { GpuTimer } from "./engine/gputimer";
 import { AdaptiveResolution } from "./engine/resolution";
-import { APP_VISUALIZER_TYPES, AppAudio, appBridge, appTrackShown } from "./feed/app";
+import { APP_VISUALIZER_TYPES, AppAudio, appBridge, appFollowing, appTrackShown } from "./feed/app";
 import { FeedClient, type FeedState } from "./feed/client";
 import type { ServerClock } from "./feed/clock";
 import { clearsStream, idleStreamState, PhysualizerFeed, type PhysualizerFeedState, STATUS_DETAIL } from "./feed/physualizer";
@@ -433,6 +433,7 @@ async function main(): Promise<void> {
       void startFeed(t.t("token.refused"));
     }
   };
+  const appPlayer = appWatch !== null && flags.enabled("app_player");
   const appIdleDetail = () => (serverStatus ? STATUS_DETAIL[serverStatus] : undefined) ?? "Waiting for playback";
   const appAudio = appWatch
     ? new AppAudio(
@@ -452,6 +453,14 @@ async function main(): Promise<void> {
             onState("waiting", appIdleDetail());
             showPlaying();
           },
+          ...(appPlayer
+            ? {
+                onWatchedPlayer: () => {
+                  followWatched();
+                  showPlaying();
+                },
+              }
+            : {}),
         },
         { types: [...APP_VISUALIZER_TYPES, ...serverFeatureTypes(flags)] },
       )
@@ -461,14 +470,33 @@ async function main(): Promise<void> {
   let playingCount: number | null = null;
   let controlConnected = false;
   let playingShown: boolean | null = null;
+  const watchedPlayer = () => (appPlayer && appAudio && appFollowing(true, requested.player) ? appAudio.watched : undefined);
   const trackShown = () =>
     appTrackShown({
-      following: appAudio !== null && requested.player === null,
+      following: appFollowing(appAudio !== null, requested.player),
       connected: controlConnected,
       playing: playingCount,
       lastFrameUs: appAudio?.lastFrameUs ?? null,
       nowUs: performance.now() * 1000,
+      watched: watchedPlayer(),
+      shown: player?.id ?? null,
     });
+  let selectingWatched: PhysualizerFeed | null = null;
+  const followWatched = () => {
+    const watched = watchedPlayer();
+    const client = physualizer;
+    if (typeof watched !== "string" || !client || feed !== client || selectingWatched === client || client.chosenPlayer === watched) return;
+    selectingWatched = client;
+    client.selectPlayer(watched).then(
+      () => {
+        if (selectingWatched === client) selectingWatched = null;
+        followWatched();
+      },
+      () => {
+        if (selectingWatched === client) selectingWatched = null;
+      },
+    );
+  };
   const showTrack = () => {
     const track = trackShown() ? serverTrack : null;
     const key = track ? (track.queueItemId ?? `${track.title}|${track.artist}`) : null;
@@ -572,7 +600,7 @@ async function main(): Promise<void> {
       const client: PhysualizerFeed = new PhysualizerFeed({
         ...feedTransport(),
         token: needsToken ? token : null,
-        player: requested.player,
+        player: requested.player ?? watchedPlayer() ?? null,
         audio: !appAudio,
         features: serverFeatureTypes(flags),
         handlers: {
@@ -610,11 +638,22 @@ async function main(): Promise<void> {
           },
           onPlayer: (id, name) => {
             if (feed !== client) return;
+            const moved = watchedPlayer() !== undefined && id !== player?.id;
             player = { id, name };
             if (id === requested.player) playerMissing = false;
+            if (!moved) return;
+            serverTrack = null;
+            serverArtwork = null;
+            showPlaying();
           },
           onPlayerGone: () => {
-            if (feed !== client || !flags.enabled("player_picker") || requested.player === context.player) return;
+            if (feed !== client) return;
+            if (watchedPlayer() !== undefined) {
+              player = null;
+              showPlaying();
+              return;
+            }
+            if (!flags.enabled("player_picker") || requested.player === context.player) return;
             player = null;
             playerMissing = true;
             void client.followForNow().catch(() => undefined);

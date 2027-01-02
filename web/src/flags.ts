@@ -118,6 +118,11 @@ export const FLAG_DEFINITIONS = {
     default: true,
     description: "In the Music Assistant app's page frame, take the audio from the app's own visualizer connection; off streams it over the relayed requests.",
   },
+  app_player: {
+    default: true,
+    dependsOn: ["app_audio"],
+    description: "In the app's page frame, while following the app, show the track, artwork and status of the player the app says it watches, however many play.",
+  },
   frame_polling: {
     default: true,
     dependsOn: ["frame_feed"],

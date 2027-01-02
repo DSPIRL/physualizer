@@ -31,10 +31,19 @@ export interface AppTrackState {
   readonly playing: number | null;
   readonly lastFrameUs: number | null;
   readonly nowUs: number;
+  readonly watched?: string | null | undefined;
+  readonly shown?: string | null;
 }
 
-export function appTrackShown({ following, connected, playing, lastFrameUs, nowUs }: AppTrackState): boolean {
-  return !following || (connected && playing === 1 && lastFrameUs !== null && nowUs - lastFrameUs <= APP_FRESH_US);
+export function appFollowing(appAudio: boolean, requestedPlayer: string | null): boolean {
+  return appAudio && requestedPlayer === null;
+}
+
+export function appTrackShown({ following, connected, playing, lastFrameUs, nowUs, watched, shown }: AppTrackState): boolean {
+  if (!following) return true;
+  if (!connected) return false;
+  if (watched !== undefined) return watched !== null && shown === watched;
+  return playing === 1 && lastFrameUs !== null && nowUs - lastFrameUs <= APP_FRESH_US;
 }
 
 export interface AppBeat {
@@ -48,6 +57,7 @@ export interface AppAudioHandlers {
   onBeat?(beat: AppBeat): void;
   onColors?(colors: Readonly<Record<string, Rgb | null>>): void;
   onStopped?(): void;
+  onWatchedPlayer?(player: string | null): void;
   onFrame?(frame: { readonly type: string }): void;
 }
 
@@ -82,6 +92,7 @@ export class AppAudio {
   private spectrumUs = -Infinity;
   private generation = 0;
   private sampleRate = 0;
+  private watchedPlayer: string | null | undefined = undefined;
   private readonly types: readonly string[];
   private readonly nowUs: () => number;
 
@@ -102,8 +113,13 @@ export class AppAudio {
     return this.arrivedUs;
   }
 
+  get watched(): string | null | undefined {
+    return this.watchedPlayer;
+  }
+
   watch(player: string | null): void {
     this.stopWatch = null;
+    this.watchedPlayer = undefined;
     this.restart();
     const options: AppWatchOptions = player ? { types: [...this.types], player } : { types: [...this.types] };
     let stop: (() => void) | null = null;
@@ -116,6 +132,7 @@ export class AppAudio {
   stop(): void {
     const stop = this.stopWatch;
     this.stopWatch = null;
+    this.watchedPlayer = undefined;
     this.restart();
     stop?.();
   }
@@ -141,6 +158,13 @@ export class AppAudio {
         this.restart();
         this.handlers.onStopped?.();
         return;
+      case "player": {
+        const player = frame["player"];
+        if (player !== null && (typeof player !== "string" || !player)) return;
+        this.watchedPlayer = player;
+        this.handlers.onWatchedPlayer?.(player);
+        return;
+      }
       default:
         this.handlers.onFrame?.(frame as { readonly type: string });
     }

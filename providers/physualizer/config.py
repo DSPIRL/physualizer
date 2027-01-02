@@ -46,6 +46,7 @@ FLAGS = (
     "ingress",
     "frame_feed",
     "app_audio",
+    "app_player",
     "frame_polling",
     "low_power",
     "debug_hud",
