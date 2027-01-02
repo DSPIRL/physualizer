@@ -49,8 +49,8 @@ export class AppFollow {
     return this.confirmedId;
   }
 
-  get picking(): boolean {
-    return this.manualRuns > 0;
+  get pinnable(): boolean {
+    return this.view !== "hidden";
   }
 
   get told(): boolean {
@@ -95,9 +95,11 @@ export class AppFollow {
     this.reconcile();
   }
 
-  attached(player: string): void {
+  attached(player: string): boolean {
+    const moved = player !== this.confirmedId;
     this.confirmedId = player;
     this.reconcile();
+    return moved;
   }
 
   gone(): void {

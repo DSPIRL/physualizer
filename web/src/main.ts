@@ -364,6 +364,7 @@ async function main(): Promise<void> {
   let physualizer: PhysualizerFeed | null = null;
   let syncPlayers = (): void => undefined;
   let flushControls = (): void => undefined;
+  let picking = 0;
   let playersOffered = false;
   let playerMissing = false;
   let generation = 0;
@@ -521,16 +522,16 @@ async function main(): Promise<void> {
     if (appAudio && feedState === "waiting") board.set("feed", feedStatus("waiting", appIdleDetail(), streamedBefore));
   };
   const stopApp = () => {
-    appAudio?.stop();
     follow?.restartWatch();
+    appAudio?.stop();
     showPlaying();
   };
   const watchApp = (next: string | null) => {
     if (!appAudio) return;
     resetStream();
+    follow?.restartWatch();
     if (document.visibilityState === "hidden") appAudio.stop();
     else appAudio.watch(next);
-    follow?.restartWatch();
     showPlaying();
   };
   const restartFeed = () => {
@@ -652,12 +653,11 @@ async function main(): Promise<void> {
             player = { id, name };
             if (id === requested.player) playerMissing = false;
             if (!follow) return;
-            if (follow.told && follow.confirmed !== id) {
+            if (follow.attached(id)) {
               serverTrack = null;
               serverArtwork = null;
               serverStatus = null;
             }
-            follow.attached(id);
             showPlaying();
             flushControls();
           },
@@ -671,7 +671,7 @@ async function main(): Promise<void> {
               flushControls();
               return;
             }
-            if (!flags.enabled("player_picker") || !client.supportsPlayers || requested.player === context.player) return;
+            if (!flags.enabled("player_picker") || !client.supportsPlayers || requested.player === context.player || picking > 0) return;
             player = null;
             playerMissing = true;
             void client.followForNow().catch(() => undefined);
@@ -838,6 +838,7 @@ async function main(): Promise<void> {
   };
   const togglePlayer = () => {
     if (!store || !displayLoaded || context.player) return;
+    if (!pinnedPlayer && follow && !follow.pinnable) return;
     const next = pinnedPlayer ? null : (player?.id ?? null);
     if (!pinnedPlayer && !next) return;
     const pin = () =>
@@ -853,7 +854,14 @@ async function main(): Promise<void> {
       });
     (follow ? follow.manual(pin) : pin()).catch(() => undefined);
   };
-  const pickPlayer = (next: string | null) => (follow ? follow.manual(() => choosePicked(next)) : choosePicked(next));
+  const pickPlayer = async (next: string | null) => {
+    picking++;
+    try {
+      return await (follow ? follow.manual(() => choosePicked(next)) : choosePicked(next));
+    } finally {
+      picking--;
+    }
+  };
   const choosePicked = async (next: string | null) => {
     const client = physualizer;
     if (!client || feed !== client) throw new Error(t.t("status.stopped"));

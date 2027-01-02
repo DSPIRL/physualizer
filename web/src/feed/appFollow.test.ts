@@ -387,7 +387,31 @@ describe("AppFollow", () => {
     void follow.manual(() => new Promise<void>(() => undefined));
     expect(changes()).toBe(before + 1);
     expect(follow.view).toBe("hidden");
-    expect(follow.picking).toBe(true);
+  });
+
+  it("asks to drop the old track whenever the controls land on another player, also between watches", async () => {
+    const { follow } = await onPlayer("attic");
+    expect(follow.attached("attic")).toBe(false);
+    follow.restartWatch();
+    expect(follow.attached("kitchen")).toBe(true);
+    expect(follow.attached("kitchen")).toBe(false);
+    follow.connection(false);
+    follow.connection(true);
+    expect(follow.attached("kitchen")).toBe(true);
+  });
+
+  it("lets the shown player be pinned, but not one that is hidden", async () => {
+    const { follow, follows } = await onPlayer("attic");
+    expect(follow.pinnable).toBe(true);
+    follow.announce("kitchen");
+    expect(follow.pinnable).toBe(false);
+    follow.announce(null);
+    expect(follow.pinnable).toBe(false);
+    follow.restartWatch();
+    expect(follow.pinnable).toBe(true);
+    follows(false);
+    follow.announce("kitchen");
+    expect(follow.pinnable).toBe(true);
   });
 
   it("tells about changes that come later", async () => {
