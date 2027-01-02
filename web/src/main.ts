@@ -436,7 +436,7 @@ async function main(): Promise<void> {
       void startFeed(t.t("token.refused"));
     }
   };
-  const followApp = () => appFollowing(appWatch !== null, requested.player, playerMissing);
+  const followApp = () => appFollowing(appWatch !== null, requested.player);
   const follow =
     appWatch && flags.enabled("app_player")
       ? new AppFollow({
@@ -672,10 +672,7 @@ async function main(): Promise<void> {
           onPlayer: (id, name) => {
             if (feed !== client) return;
             player = { id, name };
-            if (id === requested.player && playerMissing) {
-              playerMissing = false;
-              if (appAudio) watchApp(id);
-            }
+            if (id === requested.player) playerMissing = false;
             if (!follow) return;
             if (follow.attached(id)) {
               serverTrack = null;

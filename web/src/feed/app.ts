@@ -33,8 +33,8 @@ export interface AppTrackState {
   readonly nowUs: number;
 }
 
-export function appFollowing(appAudio: boolean, requestedPlayer: string | null, missing = false): boolean {
-  return appAudio && (requestedPlayer === null || missing);
+export function appFollowing(appAudio: boolean, requestedPlayer: string | null): boolean {
+  return appAudio && requestedPlayer === null;
 }
 
 export function appTrackShown({ following, connected, playing, lastFrameUs, nowUs }: AppTrackState): boolean {
