@@ -35,6 +35,7 @@ export class PlayerPick {
       if (this.settle(generation)) this.options.onGone(this.options.chosen());
       throw error;
     }
+    if (generation !== this.generation) throw Object.assign(new Error("The display reconnected"), { code: "superseded" });
     const lost = this.settle(generation);
     if (!lost) this.options.found();
     this.options.apply(next);

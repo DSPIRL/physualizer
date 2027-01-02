@@ -144,6 +144,17 @@ describe("PlayerPick", () => {
     expect(world.log).toEqual(["gone attic", "watch null"]);
   });
 
+  it("stops a pick whose client was replaced while it selected", async () => {
+    const { world, pick, selects, saves } = setup("attic");
+    const picked = pick.pick("kitchen");
+    pick.reset();
+    selects[0]!.resolve(undefined);
+    await expect(picked).rejects.toMatchObject({ code: "superseded" });
+    expect(world.requested).toBe("attic");
+    expect(saves).toEqual([]);
+    expect(world.log).toEqual([]);
+  });
+
   it("decides once overlapping picks have all settled", async () => {
     const { world, pick, selects, gone } = setup("attic");
     const one = pick.pick("kitchen");
