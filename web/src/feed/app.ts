@@ -37,6 +37,10 @@ export function appFollowing(appAudio: boolean, requestedPlayer: string | null):
   return appAudio && requestedPlayer === null;
 }
 
+export function appWatchTarget(requestedPlayer: string | null, missing: boolean): string | null {
+  return missing ? null : requestedPlayer;
+}
+
 export function appTrackShown({ following, connected, playing, lastFrameUs, nowUs }: AppTrackState): boolean {
   return !following || (connected && playing === 1 && lastFrameUs !== null && nowUs - lastFrameUs <= APP_FRESH_US);
 }

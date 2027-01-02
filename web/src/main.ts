@@ -15,9 +15,9 @@ import { FrameCap, frameRate, frameTimes, QuietTimer } from "./engine/cadence";
 import { FixedStepLoop } from "./engine/loop";
 import { GpuTimer } from "./engine/gputimer";
 import { AdaptiveResolution } from "./engine/resolution";
-import { APP_VISUALIZER_TYPES, AppAudio, appBridge, appFollowing, appTrackShown } from "./feed/app";
+import { APP_VISUALIZER_TYPES, AppAudio, appBridge, appFollowing, appTrackShown, appWatchTarget } from "./feed/app";
 import { AppFollow } from "./feed/appFollow";
-import { PickGuard } from "./feed/pickGuard";
+import { PlayerPick } from "./feed/playerPick";
 import { FeedClient, type FeedState } from "./feed/client";
 import type { ServerClock } from "./feed/clock";
 import { clearsStream, idleStreamState, PhysualizerFeed, type PhysualizerFeedState, STATUS_DETAIL } from "./feed/physualizer";
@@ -526,8 +526,11 @@ async function main(): Promise<void> {
     appAudio?.stop();
     showPlaying();
   };
+  let watchTarget: string | null = null;
+  const appTarget = () => appWatchTarget(requested.player, playerMissing);
   const watchApp = (next: string | null) => {
     if (!appAudio) return;
+    watchTarget = next;
     resetStream();
     follow?.restartWatch();
     if (document.visibilityState === "hidden") appAudio.stop();
@@ -549,23 +552,59 @@ async function main(): Promise<void> {
     player = null;
     playerMissing = true;
     void client.followForNow().catch(() => undefined);
-    watchApp(null);
+    watchApp(appTarget());
     board.notice({ id: "player_gone" }, performance.now(), 6_000);
     void panel?.players?.refresh();
   };
-  const pickGuard = new PickGuard({ chosen: () => physualizer?.chosenPlayer ?? null, onGone: playerGone });
+  const rewatch = () => {
+    if (appAudio && (!appAudio.watching || watchTarget !== appTarget())) watchApp(appTarget());
+  };
+  const playerPick = new PlayerPick({
+    chosen: () => physualizer?.chosenPlayer ?? null,
+    select: (next) => {
+      const client = physualizer;
+      if (!client || feed !== client) return Promise.reject(new Error(t.t("status.stopped")));
+      return client.selectPlayer(next);
+    },
+    apply: (next) => {
+      if (context.player) requested = next ? { player: next, source: "url" } : { player: null, source: "auto" };
+      else {
+        requested = choosePlayer(null, next);
+        storePlayerHint(storage, next);
+      }
+    },
+    remember: async (next) => {
+      if (context.player || !store || !displayLoaded) return true;
+      const remembered = await saveDisplay({ player_id: next }).then(
+        () => true,
+        () => false,
+      );
+      if (remembered) pinnedPlayer = next;
+      return remembered;
+    },
+    found: () => {
+      playerMissing = false;
+    },
+    rewatch: () => {
+      rewatch();
+      flushControls();
+    },
+    onGone: () => playerGone(),
+  });
   const restartFeed = () => {
     const previous = feed;
     feed = null;
     previous?.stop();
     follow?.attach(null);
+    playerPick.reset();
     player = null;
     resetStream();
-    watchApp(requested.player);
+    watchApp(appTarget());
     void startFeed();
   };
   const switchPlayer = (next: string | null) => {
     requested = choosePlayer(context.player, next);
+    playerMissing = false;
     storePlayerHint(storage, context.player ? null : next);
     restartFeed();
   };
@@ -682,10 +721,8 @@ async function main(): Promise<void> {
             showPlaying();
             flushControls();
           },
-          onPlayerGone: () => {
-            if (feed !== client) return;
-            if (followApp()) playerGone();
-            else pickGuard.gone();
+          onPlayerGone: (gone) => {
+            if (feed === client) playerPick.gone(gone);
           },
           ...(appAudio ? {} : { onStreamReset: resetStream }),
           onState: (state, detail) => {
@@ -755,10 +792,10 @@ async function main(): Promise<void> {
   };
   if (appAudio) {
     onState("connecting");
-    watchApp(requested.player);
+    watchApp(appTarget());
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") stopApp();
-      else if (!appAudio.watching) watchApp(requested.player);
+      else if (!appAudio.watching) watchApp(appTarget());
     });
   }
   if (source === "physualizer" || (source === "milkdrop" && context.mode === "route")) void startFeed();
@@ -856,36 +893,13 @@ async function main(): Promise<void> {
         if (!next) switchPlayer(null);
         else {
           requested = choosePlayer(null, next);
-          watchApp(next);
+          watchApp(appTarget());
         }
         flushControls();
       });
     (follow ? follow.manual(pin) : pin()).catch(() => undefined);
   };
-  const pickPlayer = (next: string | null) => (follow ? follow.manual(() => choosePicked(next)) : choosePicked(next));
-  const choosePicked = async (next: string | null) => {
-    const client = physualizer;
-    if (!client || feed !== client) throw new Error(t.t("status.stopped"));
-    await pickGuard.select(() => client.selectPlayer(next));
-    playerMissing = false;
-    let remembered = true;
-    if (context.player) {
-      requested = next ? { player: next, source: "url" } : { player: null, source: "auto" };
-    } else {
-      requested = choosePlayer(null, next);
-      storePlayerHint(storage, next);
-      if (store && displayLoaded) {
-        remembered = await saveDisplay({ player_id: next }).then(
-          () => true,
-          () => false,
-        );
-        if (remembered) pinnedPlayer = next;
-      }
-    }
-    watchApp(requested.player);
-    flushControls();
-    return remembered;
-  };
+  const pickPlayer = (next: string | null) => (follow ? follow.manual(() => playerPick.pick(next)) : playerPick.pick(next));
   const openPlayers = () => {
     if (panel?.kind === "players") return closePanel();
     if (!physualizer?.supportsPlayers) return;
