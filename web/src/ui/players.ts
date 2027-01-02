@@ -11,6 +11,7 @@ export interface PlayerChooserOptions {
   readonly onClose: () => void;
   readonly locked: boolean;
   readonly followApp?: boolean;
+  readonly missing?: () => boolean;
   readonly pollMs?: number;
 }
 
@@ -114,10 +115,10 @@ export class PlayerChooser {
   private render(): void {
     const { t } = this.options;
     const current = this.options.current();
-    const checked = this.busy ? this.pendingId : current;
+    const checked = this.busy ? this.pendingId : this.options.missing?.() ? undefined : current;
     const rows = playerRows(this.players, current, t.t(this.options.followApp ? "players.follow_app" : "players.follow"));
     if (!this.loaded && !this.message.textContent) this.message.textContent = t.t("players.loading");
-    const signature = JSON.stringify([rows, checked]);
+    const signature = JSON.stringify([rows, checked === undefined ? 0 : checked]);
     if (signature === this.signature) return;
     this.signature = signature;
     const active = document.activeElement;
@@ -165,7 +166,7 @@ export class PlayerChooser {
     return label;
   }
 
-  private updateRow(label: HTMLElement, row: PlayerRow, index: number, checked: string | null): void {
+  private updateRow(label: HTMLElement, row: PlayerRow, index: number, checked: string | null | undefined): void {
     const { t } = this.options;
     const input = label.querySelector("input") as HTMLInputElement;
     const text = label.querySelector(".players-name") as HTMLElement;

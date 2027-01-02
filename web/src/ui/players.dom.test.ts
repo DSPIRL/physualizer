@@ -9,7 +9,7 @@ const t = createTranslator({ url: "en", storage: null, languages: [] });
 const KITCHEN: PlayerEntry = { playerId: "kitchen", name: "Kitchen", playing: true };
 const OFFICE: PlayerEntry = { playerId: "office", name: "Office", playing: false };
 
-function chooser(options: { players?: PlayerEntry[]; current?: string | null; locked?: boolean; fail?: boolean; failCode?: string; forget?: boolean; followApp?: boolean } = {}) {
+function chooser(options: { players?: PlayerEntry[]; current?: string | null; locked?: boolean; fail?: boolean; failCode?: string; forget?: boolean; followApp?: boolean; missing?: () => boolean } = {}) {
   let current = options.current ?? null;
   let players = options.players ?? [KITCHEN, OFFICE];
   const chosen: (string | null)[] = [];
@@ -19,6 +19,7 @@ function chooser(options: { players?: PlayerEntry[]; current?: string | null; lo
     t,
     locked: options.locked ?? false,
     ...(options.followApp ? { followApp: true } : {}),
+    ...(options.missing ? { missing: options.missing } : {}),
     current: () => current,
     list: async () => {
       lists++;
@@ -119,6 +120,17 @@ describe("PlayerChooser", () => {
     expect(chosen).toEqual(["kitchen"]);
     expect(radios()[0]!.checked).toBe(true);
     expect(panel.element.querySelector("[role=status]")?.textContent).toBe(t.t("players.choose_failed", "nope"));
+  });
+
+  it("checks no row while the chosen player is missing, so choosing it again picks it", async () => {
+    let missing = true;
+    const { chosen, radios } = chooser({ current: "kitchen", missing: () => missing });
+    await settle();
+    expect(radios().map((radio) => radio.checked)).toEqual([false, false, false]);
+    radios()[1]!.click();
+    await settle();
+    expect(chosen).toEqual(["kitchen"]);
+    missing = false;
   });
 
   it("says nothing when a later choice overtook the switch", async () => {

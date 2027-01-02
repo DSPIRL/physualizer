@@ -908,6 +908,7 @@ async function main(): Promise<void> {
       t,
       locked: !!context.player,
       followApp: appAudio !== null,
+      missing: () => playerMissing,
       current: () => requested.player,
       list: () => (physualizer ? physualizer.listPlayers() : Promise.reject(new Error(t.t("status.stopped")))),
       onChoose: pickPlayer,
