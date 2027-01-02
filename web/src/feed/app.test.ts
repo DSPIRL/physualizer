@@ -112,6 +112,12 @@ describe("appFollowing", () => {
     expect(appFollowing(false, null)).toBe(false);
     expect(appFollowing(false, "kitchen")).toBe(false);
   });
+
+  it("follows the app while a chosen player is missing, in the app's frame only", () => {
+    expect(appFollowing(true, "kitchen", true)).toBe(true);
+    expect(appFollowing(true, "kitchen", false)).toBe(false);
+    expect(appFollowing(false, "kitchen", true)).toBe(false);
+  });
 });
 
 function manualBridge() {

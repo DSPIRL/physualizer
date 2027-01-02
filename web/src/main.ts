@@ -17,6 +17,7 @@ import { GpuTimer } from "./engine/gputimer";
 import { AdaptiveResolution } from "./engine/resolution";
 import { APP_VISUALIZER_TYPES, AppAudio, appBridge, appFollowing, appTrackShown } from "./feed/app";
 import { AppFollow } from "./feed/appFollow";
+import { PickGuard } from "./feed/pickGuard";
 import { FeedClient, type FeedState } from "./feed/client";
 import type { ServerClock } from "./feed/clock";
 import { clearsStream, idleStreamState, PhysualizerFeed, type PhysualizerFeedState, STATUS_DETAIL } from "./feed/physualizer";
@@ -364,7 +365,6 @@ async function main(): Promise<void> {
   let physualizer: PhysualizerFeed | null = null;
   let syncPlayers = (): void => undefined;
   let flushControls = (): void => undefined;
-  let picking = 0;
   let playersOffered = false;
   let playerMissing = false;
   let generation = 0;
@@ -436,7 +436,7 @@ async function main(): Promise<void> {
       void startFeed(t.t("token.refused"));
     }
   };
-  const followApp = () => appFollowing(appWatch !== null, requested.player);
+  const followApp = () => appFollowing(appWatch !== null, requested.player, playerMissing);
   const follow =
     appWatch && flags.enabled("app_player")
       ? new AppFollow({
@@ -534,6 +534,26 @@ async function main(): Promise<void> {
     else appAudio.watch(next);
     showPlaying();
   };
+  const playerGone = () => {
+    const client = physualizer;
+    if (!client || feed !== client) return;
+    if (followApp()) {
+      if (!follow) return;
+      follow.gone();
+      player = null;
+      showPlaying();
+      flushControls();
+      return;
+    }
+    if (!flags.enabled("player_picker") || !client.supportsPlayers || requested.player === context.player) return;
+    player = null;
+    playerMissing = true;
+    void client.followForNow().catch(() => undefined);
+    watchApp(null);
+    board.notice({ id: "player_gone" }, performance.now(), 6_000);
+    void panel?.players?.refresh();
+  };
+  const pickGuard = new PickGuard({ chosen: () => physualizer?.chosenPlayer ?? null, onGone: playerGone });
   const restartFeed = () => {
     const previous = feed;
     feed = null;
@@ -642,6 +662,7 @@ async function main(): Promise<void> {
             follow?.connection(connected);
             if (!connected) playingCount = null;
             showPlaying();
+            flushControls();
           },
           onStatus: (state) => {
             if (feed !== client) return;
@@ -651,7 +672,10 @@ async function main(): Promise<void> {
           onPlayer: (id, name) => {
             if (feed !== client) return;
             player = { id, name };
-            if (id === requested.player) playerMissing = false;
+            if (id === requested.player && playerMissing) {
+              playerMissing = false;
+              if (appAudio) watchApp(id);
+            }
             if (!follow) return;
             if (follow.attached(id)) {
               serverTrack = null;
@@ -663,21 +687,8 @@ async function main(): Promise<void> {
           },
           onPlayerGone: () => {
             if (feed !== client) return;
-            if (followApp()) {
-              if (!follow) return;
-              follow.gone();
-              player = null;
-              showPlaying();
-              flushControls();
-              return;
-            }
-            if (!flags.enabled("player_picker") || !client.supportsPlayers || requested.player === context.player || picking > 0) return;
-            player = null;
-            playerMissing = true;
-            void client.followForNow().catch(() => undefined);
-            watchApp(null);
-            board.notice({ id: "player_gone" }, performance.now(), 6_000);
-            void panel?.players?.refresh();
+            if (followApp()) playerGone();
+            else pickGuard.gone();
           },
           ...(appAudio ? {} : { onStreamReset: resetStream }),
           onState: (state, detail) => {
@@ -854,18 +865,11 @@ async function main(): Promise<void> {
       });
     (follow ? follow.manual(pin) : pin()).catch(() => undefined);
   };
-  const pickPlayer = async (next: string | null) => {
-    picking++;
-    try {
-      return await (follow ? follow.manual(() => choosePicked(next)) : choosePicked(next));
-    } finally {
-      picking--;
-    }
-  };
+  const pickPlayer = (next: string | null) => (follow ? follow.manual(() => choosePicked(next)) : choosePicked(next));
   const choosePicked = async (next: string | null) => {
     const client = physualizer;
     if (!client || feed !== client) throw new Error(t.t("status.stopped"));
-    await client.selectPlayer(next);
+    await pickGuard.select(() => client.selectPlayer(next));
     playerMissing = false;
     let remembered = true;
     if (context.player) {
