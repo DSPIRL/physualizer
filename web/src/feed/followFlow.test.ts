@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import fixtures from "../../../tests/fixtures/protocol_v2.json";
 import { AppFollow, controlEvents } from "./appFollow";
 import { PhysualizerFeed } from "./physualizer";
@@ -12,6 +12,7 @@ function world(options: { following?: boolean; player?: string | null } = {}) {
   const sockets: FakeSocket[] = [];
   const log: string[] = [];
   let following = options.following ?? true;
+  const state = { requested: options.player ?? null, missing: false };
   const follow = new AppFollow({ following: () => following, onChange: () => undefined, setTimer: () => null, clearTimer: () => undefined });
   let feed: PhysualizerFeed | null = null;
   const pick = new PlayerPick({
@@ -21,12 +22,20 @@ function world(options: { following?: boolean; player?: string | null } = {}) {
     remember: () => Promise.resolve(true),
     found: () => undefined,
     rewatch: () => undefined,
-    onGone: (player) => log.push(`fallback ${player}`),
+    onGone: (player) => {
+      if (following) return;
+      log.push(`fallback ${player}`);
+      state.missing = true;
+      void feed?.followForNow().catch(() => undefined);
+    },
   });
   const events = controlEvents({
     follow,
     pick,
-    onAttached: (id, _name, moved) => log.push(`attached ${id}${moved ? " moved" : ""}`),
+    onAttached: (id, _name, moved) => {
+      log.push(`attached ${id}${moved ? " moved" : ""}`);
+      if (id === state.requested) state.missing = false;
+    },
     onDetached: () => log.push("detached"),
   });
   feed = new PhysualizerFeed({
@@ -53,7 +62,7 @@ function world(options: { following?: boolean; player?: string | null } = {}) {
   const answer = (id: unknown, player: string) => socket.text({ type: "result", id, ok: true, data: { player_id: player, name: player } });
   const refuse = (id: unknown) => socket.text({ type: "result", id, ok: false, error: { code: "no_player", message: "No such player" } });
   const lose = (player: string) => socket.text({ ...server["player gone"], player_id: player });
-  return { feed: feed, follow, pick, log, socket, selects, lastId, attach, answer, refuse, lose, follows: (value: boolean) => void (following = value) };
+  return { sockets, state, feed: feed, follow, pick, log, socket, selects, lastId, attach, answer, refuse, lose, follows: (value: boolean) => void (following = value) };
 }
 
 describe("following the app's player over the controls", () => {
@@ -133,5 +142,28 @@ describe("following the app's player over the controls", () => {
     follows(true);
     follow.announce("kitchen");
     expect(follow.view).toBe("hidden");
+  });
+
+  it("asks for a missing chosen player again on reconnect and stops missing it once the server attaches it", async () => {
+    vi.useFakeTimers();
+    try {
+      const { sockets, state, feed, socket, attach, lose, selects } = world({ following: false, player: "attic" });
+      attach("attic");
+      lose("attic");
+      expect(state.missing).toBe(true);
+      socket.text({ ...server["result player follow"], id: selects().at(-1)!["id"] });
+      await Promise.resolve();
+      attach("kitchen");
+      expect(feed.chosenPlayer).toBe("attic");
+      socket.remoteClose(1006);
+      vi.advanceTimersByTime(1_000);
+      sockets[1]!.open();
+      expect(sockets[1]!.sent.slice(0, 2)).toMatchObject([{ type: "auth", player: "attic" }, { type: "client/hello", player: "attic" }]);
+      sockets[1]!.text(server["hello with players"]);
+      sockets[1]!.text({ type: "player", player_id: "attic", name: "attic" });
+      expect(state.missing).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

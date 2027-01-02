@@ -665,16 +665,28 @@ describe("PhysualizerFeed players", () => {
     expect(feed.chosenPlayer).toBe("kitchen");
   });
 
-  it("asks for following on reconnect once the server took following for now", async () => {
+  it("asks for the chosen player again on reconnect after following it for now, until another choice is taken", async () => {
     const { feed, sockets } = playerSetup("kitchen");
     feed.start();
     sockets[0]!.open();
     sockets[0]!.text(server["hello with players"]);
+    expect(feed.acceptedPlayer).toBe("kitchen");
     const followed = feed.followForNow();
-    const id = sockets[0]!.sent.at(-1)!["id"];
-    sockets[0]!.text({ ...server["result player follow"], id });
+    sockets[0]!.text({ ...server["result player follow"], id: sockets[0]!.sent.at(-1)!["id"] });
     await followed;
+    expect(feed.chosenPlayer).toBe("kitchen");
+    expect(feed.acceptedPlayer).toBeNull();
+    sockets[0]!.remoteClose(1006);
+    vi.advanceTimersByTime(1_000);
+    sockets[1]!.open();
+    expect(sockets[1]!.sent[1]).toMatchObject({ type: "client/hello", player: "kitchen" });
+    sockets[1]!.text(server["hello with players"]);
+    expect(feed.acceptedPlayer).toBe("kitchen");
+    const chosen = feed.selectPlayer(null);
+    sockets[1]!.text({ ...server["result player follow"], id: sockets[1]!.sent.at(-1)!["id"] });
+    await chosen;
     expect(feed.chosenPlayer).toBeNull();
+    expect(feed.acceptedPlayer).toBeNull();
   });
 
   it("keeps the player when the server refuses it", async () => {
@@ -703,7 +715,7 @@ describe("PhysualizerFeed players", () => {
     await presets;
   });
 
-  it("tells when a chosen player is gone, also one named in the hello to a server that can not choose", () => {
+  it("tells when a chosen player is gone, also one named in the hello to a server that can not choose", async () => {
     const old = playerSetup("kitchen");
     old.feed.start();
     old.sockets[0]!.open();
@@ -716,9 +728,13 @@ describe("PhysualizerFeed players", () => {
     sockets[0]!.text(server["hello with players"]);
     sockets[0]!.text({ type: "error", code: "no_player", message: "No such player" });
     expect(gone()).toBe(1);
-    void feed.followForNow().catch(() => undefined);
+    const followed = feed.followForNow();
+    const id = sockets[0]!.sent.at(-1)!["id"];
     expect(sockets[0]!.sent.at(-1)).toMatchObject({ type: "player/select", player_id: null });
+    sockets[0]!.text({ ...server["result player follow"], id });
+    await followed;
     expect(feed.chosenPlayer).toBe("kitchen");
+    expect(feed.acceptedPlayer).toBeNull();
     sockets[0]!.text({ type: "error", code: "no_player", message: "No such player" });
     expect(gone()).toBe(1);
     sockets[0]!.remoteClose(1006);

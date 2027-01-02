@@ -152,6 +152,7 @@ export class PhysualizerFeed {
   private player: string | null;
   private fallenBack = false;
   private attached: string | null = null;
+  private accepted: string | null = null;
   private requestCounter = 0;
   private readonly pending = new Map<RequestId, PendingRequest>();
   private readonly createSocket: (url: string) => SocketLike;
@@ -202,6 +203,10 @@ export class PhysualizerFeed {
     return this.attached;
   }
 
+  get acceptedPlayer(): string | null {
+    return this.accepted;
+  }
+
   async listPlayers(): Promise<PlayerEntry[]> {
     return parsePlayers(await this.request("players/list"));
   }
@@ -209,6 +214,7 @@ export class PhysualizerFeed {
   async selectPlayer(playerId: string | null): Promise<void> {
     await this.request("player/select", { player_id: playerId }, undefined, () => {
       this.player = playerId;
+      this.accepted = playerId;
       this.fallenBack = false;
     });
   }
@@ -220,7 +226,7 @@ export class PhysualizerFeed {
   followForNow(): Promise<unknown> {
     this.fallenBack = true;
     return this.request("player/select", { player_id: null }, undefined, () => {
-      this.player = null;
+      this.accepted = null;
     });
   }
 
@@ -289,6 +295,7 @@ export class PhysualizerFeed {
     this.greeted = false;
     this.fallenBack = false;
     this.attached = null;
+    this.accepted = this.player;
     const socket = this.createSocket(this.options.url);
     socket.binaryType = "arraybuffer";
     this.socket = socket;
