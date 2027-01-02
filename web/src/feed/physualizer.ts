@@ -150,6 +150,7 @@ export class PhysualizerFeed {
   private extensions: readonly string[] | null = null;
   private player: string | null;
   private fallenBack = false;
+  private selections = 0;
   private requestCounter = 0;
   private readonly pending = new Map<RequestId, PendingRequest>();
   private readonly createSocket: (url: string) => SocketLike;
@@ -201,7 +202,9 @@ export class PhysualizerFeed {
   }
 
   async selectPlayer(playerId: string | null): Promise<void> {
+    const selection = ++this.selections;
     await this.request("player/select", { player_id: playerId });
+    if (selection !== this.selections) return;
     this.player = playerId;
     this.fallenBack = false;
   }
@@ -211,6 +214,7 @@ export class PhysualizerFeed {
   }
 
   followForNow(): Promise<unknown> {
+    this.selections++;
     this.fallenBack = true;
     return this.request("player/select", { player_id: null });
   }
@@ -384,7 +388,7 @@ export class PhysualizerFeed {
           this.setState("incompatible", incompatibleDetail(message.supported, message.serverVersion));
         } else {
           this.setState("waiting", message.message || message.code);
-          if (message.code === "no_player" && this.player !== null && !this.fallenBack && this.supportsPlayers) handlers.onPlayerGone?.();
+          if (message.code === "no_player" && this.player !== null && !this.fallenBack) handlers.onPlayerGone?.();
         }
         break;
       case "result":

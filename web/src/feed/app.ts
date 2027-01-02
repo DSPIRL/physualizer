@@ -31,19 +31,14 @@ export interface AppTrackState {
   readonly playing: number | null;
   readonly lastFrameUs: number | null;
   readonly nowUs: number;
-  readonly watched?: string | null | undefined;
-  readonly shown?: string | null;
 }
 
 export function appFollowing(appAudio: boolean, requestedPlayer: string | null): boolean {
   return appAudio && requestedPlayer === null;
 }
 
-export function appTrackShown({ following, connected, playing, lastFrameUs, nowUs, watched, shown }: AppTrackState): boolean {
-  if (!following) return true;
-  if (!connected) return false;
-  if (watched !== undefined) return watched !== null && shown === watched;
-  return playing === 1 && lastFrameUs !== null && nowUs - lastFrameUs <= APP_FRESH_US;
+export function appTrackShown({ following, connected, playing, lastFrameUs, nowUs }: AppTrackState): boolean {
+  return !following || (connected && playing === 1 && lastFrameUs !== null && nowUs - lastFrameUs <= APP_FRESH_US);
 }
 
 export interface AppBeat {

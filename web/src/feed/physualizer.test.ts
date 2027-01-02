@@ -593,6 +593,20 @@ describe("PhysualizerFeed players", () => {
     expect(feed.chosenPlayer).toBeNull();
   });
 
+  it("keeps the last choice sent, whatever order the answers come in", async () => {
+    const { feed, sockets } = playerSetup();
+    feed.start();
+    sockets[0]!.open();
+    sockets[0]!.text(server["hello with players"]);
+    const first = feed.selectPlayer("attic");
+    const second = feed.selectPlayer("kitchen");
+    sockets[0]!.text({ ...server["result player select"], id: "r2" });
+    await second;
+    sockets[0]!.text({ type: "result", id: "r1", ok: true, data: { player_id: "attic", name: "attic" } });
+    await first;
+    expect(feed.chosenPlayer).toBe("kitchen");
+  });
+
   it("keeps the player when the server refuses it", async () => {
     const { feed, sockets } = playerSetup();
     feed.start();
@@ -619,13 +633,13 @@ describe("PhysualizerFeed players", () => {
     await presets;
   });
 
-  it("tells when a chosen player is gone, only on a server that can choose", () => {
+  it("tells when a chosen player is gone, also one named in the hello to a server that can not choose", () => {
     const old = playerSetup("kitchen");
     old.feed.start();
     old.sockets[0]!.open();
     old.sockets[0]!.text(server["hello"]);
     old.sockets[0]!.text({ type: "error", code: "no_player", message: "No such player" });
-    expect(old.gone()).toBe(0);
+    expect(old.gone()).toBe(1);
     const { feed, sockets, gone } = playerSetup("kitchen");
     feed.start();
     sockets[0]!.open();

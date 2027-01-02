@@ -16,6 +16,7 @@ import { FixedStepLoop } from "./engine/loop";
 import { GpuTimer } from "./engine/gputimer";
 import { AdaptiveResolution } from "./engine/resolution";
 import { APP_VISUALIZER_TYPES, AppAudio, appBridge, appFollowing, appTrackShown } from "./feed/app";
+import { AppFollow } from "./feed/appFollow";
 import { FeedClient, type FeedState } from "./feed/client";
 import type { ServerClock } from "./feed/clock";
 import { clearsStream, idleStreamState, PhysualizerFeed, type PhysualizerFeedState, STATUS_DETAIL } from "./feed/physualizer";
@@ -362,6 +363,7 @@ async function main(): Promise<void> {
   let player: { readonly id: string; readonly name: string } | null = null;
   let physualizer: PhysualizerFeed | null = null;
   let syncPlayers = (): void => undefined;
+  let flushControls = (): void => undefined;
   let playersOffered = false;
   let playerMissing = false;
   let generation = 0;
@@ -433,8 +435,23 @@ async function main(): Promise<void> {
       void startFeed(t.t("token.refused"));
     }
   };
-  const appPlayer = appWatch !== null && flags.enabled("app_player");
-  const appIdleDetail = () => (serverStatus ? STATUS_DETAIL[serverStatus] : undefined) ?? "Waiting for playback";
+  const followApp = () => appFollowing(appWatch !== null, requested.player);
+  const follow =
+    appWatch && flags.enabled("app_player")
+      ? new AppFollow({
+          following: followApp,
+          onChange: () => {
+            showPlaying();
+            flushControls();
+          },
+        })
+      : null;
+  const followHidden = () => follow?.view === "hidden";
+  const shownStatus = () => (followHidden() ? null : serverStatus);
+  const appIdleDetail = () => {
+    const status = shownStatus();
+    return (status ? STATUS_DETAIL[status] : undefined) ?? "Waiting for playback";
+  };
   const appAudio = appWatch
     ? new AppAudio(
         appWatch,
@@ -453,11 +470,12 @@ async function main(): Promise<void> {
             onState("waiting", appIdleDetail());
             showPlaying();
           },
-          ...(appPlayer
+          ...(follow
             ? {
-                onWatchedPlayer: () => {
-                  followWatched();
+                onWatchedPlayer: (id: string | null) => {
+                  follow.announce(id);
                   showPlaying();
+                  flushControls();
                 },
               }
             : {}),
@@ -470,32 +488,16 @@ async function main(): Promise<void> {
   let playingCount: number | null = null;
   let controlConnected = false;
   let playingShown: boolean | null = null;
-  const watchedPlayer = () => (appPlayer && appAudio && appFollowing(true, requested.player) ? appAudio.watched : undefined);
-  const trackShown = () =>
-    appTrackShown({
-      following: appFollowing(appAudio !== null, requested.player),
+  const trackShown = () => {
+    const view = follow?.view ?? "rule";
+    if (view !== "rule") return view === "shown";
+    return appTrackShown({
+      following: followApp(),
       connected: controlConnected,
       playing: playingCount,
       lastFrameUs: appAudio?.lastFrameUs ?? null,
       nowUs: performance.now() * 1000,
-      watched: watchedPlayer(),
-      shown: player?.id ?? null,
     });
-  let selectingWatched: PhysualizerFeed | null = null;
-  const followWatched = () => {
-    const watched = watchedPlayer();
-    const client = physualizer;
-    if (typeof watched !== "string" || !client || feed !== client || selectingWatched === client || client.chosenPlayer === watched) return;
-    selectingWatched = client;
-    client.selectPlayer(watched).then(
-      () => {
-        if (selectingWatched === client) selectingWatched = null;
-        followWatched();
-      },
-      () => {
-        if (selectingWatched === client) selectingWatched = null;
-      },
-    );
   };
   const showTrack = () => {
     const track = trackShown() ? serverTrack : null;
@@ -516,18 +518,26 @@ async function main(): Promise<void> {
     playingShown = trackShown();
     showTrack();
     showArtwork();
+    if (appAudio && feedState === "waiting") board.set("feed", feedStatus("waiting", appIdleDetail(), streamedBefore));
+  };
+  const stopApp = () => {
+    appAudio?.stop();
+    follow?.restartWatch();
+    showPlaying();
   };
   const watchApp = (next: string | null) => {
     if (!appAudio) return;
-    showPlaying();
     resetStream();
     if (document.visibilityState === "hidden") appAudio.stop();
     else appAudio.watch(next);
+    follow?.restartWatch();
+    showPlaying();
   };
   const restartFeed = () => {
     const previous = feed;
     feed = null;
     previous?.stop();
+    follow?.attach(null);
     player = null;
     resetStream();
     watchApp(requested.player);
@@ -600,7 +610,7 @@ async function main(): Promise<void> {
       const client: PhysualizerFeed = new PhysualizerFeed({
         ...feedTransport(),
         token: needsToken ? token : null,
-        player: requested.player ?? watchedPlayer() ?? null,
+        player: requested.player,
         audio: !appAudio,
         features: serverFeatureTypes(flags),
         handlers: {
@@ -628,6 +638,7 @@ async function main(): Promise<void> {
           onConnection: (connected) => {
             if (feed !== client) return;
             controlConnected = connected;
+            follow?.connection(connected);
             if (!connected) playingCount = null;
             showPlaying();
           },
@@ -638,22 +649,29 @@ async function main(): Promise<void> {
           },
           onPlayer: (id, name) => {
             if (feed !== client) return;
-            const moved = watchedPlayer() !== undefined && id !== player?.id;
             player = { id, name };
             if (id === requested.player) playerMissing = false;
-            if (!moved) return;
-            serverTrack = null;
-            serverArtwork = null;
+            if (!follow) return;
+            if (follow.told && follow.confirmed !== id) {
+              serverTrack = null;
+              serverArtwork = null;
+              serverStatus = null;
+            }
+            follow.attached(id);
             showPlaying();
+            flushControls();
           },
           onPlayerGone: () => {
             if (feed !== client) return;
-            if (watchedPlayer() !== undefined) {
+            if (followApp()) {
+              if (!follow) return;
+              follow.gone();
               player = null;
               showPlaying();
+              flushControls();
               return;
             }
-            if (!flags.enabled("player_picker") || requested.player === context.player) return;
+            if (!flags.enabled("player_picker") || !client.supportsPlayers || requested.player === context.player) return;
             player = null;
             playerMissing = true;
             void client.followForNow().catch(() => undefined);
@@ -695,6 +713,7 @@ async function main(): Promise<void> {
       });
       store = flags.enabled("preset_store") ? new PresetApi(client) : null;
       client.report(capabilityReport(gl, environment));
+      follow?.attach(client);
       feed = client;
       physualizer = client;
       client.start();
@@ -730,7 +749,7 @@ async function main(): Promise<void> {
     onState("connecting");
     watchApp(requested.player);
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "hidden") appAudio.stop();
+      if (document.visibilityState === "hidden") stopApp();
       else if (!appAudio.watching) watchApp(requested.player);
     });
   }
@@ -779,7 +798,6 @@ async function main(): Promise<void> {
         return chrome;
     }
   };
-  let flushControls = (): void => undefined;
   const releasePanel = () => {
     const current = panel;
     if (!current) return;
@@ -822,8 +840,8 @@ async function main(): Promise<void> {
     if (!store || !displayLoaded || context.player) return;
     const next = pinnedPlayer ? null : (player?.id ?? null);
     if (!pinnedPlayer && !next) return;
-    saveDisplay({ player_id: next })
-      .then(() => {
+    const pin = () =>
+      saveDisplay({ player_id: next }).then(() => {
         pinnedPlayer = next;
         storePlayerHint(storage, next);
         if (!next) switchPlayer(null);
@@ -832,10 +850,11 @@ async function main(): Promise<void> {
           watchApp(next);
         }
         flushControls();
-      })
-      .catch(() => undefined);
+      });
+    (follow ? follow.manual(pin) : pin()).catch(() => undefined);
   };
-  const pickPlayer = async (next: string | null) => {
+  const pickPlayer = (next: string | null) => (follow ? follow.manual(() => choosePicked(next)) : choosePicked(next));
+  const choosePicked = async (next: string | null) => {
     const client = physualizer;
     if (!client || feed !== client) throw new Error(t.t("status.stopped"));
     await client.selectPlayer(next);
@@ -1233,7 +1252,7 @@ async function main(): Promise<void> {
   let lastDownbeat = 0;
   let controlsShown = false;
   const streamState = (): StreamState => {
-    if (feedState !== "streaming") return idleStreamState(serverStatus);
+    if (feedState !== "streaming") return idleStreamState(shownStatus());
     return features.levels.rms.slow < 0.01 ? "silence" : "playing";
   };
   const updateControls = (nowMs: number) => {
@@ -1259,7 +1278,7 @@ async function main(): Promise<void> {
       safe: safeAvailable || safeLocked ? safe : null,
       safeLocked,
       paused,
-      player: player?.name ?? null,
+      player: followHidden() ? null : (player?.name ?? null),
       pinned: context.player ? null : playersOffered ? requested.player !== null : store && displayLoaded ? pinnedPlayer !== null : null,
       chooser: playersOffered,
       playerMissing,

@@ -114,35 +114,6 @@ describe("appFollowing", () => {
   });
 });
 
-describe("appTrackShown with the app's watched player", () => {
-  const told = { following: true, connected: true, playing: 3, lastFrameUs: null, nowUs: 10_000_000, watched: "attic", shown: "attic" };
-
-  it("shows the watched player's track while the controls show that player, however many play and without audio", () => {
-    expect(appTrackShown(told)).toBe(true);
-    expect(appTrackShown({ ...told, playing: 0 })).toBe(true);
-    expect(appTrackShown({ ...told, playing: null })).toBe(true);
-  });
-
-  it("hides it without the controls, on another player, or without a watched player", () => {
-    expect(appTrackShown({ ...told, connected: false })).toBe(false);
-    expect(appTrackShown({ ...told, shown: "kitchen" })).toBe(false);
-    expect(appTrackShown({ ...told, shown: null })).toBe(false);
-    expect(appTrackShown({ ...told, watched: null, shown: null })).toBe(false);
-    expect(appTrackShown({ ...told, watched: null })).toBe(false);
-  });
-
-  it("keeps the one playing rule until the app names a player", () => {
-    const untold = { ...told, watched: undefined, playing: 1, lastFrameUs: 9_500_000 };
-    expect(appTrackShown(untold)).toBe(true);
-    expect(appTrackShown({ ...untold, playing: 2 })).toBe(false);
-    expect(appTrackShown({ ...untold, lastFrameUs: null })).toBe(false);
-  });
-
-  it("always shows a chosen player's track", () => {
-    expect(appTrackShown({ ...told, following: false, connected: false, watched: null })).toBe(true);
-  });
-});
-
 function manualBridge() {
   const watches: ((frame: unknown) => void)[] = [];
   const bridge = appBridge({ musicAssistant: { watchVisualizer: (_options: unknown, onFrame: (frame: unknown) => void) => (watches.push(onFrame), () => undefined) } })!;
