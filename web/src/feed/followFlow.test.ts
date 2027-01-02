@@ -144,6 +144,19 @@ describe("following the app's player over the controls", () => {
     expect(follow.view).toBe("hidden");
   });
 
+  it("pins the watched player once when the server only happened to follow it", async () => {
+    const { follow, selects, lastId, attach, answer } = world();
+    attach("kitchen");
+    follow.announce("kitchen");
+    expect(follow.view).toBe("shown");
+    expect(selects().map((message) => message["player_id"])).toEqual(["kitchen"]);
+    answer(lastId(), "kitchen");
+    await settle();
+    attach("kitchen");
+    follow.announce("kitchen");
+    expect(selects()).toHaveLength(1);
+  });
+
   it("asks for a missing chosen player again on reconnect and stops missing it once the server attaches it", async () => {
     vi.useFakeTimers();
     try {

@@ -8,6 +8,7 @@ export function transientFailure(error: unknown): boolean {
 }
 
 export interface FollowControl {
+  readonly acceptedPlayer: string | null;
   selectPlayer(player: string | null): Promise<void>;
 }
 
@@ -135,7 +136,7 @@ export class AppFollow {
     const control = this.control;
     if (typeof target !== "string" || !control || !this.connected || this.manualRuns > 0 || this.selecting) return;
     if (!this.options.following() || target === this.refused) return;
-    if (this.confirmedId === target) return;
+    if (this.confirmedId === target && control.acceptedPlayer === target) return;
     this.stopRetry();
     this.selecting = true;
     const selection = ++this.selection;

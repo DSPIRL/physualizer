@@ -10,11 +10,19 @@ interface Pending {
 class FakeControl implements FollowControl {
   readonly pending: Pending[] = [];
   readonly sent: (string | null)[] = [];
+  acceptedPlayer: string | null = null;
 
   selectPlayer(player: string | null): Promise<void> {
     this.sent.push(player);
     return new Promise((resolve, reject) => {
-      this.pending.push({ player, resolve, reject: (code) => reject(Object.assign(new Error(code), { code })) });
+      this.pending.push({
+        player,
+        resolve: () => {
+          this.acceptedPlayer = player;
+          resolve();
+        },
+        reject: (code) => reject(Object.assign(new Error(code), { code })),
+      });
     });
   }
 
@@ -411,6 +419,32 @@ describe("AppFollow", () => {
     follows(false);
     follow.announce("kitchen");
     expect(follow.pinnable).toBe(true);
+  });
+
+  it("pins a watched player the server only happened to follow, once", async () => {
+    const { follow, control } = setup();
+    follow.attached("attic");
+    follow.announce("attic");
+    expect(follow.view).toBe("shown");
+    expect(control.sent).toEqual(["attic"]);
+    control.answer();
+    await settle();
+    follow.attached("attic");
+    follow.announce("attic");
+    expect(control.sent).toEqual(["attic"]);
+  });
+
+  it("does not send the choice again when the server took it but attached no player", async () => {
+    const { follow, control } = setup();
+    follow.announce("attic");
+    control.answer();
+    await settle();
+    follow.announce(null);
+    follow.announce("attic");
+    expect(control.sent).toEqual(["attic", "attic"]);
+    control.answer();
+    await settle();
+    expect(control.sent).toEqual(["attic", "attic"]);
   });
 
   it("tells about changes that come later", async () => {
