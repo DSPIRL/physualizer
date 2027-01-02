@@ -663,7 +663,10 @@ async function main(): Promise<void> {
         pick: playerPick,
         onAttached: (id, name, moved) => {
           player = { id, name };
-          if (id === requested.player) playerMissing = false;
+          if (id === requested.player && playerMissing) {
+            playerMissing = false;
+            rewatch();
+          }
           if (moved) {
             serverTrack = null;
             serverArtwork = null;

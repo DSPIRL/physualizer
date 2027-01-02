@@ -157,6 +157,22 @@ describe("following the app's player over the controls", () => {
     expect(selects()).toHaveLength(1);
   });
 
+  it("lets a followed stand-in go while a chosen player is missing, without falling back again", async () => {
+    const { feed, log, socket, attach, lose, selects } = world({ following: false, player: "attic" });
+    attach("attic");
+    lose("attic");
+    socket.text({ ...server["result player follow"], id: selects().at(-1)!["id"] });
+    await Promise.resolve();
+    attach("kitchen");
+    const sent = selects().length;
+    socket.text({ type: "status", state: "no_player" });
+    await settle();
+    expect(log.filter((entry) => entry.startsWith("fallback"))).toEqual(["fallback attic"]);
+    expect(log.at(-1)).toBe("detached");
+    expect(selects()).toHaveLength(sent);
+    expect(feed.chosenPlayer).toBe("attic");
+  });
+
   it("asks for a missing chosen player again on reconnect and stops missing it once the server attaches it", async () => {
     vi.useFakeTimers();
     try {
