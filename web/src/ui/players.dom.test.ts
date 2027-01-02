@@ -9,7 +9,7 @@ const t = createTranslator({ url: "en", storage: null, languages: [] });
 const KITCHEN: PlayerEntry = { playerId: "kitchen", name: "Kitchen", playing: true };
 const OFFICE: PlayerEntry = { playerId: "office", name: "Office", playing: false };
 
-function chooser(options: { players?: PlayerEntry[]; current?: string | null; locked?: boolean; fail?: boolean; forget?: boolean; followApp?: boolean } = {}) {
+function chooser(options: { players?: PlayerEntry[]; current?: string | null; locked?: boolean; fail?: boolean; failCode?: string; forget?: boolean; followApp?: boolean } = {}) {
   let current = options.current ?? null;
   let players = options.players ?? [KITCHEN, OFFICE];
   const chosen: (string | null)[] = [];
@@ -26,7 +26,7 @@ function chooser(options: { players?: PlayerEntry[]; current?: string | null; lo
     },
     onChoose: async (id) => {
       chosen.push(id);
-      if (options.fail) throw new Error("nope");
+      if (options.fail) throw Object.assign(new Error("nope"), options.failCode ? { code: options.failCode } : {});
       current = id;
       return !options.forget;
     },
@@ -119,6 +119,14 @@ describe("PlayerChooser", () => {
     expect(chosen).toEqual(["kitchen"]);
     expect(radios()[0]!.checked).toBe(true);
     expect(panel.element.querySelector("[role=status]")?.textContent).toBe(t.t("players.choose_failed", "nope"));
+  });
+
+  it("says nothing when a later choice overtook the switch", async () => {
+    const { panel, radios } = chooser({ fail: true, failCode: "superseded" });
+    await settle();
+    radios()[1]!.click();
+    await settle();
+    expect(panel.element.querySelector("[role=status]")?.textContent).toBe("");
   });
 
   it("updates the list while open and stops when closed", async () => {

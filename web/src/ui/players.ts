@@ -197,7 +197,7 @@ export class PlayerChooser {
       const remembered = await this.options.onChoose(playerId);
       this.message.textContent = remembered ? "" : t.t("players.not_remembered");
     } catch (error) {
-      this.message.textContent = t.t("players.choose_failed", errorText(error));
+      this.message.textContent = overtaken(error) ? "" : t.t("players.choose_failed", errorText(error));
     } finally {
       this.busy = false;
       this.signature = null;
@@ -208,6 +208,10 @@ export class PlayerChooser {
 
 function rowKey(playerId: string | null): string {
   return playerId === null ? "" : `p:${playerId}`;
+}
+
+function overtaken(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "superseded";
 }
 
 function errorText(error: unknown): string {
