@@ -168,6 +168,7 @@ export type ServerMessage =
       readonly message: string;
       readonly supported: readonly number[];
       readonly serverVersion: string | null;
+      readonly playerId: string | null;
     }
   | { readonly type: "result"; readonly id: RequestId | null; readonly ok: true; readonly data: unknown }
   | { readonly type: "result"; readonly id: RequestId | null; readonly ok: false; readonly error: ResultError }
@@ -401,6 +402,7 @@ export function parseMessage(raw: string): ServerMessage | null {
         message: stringOrNull(body["message"]) ?? "",
         supported: versions(body["supported"]),
         serverVersion: stringOrNull(body["server_version"]),
+        playerId: stringOrNull(body["player_id"]),
       };
     case "result": {
       const id = requestIdOrNull(body["id"]);

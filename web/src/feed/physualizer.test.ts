@@ -515,6 +515,7 @@ describe("PhysualizerFeed players", () => {
   function playerSetup(player: string | null = null) {
     const sockets: FakeSocket[] = [];
     let gone = 0;
+    const goneFor: (string | null)[] = [];
     const playing: number[] = [];
     const connections: boolean[] = [];
     const feed = new PhysualizerFeed({
@@ -528,10 +529,14 @@ describe("PhysualizerFeed players", () => {
       },
       nowUs: () => 1_000,
       random: () => 0.5,
-      handlers: { onPlayerGone: () => gone++, onPlaying: (count) => playing.push(count), onConnection: (connected) => connections.push(connected) },
+      handlers: {
+        onPlayerGone: (player) => {
+          gone++;
+          goneFor.push(player);
+        }, onPlaying: (count) => playing.push(count), onConnection: (connected) => connections.push(connected) },
     });
     const requests = (socket: FakeSocket) => socket.sent.filter((m) => typeof m["id"] === "string");
-    return { feed, sockets, requests, gone: () => gone, playing, connections };
+    return { feed, sockets, requests, gone: () => gone, goneFor, playing, connections };
   }
 
   it("says when the controls connect and when they are lost", () => {
@@ -591,6 +596,48 @@ describe("PhysualizerFeed players", () => {
     sockets[1]!.text({ ...server["result player follow"], id: "r3" });
     await followed;
     expect(feed.chosenPlayer).toBeNull();
+  });
+
+  it.each([
+    ["a chosen player", "attic"],
+    ["following", null],
+  ])("tells at once that the player just chosen from %s is gone, when its attach, answer and loss come in one batch", async (_from, start) => {
+    const { feed, sockets, goneFor } = playerSetup(start);
+    feed.start();
+    sockets[0]!.open();
+    sockets[0]!.text(server["hello with players"]);
+    const chosen = feed.selectPlayer("kitchen");
+    const id = sockets[0]!.sent.at(-1)!["id"];
+    sockets[0]!.text({ type: "player", player_id: "kitchen", name: "Kitchen" });
+    sockets[0]!.text({ ...server["result player select"], id });
+    expect(feed.chosenPlayer).toBe("kitchen");
+    sockets[0]!.text(server["player gone"]);
+    expect(goneFor).toEqual(["kitchen"]);
+    await chosen;
+  });
+
+  it("ignores the loss of a player the controls already left", async () => {
+    const { feed, sockets, goneFor } = playerSetup("attic");
+    feed.start();
+    sockets[0]!.open();
+    sockets[0]!.text(server["hello with players"]);
+    const chosen = feed.selectPlayer("kitchen");
+    const id = sockets[0]!.sent.at(-1)!["id"];
+    sockets[0]!.text({ ...server["result player select"], id });
+    sockets[0]!.text({ ...server["player gone"], player_id: "attic" });
+    await chosen;
+    expect(goneFor).toEqual([]);
+    sockets[0]!.text(server["player gone"]);
+    expect(goneFor).toEqual(["kitchen"]);
+  });
+
+  it("takes a loss without a player from an older server as the chosen player's", () => {
+    const { feed, sockets, goneFor } = playerSetup("attic");
+    feed.start();
+    sockets[0]!.open();
+    sockets[0]!.text(server["hello with players"]);
+    sockets[0]!.text(server["no player"]);
+    expect(goneFor).toEqual(["attic"]);
   });
 
   it("keeps the last choice sent, whatever order the answers come in", async () => {

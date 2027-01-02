@@ -42,7 +42,7 @@ export interface PhysualizerHandlers {
   onPlayer?(playerId: string, name: string): void;
   onPlaying?(count: number): void;
   onConnection?(connected: boolean): void;
-  onPlayerGone?(): void;
+  onPlayerGone?(player: string | null): void;
   onStatus?(state: string): void;
   onStreamReset?(generation: number | null): void;
   onState?(state: PhysualizerFeedState, detail?: string): void;
@@ -84,6 +84,7 @@ interface PendingRequest {
   readonly resolve: (data: unknown) => void;
   readonly reject: (error: RequestFailure) => void;
   readonly timer: ReturnType<typeof setTimeout>;
+  readonly answered?: () => void;
   sent: boolean;
 }
 
@@ -203,10 +204,11 @@ export class PhysualizerFeed {
 
   async selectPlayer(playerId: string | null): Promise<void> {
     const selection = ++this.selections;
-    await this.request("player/select", { player_id: playerId });
-    if (selection !== this.selections) return;
-    this.player = playerId;
-    this.fallenBack = false;
+    await this.request("player/select", { player_id: playerId }, undefined, () => {
+      if (selection !== this.selections) return;
+      this.player = playerId;
+      this.fallenBack = false;
+    });
   }
 
   refresh(): void {
@@ -219,7 +221,7 @@ export class PhysualizerFeed {
     return this.request("player/select", { player_id: null });
   }
 
-  request(type: RequestType, fields: Readonly<Record<string, unknown>> = {}, timeoutMs?: number): Promise<unknown> {
+  request(type: RequestType, fields: Readonly<Record<string, unknown>> = {}, timeoutMs?: number, answered?: () => void): Promise<unknown> {
     if (!this.running) return Promise.reject(new RequestFailure("stopped", "The display is not connected"));
     const extension = requestExtension(type);
     if (this.extensions && !this.extensions.includes(extension)) return Promise.reject(unsupported(extension));
@@ -230,7 +232,7 @@ export class PhysualizerFeed {
         this.pending.delete(id);
         reject(new RequestFailure("timeout", "The server did not answer in time"));
       }, timeoutMs ?? this.options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS);
-      const entry: PendingRequest = { message: clientRequest(type, id, fields), extension, resolve, reject, timer, sent: false };
+      const entry: PendingRequest = { message: clientRequest(type, id, fields), extension, resolve, reject, timer, sent: false, ...(answered ? { answered } : {}) };
       this.pending.set(id, entry);
       if (this.greeted) this.sendRequest(entry);
     });
@@ -256,7 +258,10 @@ export class PhysualizerFeed {
     if (!entry || id === null) return;
     clearTimeout(entry.timer);
     this.pending.delete(id);
-    if (outcome.ok) entry.resolve(outcome.data);
+    if (outcome.ok) {
+      entry.answered?.();
+      entry.resolve(outcome.data);
+    }
     else entry.reject(new RequestFailure(outcome.code, outcome.message));
   }
 
@@ -388,7 +393,7 @@ export class PhysualizerFeed {
           this.setState("incompatible", incompatibleDetail(message.supported, message.serverVersion));
         } else {
           this.setState("waiting", message.message || message.code);
-          if (message.code === "no_player" && this.player !== null && !this.fallenBack) handlers.onPlayerGone?.();
+          if (message.code === "no_player" && this.player !== null && !this.fallenBack && (message.playerId ?? this.player) === this.player) handlers.onPlayerGone?.(this.player);
         }
         break;
       case "result":
