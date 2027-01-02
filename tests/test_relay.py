@@ -703,6 +703,43 @@ async def test_the_last_player_choice_wins(
         await viewer.close()
 
 
+@pytest.mark.usefixtures("players", "quick_follow")
+async def test_a_refused_choice_does_not_overtake_a_valid_one(
+    mass: MusicAssistant,
+    relay_url: str,
+    session: aiohttp.ClientSession,
+    token: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A choice of a player that can not be viewed leaves the valid choice before it standing."""
+    relay = cast("Any", mass.get_provider(DOMAIN))._relay
+    acquire = relay.taps.acquire
+
+    async def slow_acquire(player_id: str) -> Any:
+        if player_id == "attic":
+            await asyncio.sleep(0.3)
+        return await acquire(player_id)
+
+    monkeypatch.setattr(relay.taps, "acquire", slow_acquire)
+    viewer = await _viewer(session, relay_url, token)
+    try:
+        await _send(viewer, **{**CLIENT["player select"], "id": "r1", "player_id": "attic"})
+        await _send(viewer, **{**CLIENT["player select"], "id": "r2", "player_id": "gone"})
+        await _send(viewer, **{**CLIENT["player select"], "id": "r3", "player_id": 7})
+        results: dict[str, dict[str, Any]] = {}
+        while len(results) < 3:
+            reply = await _next_text(viewer)
+            if reply["type"] == "result":
+                results[reply["id"]] = reply
+        assert results["r1"]["data"] == {"player_id": "attic", "name": "attic"}
+        assert results["r2"]["error"]["code"] == "no_player"
+        assert results["r3"]["error"]["code"] == "no_player"
+        (viewing,) = relay._sessions
+        assert viewing.tap.player_id == "attic"
+    finally:
+        await viewer.close()
+
+
 @pytest.mark.usefixtures("quick_follow")
 async def test_chosen_player_that_disappears_is_reported(
     relay_url: str,

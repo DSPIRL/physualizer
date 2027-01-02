@@ -634,6 +634,7 @@ class Session:
         self.hello_seconds: float = HANDSHAKE_TIMEOUT
         self._tasks: list[asyncio.Task[None]] = []
         self._moving = asyncio.Lock()
+        self._arrivals = 0
         self._selection = 0
 
     async def run(self) -> None:
@@ -720,8 +721,8 @@ class Session:
             later choice came first.
         """
         if kind == "player/select":
-            self._selection += 1
-        ticket = self._selection
+            self._arrivals += 1
+        ticket = self._arrivals
         if not self.relay.players_enabled():
             raise StoreError("unsupported", "Choosing a player is turned off")
         if not self.greeted:
@@ -733,6 +734,7 @@ class Session:
             return {"players": self.relay.viewable_players(user)}
         query = data.get("player_id")
         if query is None or query == "":
+            self._selection = max(self._selection, ticket)
             async with self._moving:
                 self._still_chosen(ticket)
                 self.auto = True
@@ -745,6 +747,7 @@ class Session:
         player_id = self.relay.resolve_player(query, user) if isinstance(query, str) else None
         if player_id is None:
             raise StoreError("no_player", "No such player")
+        self._selection = max(self._selection, ticket)
         async with self._moving:
             self._still_chosen(ticket)
             self.auto = False
@@ -757,7 +760,7 @@ class Session:
         Refuse a player choice that a later one came after, so the last one the viewer sent wins.
 
         :param ticket: The number of choices the viewer had sent with this one.
-        :raises StoreError: If the viewer sent another choice since.
+        :raises StoreError: If the viewer sent another valid choice since.
         """
         if ticket != self._selection:
             raise StoreError("superseded", "Another player was chosen since")
