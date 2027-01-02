@@ -190,16 +190,15 @@ describe("AppFollow", () => {
     expect(control.sent).toEqual([null, "kitchen"]);
   });
 
-  it("puts the controls back on the watched player after a failed manual pick, and goes on following", async () => {
+  it("stays on the player the server still holds after a failed manual pick, and goes on following", async () => {
     const { follow, control } = await onPlayer("attic");
     const picked = follow.manual(() => control.selectPlayer("cellar"));
     control.answer("no_player");
     await expect(picked).rejects.toThrow("no_player");
-    expect(control.sent).toEqual(["attic", "cellar", "attic"]);
-    control.answer();
-    await settle();
+    expect(control.sent).toEqual(["attic", "cellar"]);
+    expect(follow.view).toBe("shown");
     follow.announce("kitchen");
-    expect(control.sent).toEqual(["attic", "cellar", "attic", "kitchen"]);
+    expect(control.sent).toEqual(["attic", "cellar", "kitchen"]);
   });
 
   it("retries after a transient failure, on a timer and on reconnect", async () => {

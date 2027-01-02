@@ -16,7 +16,7 @@ import { FixedStepLoop } from "./engine/loop";
 import { GpuTimer } from "./engine/gputimer";
 import { AdaptiveResolution } from "./engine/resolution";
 import { APP_VISUALIZER_TYPES, AppAudio, appBridge, appFollowing, appTrackShown, appWatchTarget } from "./feed/app";
-import { AppFollow } from "./feed/appFollow";
+import { AppFollow, controlEvents } from "./feed/appFollow";
 import { PlayerPick } from "./feed/playerPick";
 import { FeedClient, type FeedState } from "./feed/client";
 import type { ServerClock } from "./feed/clock";
@@ -539,17 +539,8 @@ async function main(): Promise<void> {
   };
   const playerGone = () => {
     const client = physualizer;
-    if (!client || feed !== client) return;
-    if (followApp()) {
-      if (!follow) return;
-      follow.gone();
-      player = null;
-      showPlaying();
-      flushControls();
-      return;
-    }
+    if (!client || feed !== client || followApp()) return;
     if (!flags.enabled("player_picker") || !client.supportsPlayers || requested.player === context.player) return;
-    player = null;
     playerMissing = true;
     void client.followForNow().catch(() => undefined);
     watchApp(appTarget());
@@ -667,6 +658,27 @@ async function main(): Promise<void> {
       playingCount = null;
       controlConnected = false;
       artwork.clear();
+      const events = controlEvents({
+        follow,
+        pick: playerPick,
+        onAttached: (id, name, moved) => {
+          player = { id, name };
+          if (id === requested.player) playerMissing = false;
+          if (moved) {
+            serverTrack = null;
+            serverArtwork = null;
+            serverStatus = null;
+          }
+          if (!follow) return;
+          showPlaying();
+          flushControls();
+        },
+        onDetached: () => {
+          player = null;
+          showPlaying();
+          flushControls();
+        },
+      });
       const client: PhysualizerFeed = new PhysualizerFeed({
         ...feedTransport(),
         token: needsToken ? token : null,
@@ -698,7 +710,7 @@ async function main(): Promise<void> {
           onConnection: (connected) => {
             if (feed !== client) return;
             controlConnected = connected;
-            follow?.connection(connected);
+            events.onConnection(connected);
             if (!connected) playingCount = null;
             showPlaying();
             flushControls();
@@ -709,20 +721,10 @@ async function main(): Promise<void> {
             if (appAudio && feedState !== "streaming") onState("waiting", appIdleDetail());
           },
           onPlayer: (id, name) => {
-            if (feed !== client) return;
-            player = { id, name };
-            if (id === requested.player) playerMissing = false;
-            if (!follow) return;
-            if (follow.attached(id)) {
-              serverTrack = null;
-              serverArtwork = null;
-              serverStatus = null;
-            }
-            showPlaying();
-            flushControls();
+            if (feed === client) events.onPlayer(id, name);
           },
           onPlayerGone: (gone, chosen) => {
-            if (feed === client && chosen) playerPick.gone(gone);
+            if (feed === client) events.onPlayerGone(gone, chosen);
           },
           ...(appAudio ? {} : { onStreamReset: resetStream }),
           onState: (state, detail) => {

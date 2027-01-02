@@ -26,7 +26,6 @@ export class AppFollow {
   private control: FollowControl | null = null;
   private connected = false;
   private confirmedId: string | null = null;
-  private pinned: string | null = null;
   private refused: string | null = null;
   private announcement = 0;
   private selection = 0;
@@ -68,7 +67,6 @@ export class AppFollow {
     this.control = control;
     this.connected = false;
     this.confirmedId = null;
-    this.pinned = null;
     this.refused = null;
     this.invalidate();
   }
@@ -90,7 +88,6 @@ export class AppFollow {
   connection(connected: boolean): void {
     this.connected = connected;
     this.confirmedId = null;
-    this.pinned = null;
     this.invalidate();
     this.reconcile();
   }
@@ -104,7 +101,7 @@ export class AppFollow {
 
   gone(): void {
     this.confirmedId = null;
-    this.pinned = null;
+    this.invalidate();
     this.reconcile();
   }
 
@@ -116,7 +113,6 @@ export class AppFollow {
       return await run();
     } finally {
       this.manualRuns--;
-      this.pinned = null;
       this.reconcile();
       this.options.onChange();
     }
@@ -139,10 +135,9 @@ export class AppFollow {
     const control = this.control;
     if (typeof target !== "string" || !control || !this.connected || this.manualRuns > 0 || this.selecting) return;
     if (!this.options.following() || target === this.refused) return;
-    if (this.pinned === target && (this.confirmedId === target || this.confirmedId === null)) return;
+    if (this.confirmedId === target) return;
     this.stopRetry();
     this.selecting = true;
-    this.pinned = null;
     const selection = ++this.selection;
     const announcement = this.announcement;
     const current = () => this.watchedId === target && this.announcement === announcement;
@@ -150,8 +145,7 @@ export class AppFollow {
       () => {
         if (selection !== this.selection) return;
         this.selecting = false;
-        if (current()) this.pinned = target;
-        this.reconcile();
+        if (!current()) this.reconcile();
         this.options.onChange();
       },
       (error: unknown) => {
@@ -168,4 +162,29 @@ export class AppFollow {
       },
     );
   }
+}
+
+export interface ControlEventsOptions {
+  readonly follow: AppFollow | null;
+  readonly pick: { gone(player: string | null): void };
+  readonly onAttached: (id: string, name: string, moved: boolean) => void;
+  readonly onDetached: () => void;
+}
+
+export interface ControlEvents {
+  onPlayer(id: string, name: string): void;
+  onPlayerGone(player: string, chosen: boolean): void;
+  onConnection(connected: boolean): void;
+}
+
+export function controlEvents({ follow, pick, onAttached, onDetached }: ControlEventsOptions): ControlEvents {
+  return {
+    onPlayer: (id, name) => onAttached(id, name, follow?.attached(id) ?? false),
+    onPlayerGone: (player, chosen) => {
+      follow?.gone();
+      onDetached();
+      if (chosen) pick.gone(player);
+    },
+    onConnection: (connected) => follow?.connection(connected),
+  };
 }
