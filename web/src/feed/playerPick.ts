@@ -35,12 +35,13 @@ export class PlayerPick {
       if (this.settle(generation)) this.options.onGone(this.options.chosen());
       throw error;
     }
-    if (generation !== this.generation) throw Object.assign(new Error("The display reconnected"), { code: "superseded" });
+    if (generation !== this.generation) throw replaced();
     const lost = this.settle(generation);
     if (!lost) this.options.found();
     this.options.apply(next);
     if (lost) this.options.onGone(next);
     const remembered = await this.options.remember(next);
+    if (generation !== this.generation) throw replaced();
     this.options.rewatch();
     return remembered;
   }
@@ -53,4 +54,8 @@ export class PlayerPick {
     this.missed = null;
     return this.options.chosen() === missed.player;
   }
+}
+
+function replaced(): Error {
+  return Object.assign(new Error("The display reconnected"), { code: "superseded" });
 }

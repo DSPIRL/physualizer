@@ -155,6 +155,17 @@ describe("PlayerPick", () => {
     expect(world.log).toEqual([]);
   });
 
+  it("does not watch the picked player when its client was replaced while the choice was saved", async () => {
+    const { world, pick, selects, saves } = setup("attic");
+    const picked = pick.pick("kitchen");
+    selects[0]!.resolve(undefined);
+    await settle();
+    pick.reset();
+    saves[0]!.resolve(true);
+    await expect(picked).rejects.toMatchObject({ code: "superseded" });
+    expect(world.log).toEqual([]);
+  });
+
   it("decides once overlapping picks have all settled", async () => {
     const { world, pick, selects, gone } = setup("attic");
     const one = pick.pick("kitchen");
