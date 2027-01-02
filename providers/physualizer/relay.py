@@ -702,7 +702,7 @@ class Session:
                 actor = await self.relay.actor(self.user_id)
                 payload = await asyncio.shield(self.relay.answer(actor, kind, data))
         except StoreError as err:
-            self.queue.push(result_error(rid, err.code, err.message, **err.details))
+            self.queue.push(result_error(rid, err.code, err.message))
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -746,8 +746,7 @@ class Session:
             return {"player_id": None}
         player_id = self.relay.resolve_player(query, user) if isinstance(query, str) else None
         if player_id is None:
-            about = {"player_id": query} if isinstance(query, str) else {}
-            raise StoreError("no_player", "No such player", **about)
+            raise StoreError("no_player", "No such player")
         self._selection = max(self._selection, ticket)
         async with self._moving:
             self._still_chosen(ticket)

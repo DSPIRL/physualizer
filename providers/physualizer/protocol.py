@@ -334,13 +334,12 @@ def result_ok(rid: str | int | None, data: Any) -> str:
     return message("result", id=rid, ok=True, data=data)
 
 
-def result_error(rid: str | int | None, code: str, text: str, **details: Any) -> str:
+def result_error(rid: str | int | None, code: str, text: str) -> str:
     """
     Return the failed reply to a request.
 
     :param rid: The request's id.
     :param code: A short machine-readable reason.
     :param text: A human-readable explanation.
-    :param details: More fields of the error, such as the player it is about.
     """
-    return message("result", id=rid, ok=False, error={"code": code, "message": text, **details})
+    return message("result", id=rid, ok=False, error={"code": code, "message": text})

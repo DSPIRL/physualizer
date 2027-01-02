@@ -62,18 +62,16 @@ DISPLAY_DEFAULTS: dict[str, Any] = {
 class StoreError(Exception):
     """A preset request that failed, with a code the client can act on."""
 
-    def __init__(self, code: str, message: str, **details: Any) -> None:
+    def __init__(self, code: str, message: str) -> None:
         """
         Initialize the error.
 
         :param code: A short machine-readable reason.
         :param message: A human-readable explanation.
-        :param details: More fields for the client, such as the player it is about.
         """
         super().__init__(message)
         self.code = code
         self.message = message
-        self.details = details
 
 
 @dataclass(frozen=True)

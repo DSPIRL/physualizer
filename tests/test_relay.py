@@ -511,11 +511,7 @@ async def test_players_list_follows_music_assistant_access(
         }
         refused = await _ask(narrow, **CLIENT["player select"])
         assert refused["ok"] is False
-        assert refused["error"] == {
-            "code": "no_player",
-            "message": "No such player",
-            "player_id": "kitchen",
-        }
+        assert refused["error"] == {"code": "no_player", "message": "No such player"}
         chosen = await _ask(viewer, **CLIENT["player select"])
         assert chosen["data"] == {"player_id": "kitchen", "name": "Kitchen"}
         followed = await _ask(viewer, **CLIENT["player follow"])

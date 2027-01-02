@@ -275,3 +275,10 @@ describe("waveformChannels", () => {
     expect(result.right).toBeUndefined();
   });
 });
+
+describe("no_player errors", () => {
+  it("name the player they are about, and none from an older server", () => {
+    expect(parseMessage(JSON.stringify(server["player gone"]))).toMatchObject({ type: "error", code: "no_player", playerId: "kitchen" });
+    expect(parseMessage(JSON.stringify(server["no player"]))).toMatchObject({ type: "error", code: "no_player", playerId: null });
+  });
+});
