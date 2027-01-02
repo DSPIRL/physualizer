@@ -42,7 +42,7 @@ export interface PhysualizerHandlers {
   onPlayer?(playerId: string, name: string): void;
   onPlaying?(count: number): void;
   onConnection?(connected: boolean): void;
-  onPlayerGone?(player: string | null): void;
+  onPlayerGone?(player: string, chosen: boolean): void;
   onStatus?(state: string): void;
   onStreamReset?(generation: number | null): void;
   onState?(state: PhysualizerFeedState, detail?: string): void;
@@ -151,7 +151,7 @@ export class PhysualizerFeed {
   private extensions: readonly string[] | null = null;
   private player: string | null;
   private fallenBack = false;
-  private selections = 0;
+  private attached: string | null = null;
   private requestCounter = 0;
   private readonly pending = new Map<RequestId, PendingRequest>();
   private readonly createSocket: (url: string) => SocketLike;
@@ -198,14 +198,16 @@ export class PhysualizerFeed {
     return this.player;
   }
 
+  get attachedPlayer(): string | null {
+    return this.attached;
+  }
+
   async listPlayers(): Promise<PlayerEntry[]> {
     return parsePlayers(await this.request("players/list"));
   }
 
   async selectPlayer(playerId: string | null): Promise<void> {
-    const selection = ++this.selections;
     await this.request("player/select", { player_id: playerId }, undefined, () => {
-      if (selection !== this.selections) return;
       this.player = playerId;
       this.fallenBack = false;
     });
@@ -216,9 +218,10 @@ export class PhysualizerFeed {
   }
 
   followForNow(): Promise<unknown> {
-    this.selections++;
     this.fallenBack = true;
-    return this.request("player/select", { player_id: null });
+    return this.request("player/select", { player_id: null }, undefined, () => {
+      this.player = null;
+    });
   }
 
   request(type: RequestType, fields: Readonly<Record<string, unknown>> = {}, timeoutMs?: number, answered?: () => void): Promise<unknown> {
@@ -273,10 +276,19 @@ export class PhysualizerFeed {
     }
   }
 
+  private lose(named: string | null): void {
+    const player = named ?? this.attached ?? this.player;
+    if (player === null || this.fallenBack) return;
+    if (player === this.attached) this.attached = null;
+    else if (this.attached !== null || player !== this.player) return;
+    this.options.handlers.onPlayerGone?.(player, true);
+  }
+
   private connect(): void {
     this.setState("connecting");
     this.greeted = false;
     this.fallenBack = false;
+    this.attached = null;
     const socket = this.createSocket(this.options.url);
     socket.binaryType = "arraybuffer";
     this.socket = socket;
@@ -354,12 +366,18 @@ export class PhysualizerFeed {
         this.clock.add(clockSample(message.clientUs, message.receivedUs, message.sentUs, this.nowUs()));
         break;
       case "player":
+        this.attached = message.playerId;
         handlers.onPlayer?.(message.playerId, message.name);
         break;
       case "playing":
         handlers.onPlaying?.(message.count);
         break;
       case "status":
+        if (message.state === "no_player" && this.attached !== null) {
+          const gone = this.attached;
+          this.attached = null;
+          handlers.onPlayerGone?.(gone, false);
+        }
         handlers.onStatus?.(message.state);
         if (message.state === "waiting_data" && this.generation !== null) {
           this.stalled = true;
@@ -393,7 +411,7 @@ export class PhysualizerFeed {
           this.setState("incompatible", incompatibleDetail(message.supported, message.serverVersion));
         } else {
           this.setState("waiting", message.message || message.code);
-          if (message.code === "no_player" && this.player !== null && !this.fallenBack && (message.playerId ?? this.player) === this.player) handlers.onPlayerGone?.(this.player);
+          if (message.code === "no_player") this.lose(message.playerId);
         }
         break;
       case "result":

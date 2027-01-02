@@ -721,8 +721,8 @@ async function main(): Promise<void> {
             showPlaying();
             flushControls();
           },
-          onPlayerGone: (gone) => {
-            if (feed === client) playerPick.gone(gone);
+          onPlayerGone: (gone, chosen) => {
+            if (feed === client && chosen) playerPick.gone(gone);
           },
           ...(appAudio ? {} : { onStreamReset: resetStream }),
           onState: (state, detail) => {

@@ -1,47 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fixtures from "../../../tests/fixtures/protocol_v2.json";
-import { AUTH_FAILED_CODE, type SocketLike } from "./client";
+import { AUTH_FAILED_CODE } from "./client";
 import { clearsStream, idleStreamState, PhysualizerFeed, type PhysualizerFeedState, RequestFailure } from "./physualizer";
 import { HANDSHAKE_TIMEOUT_CODE, PROTOCOL_MISMATCH_CODE } from "./protocol";
 import { physualizerFeedUrl } from "./url";
-
-class FakeSocket implements SocketLike {
-  binaryType: BinaryType = "blob";
-  onopen: ((event: Event) => void) | null = null;
-  onmessage: ((event: MessageEvent) => void) | null = null;
-  onclose: ((event: CloseEvent) => void) | null = null;
-  onerror: ((event: Event) => void) | null = null;
-  sent: Record<string, unknown>[] = [];
-  closed = false;
-
-  constructor(readonly url: string) {}
-
-  send(data: string): void {
-    this.sent.push(JSON.parse(data) as Record<string, unknown>);
-  }
-
-  close(): void {
-    this.closed = true;
-  }
-
-  open(): void {
-    this.onopen?.(new Event("open"));
-  }
-
-  text(message: unknown): void {
-    this.onmessage?.({ data: JSON.stringify(message) } as MessageEvent);
-  }
-
-  binary(hex: string): void {
-    const bytes = new Uint8Array(hex.length / 2);
-    for (let i = 0; i < bytes.length; i++) bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-    this.onmessage?.({ data: bytes.buffer } as MessageEvent);
-  }
-
-  remoteClose(code: number, reason = ""): void {
-    this.onclose?.({ code, reason } as CloseEvent);
-  }
-}
+import { FakeSocket } from "./socketTesting";
 
 const server = Object.fromEntries(fixtures.server.map((entry) => [entry.name, entry.message]));
 const binary = Object.fromEntries(fixtures.binary.map((entry) => [entry.name, entry.hex]));
@@ -631,6 +594,54 @@ describe("PhysualizerFeed players", () => {
     expect(goneFor).toEqual(["kitchen"]);
   });
 
+  it("reports the loss of the player the server last attached, whatever order overlapping choices were answered in", async () => {
+    const { feed, sockets, goneFor } = playerSetup("attic");
+    feed.start();
+    sockets[0]!.open();
+    sockets[0]!.text(server["hello with players"]);
+    sockets[0]!.text({ type: "player", player_id: "attic", name: "attic" });
+    const kitchen = feed.selectPlayer("kitchen");
+    const office = feed.selectPlayer("office");
+    const [first, second] = sockets[0]!.sent.slice(-2).map((message) => message["id"]);
+    sockets[0]!.text({ type: "result", id: second, ok: false, error: { code: "no_player", message: "No such player" } });
+    sockets[0]!.text({ type: "player", player_id: "kitchen", name: "Kitchen" });
+    sockets[0]!.text({ ...server["result player select"], id: first });
+    await kitchen;
+    await office.catch(() => undefined);
+    expect(feed.chosenPlayer).toBe("kitchen");
+    expect(feed.attachedPlayer).toBe("kitchen");
+    sockets[0]!.text(server["player gone"]);
+    expect(goneFor).toEqual(["kitchen"]);
+    expect(feed.attachedPlayer).toBeNull();
+  });
+
+  it("reports a follower's player the server let go, apart from a chosen one", () => {
+    const gone: [string | null, boolean][] = [];
+    const sockets: FakeSocket[] = [];
+    const feed = new PhysualizerFeed({
+      url: "ws://ma/physualizer/ws",
+      token: "secret",
+      player: null,
+      createSocket: (url) => {
+        const socket = new FakeSocket(url);
+        sockets.push(socket);
+        return socket;
+      },
+      nowUs: () => 1_000,
+      random: () => 0.5,
+      handlers: { onPlayerGone: (player, chosen) => gone.push([player, chosen]) },
+    });
+    feed.start();
+    sockets[0]!.open();
+    sockets[0]!.text(server["hello with players"]);
+    sockets[0]!.text({ type: "status", state: "no_player" });
+    expect(gone).toEqual([]);
+    sockets[0]!.text({ type: "player", player_id: "kitchen", name: "Kitchen" });
+    sockets[0]!.text({ type: "status", state: "no_player" });
+    expect(gone).toEqual([["kitchen", false]]);
+    expect(feed.attachedPlayer).toBeNull();
+  });
+
   it("takes a loss without a player from an older server as the chosen player's", () => {
     const { feed, sockets, goneFor } = playerSetup("attic");
     feed.start();
@@ -640,7 +651,7 @@ describe("PhysualizerFeed players", () => {
     expect(goneFor).toEqual(["attic"]);
   });
 
-  it("keeps the last choice sent, whatever order the answers come in", async () => {
+  it("keeps the choice the server took last, not one it says was overtaken", async () => {
     const { feed, sockets } = playerSetup();
     feed.start();
     sockets[0]!.open();
@@ -649,9 +660,21 @@ describe("PhysualizerFeed players", () => {
     const second = feed.selectPlayer("kitchen");
     sockets[0]!.text({ ...server["result player select"], id: "r2" });
     await second;
-    sockets[0]!.text({ type: "result", id: "r1", ok: true, data: { player_id: "attic", name: "attic" } });
-    await first;
+    sockets[0]!.text({ type: "result", id: "r1", ok: false, error: { code: "superseded", message: "Another player was chosen since" } });
+    await first.catch(() => undefined);
     expect(feed.chosenPlayer).toBe("kitchen");
+  });
+
+  it("asks for following on reconnect once the server took following for now", async () => {
+    const { feed, sockets } = playerSetup("kitchen");
+    feed.start();
+    sockets[0]!.open();
+    sockets[0]!.text(server["hello with players"]);
+    const followed = feed.followForNow();
+    const id = sockets[0]!.sent.at(-1)!["id"];
+    sockets[0]!.text({ ...server["result player follow"], id });
+    await followed;
+    expect(feed.chosenPlayer).toBeNull();
   });
 
   it("keeps the player when the server refuses it", async () => {
