@@ -662,6 +662,47 @@ async def test_follower_hears_how_many_players_play(
         await viewer.close()
 
 
+@pytest.mark.usefixtures("players", "quick_follow")
+async def test_the_last_player_choice_wins(
+    mass: MusicAssistant,
+    relay_url: str,
+    session: aiohttp.ClientSession,
+    token: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Choices sent at once end on the last one, the viewer on that one tap alone."""
+    relay = cast("Any", mass.get_provider(DOMAIN))._relay
+    acquire = relay.taps.acquire
+
+    async def slow_acquire(player_id: str) -> Any:
+        if player_id == "attic":
+            await asyncio.sleep(0.3)
+        return await acquire(player_id)
+
+    monkeypatch.setattr(relay.taps, "acquire", slow_acquire)
+    viewer = await _viewer(session, relay_url, token)
+    try:
+        await _send(viewer, **{**CLIENT["player select"], "id": "r1", "player_id": "attic"})
+        await _send(viewer, **{**CLIENT["player select"], "id": "r2", "player_id": "office"})
+        await _send(viewer, **{**CLIENT["player select"], "id": "r3", "player_id": "attic"})
+        await _send(viewer, **{**CLIENT["player select"], "id": "r4", "player_id": "office"})
+        results: dict[str, dict[str, Any]] = {}
+        while len(results) < 4:
+            reply = await _next_text(viewer)
+            if reply["type"] == "result":
+                results[reply["id"]] = reply
+        assert results["r4"]["data"] == {"player_id": "office", "name": "Office"}
+        assert all(results[rid]["error"]["code"] == "superseded" for rid in ("r2", "r3"))
+        (viewing,) = relay._sessions
+        assert viewing.tap.player_id == "office"
+        holding = [
+            tap.player_id for tap in relay.taps._taps.values() if viewing.queue in tap.queues
+        ]
+        assert holding == ["office"]
+    finally:
+        await viewer.close()
+
+
 @pytest.mark.usefixtures("quick_follow")
 async def test_chosen_player_that_disappears_is_reported(
     relay_url: str,

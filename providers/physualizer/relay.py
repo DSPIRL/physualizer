@@ -633,6 +633,8 @@ class Session:
         self.greeted = False
         self.hello_seconds: float = HANDSHAKE_TIMEOUT
         self._tasks: list[asyncio.Task[None]] = []
+        self._moving = asyncio.Lock()
+        self._selection = 0
 
     async def run(self) -> None:
         """Answer the viewer's messages until it leaves, streaming once it has said hello."""
@@ -714,8 +716,12 @@ class Session:
 
         :param kind: ``players/list`` or ``player/select``.
         :param data: The request; ``player/select`` names a ``player_id``, or none to follow.
-        :raises StoreError: If players can not be chosen or the player can not be viewed.
+        :raises StoreError: If players can not be chosen, the player can not be viewed, or a
+            later choice came first.
         """
+        if kind == "player/select":
+            self._selection += 1
+        ticket = self._selection
         if not self.relay.players_enabled():
             raise StoreError("unsupported", "Choosing a player is turned off")
         if not self.greeted:
@@ -727,20 +733,34 @@ class Session:
             return {"players": self.relay.viewable_players(user)}
         query = data.get("player_id")
         if query is None or query == "":
-            self.auto = True
-            self.playing = None
-            player_id = self.relay.resolve_player(None, user)
-            if player_id is not None and (self.tap is None or self.tap.player_id != player_id):
-                await self._attach(player_id)
-            self._count_playing(user)
+            async with self._moving:
+                self._still_chosen(ticket)
+                self.auto = True
+                self.playing = None
+                player_id = self.relay.resolve_player(None, user)
+                if player_id is not None and (self.tap is None or self.tap.player_id != player_id):
+                    await self._attach(player_id)
+                self._count_playing(user)
             return {"player_id": None}
         player_id = self.relay.resolve_player(query, user) if isinstance(query, str) else None
         if player_id is None:
             raise StoreError("no_player", "No such player")
-        self.auto = False
-        if self.tap is None or self.tap.player_id != player_id:
-            await self._attach(player_id)
+        async with self._moving:
+            self._still_chosen(ticket)
+            self.auto = False
+            if self.tap is None or self.tap.player_id != player_id:
+                await self._attach(player_id)
         return {"player_id": player_id, "name": self.relay.player_name(player_id)}
+
+    def _still_chosen(self, ticket: int) -> None:
+        """
+        Refuse a player choice that a later one came after, so the last one the viewer sent wins.
+
+        :param ticket: The number of choices the viewer had sent with this one.
+        :raises StoreError: If the viewer sent another choice since.
+        """
+        if ticket != self._selection:
+            raise StoreError("superseded", "Another player was chosen since")
 
     async def _expect_hello(self) -> None:
         """Close a connection that does not say hello in time."""
@@ -786,7 +806,8 @@ class Session:
         self.auto = query is None
         player_id = self.relay.resolve_player(query, self.user)
         if player_id is not None:
-            await self._attach(player_id)
+            async with self._moving:
+                await self._attach(player_id)
         elif self.auto:
             self.queue.push(message("status", state="no_player"))
         else:
@@ -823,20 +844,23 @@ class Session:
         while True:
             await asyncio.sleep(AUTO_PLAYER_POLL_SECONDS)
             user = await self._refresh_user()
-            if not self.auto:
-                await self._check_chosen(user)
-                continue
-            self._count_playing(user)
-            if self.tap is not None and not self._viewable(self.tap.player_id, user):
-                await self._detach()
-                self.queue.push(message("status", state="no_player"))
-            if user is None or (
-                self.tap is not None and self.relay.queue_playing(self.tap.player_id)
-            ):
-                continue
-            player_id = self.relay.resolve_player(None, user)
-            if player_id is not None and (self.tap is None or player_id != self.tap.player_id):
-                await self._attach(player_id)
+            async with self._moving:
+                await self._follow_once(user)
+
+    async def _follow_once(self, user: User | None) -> None:
+        """Check a chosen player, or move a follower onto whichever player plays now."""
+        if not self.auto:
+            await self._check_chosen(user)
+            return
+        self._count_playing(user)
+        if self.tap is not None and not self._viewable(self.tap.player_id, user):
+            await self._detach()
+            self.queue.push(message("status", state="no_player"))
+        if user is None or (self.tap is not None and self.relay.queue_playing(self.tap.player_id)):
+            return
+        player_id = self.relay.resolve_player(None, user)
+        if player_id is not None and (self.tap is None or player_id != self.tap.player_id):
+            await self._attach(player_id)
 
     def _count_playing(self, user: User | None) -> None:
         """While following whichever player plays, tell the viewer how many players play."""
